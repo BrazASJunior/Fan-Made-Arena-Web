@@ -1,0 +1,30 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e14fd1647cc55c64eac9dc0bb68b32e7, type: 3}
+  m_Name: YuGiOh
+  m_EditorClassIdentifier: 
+  Name: Yu-Gi-Oh!
+  Title: Trading Card Game (TCG)
+  Text: The Yu-Gi-Oh! Trading Card Game is a Japanese collectible card game developed
+    and published by Konami. It is based on the fictional game of Duel Monsters created
+    by manga artist Kazuki Takahashi, which is the main plot device during the majority
+    of his popular manga franchise, Yu-Gi-Oh!, and its various anime adaptations
+    and spinoff series. The game was launched by Konami in 1998. It was named the
+    top selling trading card game in the world by Guinness World Records on July
+    7, 2009, having sold over 22 billion cards worldwide. As of March 31, 2011, Konami
+    Digital Entertainment Co., Ltd.Japan has sold over 25 billion cards globally
+    since 1999. The game continues to gain popularity as it is played around the
+    world, mostly in Japan, North America, Europe and Australia, and has been expanded
+    with new rules and additions as the franchise grows.
+  Icon: {fileID: 21300000, guid: fb740b29fa1fda74b951f800b884f6b7, type: 3}
+  Links:
+  - {fileID: 11400000, guid: ebe675e850a16544c8cc2bce083aa7a2, type: 2}

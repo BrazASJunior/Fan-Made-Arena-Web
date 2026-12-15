@@ -1,0 +1,818 @@
+import { Plus, Sparkles, Trash2, Zap } from 'lucide-react';
+import { describeTriggerRule } from '../../engine/describe';
+import { ALL_PROTECTIONS, TRIGGER_GROUPS } from '../../engine/taxonomy';
+import type {
+  ConditionOperator,
+  ConditionProperty,
+  EntityCollection,
+  GameDatabase,
+  Protection,
+  TriggerCondition,
+  TriggerEvent,
+  TriggerReaction,
+  TriggerRule,
+} from '../../types/game';
+import { ActionCardEditor, createBlankEffect } from './ActionCardEditor';
+import { EffectBlockEditor } from './EffectBlockEditor';
+import { ValueFormulaEditor } from './ValueFormulaEditor';
+
+interface TriggerRuleEditorProps {
+  triggers: TriggerRule[];
+  db: GameDatabase;
+  onChange: (next: TriggerRule[]) => void;
+  onCreateLinkedEntity?: (collection: EntityCollection, assignToEffect: (newId: string) => void) => void;
+}
+
+const CONDITION_PROPERTIES: Array<{ value: ConditionProperty; label: string }> = [
+  { value: 'EffectType', label: 'Triggering Effect Type' },
+  { value: 'EffectStatusKey', label: 'Triggering Status Key' },
+  { value: 'EffectForce', label: 'Triggering Force' },
+  { value: 'EffectOperation', label: 'Triggering Operation' },
+  { value: 'EffectIntensity', label: 'Triggering Intensity' },
+  { value: 'ActionClass', label: 'Action Class (Attack/Technique/Ability)' },
+  { value: 'ActionType', label: 'Action Subtype' },
+  { value: 'ActionStyle', label: 'Action Style' },
+  { value: 'TargetIsSelf', label: 'Target Is Self (true/false)' },
+  { value: 'CasterIsAlly', label: 'Caster Is Ally (true/false)' },
+  { value: 'TargetHasBuff', label: 'Target Has Buff' },
+  { value: 'HolderHasBuff', label: 'Holder Has Buff' },
+  { value: 'ElementCharges', label: 'This Element Stacks' },
+];
+
+function makeId(prefix: string): string {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+export function TriggerRuleEditor({
+  triggers,
+  db,
+  onChange,
+  onCreateLinkedEntity,
+}: TriggerRuleEditorProps) {
+  const addRecipe = (preset: 'lifesteal' | 'thorns' | 'maxhp_heal' | 'stack_on_dmg' | 'ignore_prot' | 'boost_dmg') => {
+    let rule: TriggerRule;
+    if (preset === 'lifesteal') {
+      rule = {
+        id: makeId('trig'),
+        label: 'Lifesteal on Damage',
+        event: 'DealingLifeDamage',
+        conditions: [],
+        reactions: [
+          {
+            kind: 'dispatchEffect',
+            intensityFormula: { mode: 'scaled', source: 'TriggerIntensity', percent: 25, scaleByElementCharges: true },
+            effect: {
+              ...createBlankEffect(0),
+              type: 'Heal',
+              force: 'Soul',
+              caster: 'Self',
+              target: 'Self',
+              intensity: 0,
+            },
+          },
+        ],
+      };
+    } else if (preset === 'thorns') {
+      rule = {
+        id: makeId('trig'),
+        label: 'Thorns Counter-Damage',
+        event: 'TakingLifeDamage',
+        conditions: [],
+        reactions: [
+          {
+            kind: 'dispatchEffect',
+            effect: {
+              ...createBlankEffect(0),
+              type: 'Damage',
+              force: 'Piercing',
+              caster: 'Self',
+              target: 'TriggerCaster',
+              intensity: 5,
+            },
+          },
+        ],
+      };
+    } else if (preset === 'maxhp_heal') {
+      rule = {
+        id: makeId('trig'),
+        label: 'Heal on Max Life Gain',
+        event: 'BeingStatused',
+        conditions: [
+          { id: makeId('cond'), property: 'EffectStatusKey', operator: '==', value: 'Maximum_Life' },
+          { id: makeId('cond'), property: 'EffectIntensity', operator: '>', value: 0 },
+        ],
+        reactions: [
+          {
+            kind: 'dispatchEffect',
+            intensityFormula: { mode: 'scaled', source: 'TriggerIntensity', percent: 100 },
+            effect: {
+              ...createBlankEffect(0),
+              type: 'Heal',
+              force: 'Organic',
+              caster: 'Self',
+              target: 'Self',
+              intensity: 0,
+            },
+          },
+        ],
+      };
+    } else if (preset === 'stack_on_dmg') {
+      rule = {
+        id: makeId('trig'),
+        label: 'Apply Buff on Damage',
+        event: 'DealingLifeDamage',
+        conditions: [],
+        reactions: [
+          {
+            kind: 'dispatchEffect',
+            intensityFormula: { mode: 'scaled', source: 'TriggerIntensity', percent: 10 },
+            effect: {
+              ...createBlankEffect(0),
+              type: 'Buff',
+              operation: 'Add',
+              elementSelector: 'Static',
+              entityId: db.buffs[0]?.id,
+              caster: 'Self',
+              target: 'TriggerTarget',
+              intensity: 1,
+            },
+          },
+        ],
+      };
+    } else if (preset === 'ignore_prot') {
+      rule = {
+        id: makeId('trig'),
+        label: 'Pierce Protection (True Sight)',
+        event: 'ProjectingAction',
+        conditions: [],
+        reactions: [{ kind: 'ignoreProtection', protection: 'Hiding' }],
+      };
+    } else {
+      rule = {
+        id: makeId('trig'),
+        label: 'Empower Incoming/Outgoing Action',
+        event: 'ProjectingAction',
+        conditions: [],
+        reactions: [
+          {
+            kind: 'modifyEventIntensity',
+            operation: 'multiplyPercent',
+            formula: { mode: 'flat', value: 150 },
+          },
+        ],
+      };
+    }
+
+    onChange([...triggers, rule]);
+  };
+
+  const addBlankRule = () => {
+    onChange([
+      ...triggers,
+      {
+        id: makeId('trig'),
+        label: 'Custom Trigger',
+        event: 'DealingLifeDamage',
+        conditions: [],
+        reactions: [
+          {
+            kind: 'dispatchEffect',
+            effect: { ...createBlankEffect(0), target: 'TriggerTarget' },
+          },
+        ],
+      },
+    ]);
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Recipe Templates */}
+      <div className="rounded-xl border border-indigo-500/30 bg-indigo-950/20 p-3">
+        <div className="mb-2 flex items-center justify-between">
+          <span className="flex items-center gap-1.5 text-xs font-semibold text-indigo-300">
+            <Sparkles className="h-3.5 w-3.5" />
+            1-Click Trigger Recipes (or build custom below)
+          </span>
+          <button
+            type="button"
+            onClick={addBlankRule}
+            className="flex items-center gap-1 rounded-lg bg-amber-500 px-2.5 py-1 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Blank Trigger
+          </button>
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {[
+            ['lifesteal', '+ Lifesteal (% Damage)'],
+            ['thorns', '+ Thorns Counter'],
+            ['maxhp_heal', '+ Heal on Max HP Gain'],
+            ['stack_on_dmg', '+ Stack Buff on Damage'],
+            ['ignore_prot', '+ Ignore Protection'],
+            ['boost_dmg', '+ Empower Action (+50%)'],
+          ].map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => addRecipe(key as Parameters<typeof addRecipe>[0])}
+              className="rounded-lg border border-indigo-500/30 bg-slate-900/90 px-2.5 py-1 text-[11px] font-medium text-indigo-200 hover:border-indigo-400 hover:bg-indigo-500/20"
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {triggers.length === 0 ? (
+        <p className="rounded-xl border border-dashed border-slate-700 p-5 text-center text-xs text-slate-500">
+          No reactive triggers yet. Pick a recipe above or click "Blank Trigger" to define WHEN → IF → THEN behavior!
+        </p>
+      ) : (
+        triggers.map((rule, rIdx) => (
+          <div key={rule.id} className="rounded-2xl border border-slate-700 bg-slate-900/80 p-4 shadow">
+            {/* Header */}
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
+              <div className="flex items-center gap-2">
+                <Zap className="h-4 w-4 text-amber-400" />
+                <input
+                  type="text"
+                  value={rule.label ?? ''}
+                  onChange={(e) => {
+                    const copy = [...triggers];
+                    copy[rIdx] = { ...rule, label: e.target.value };
+                    onChange(copy);
+                  }}
+                  placeholder="Trigger Label (optional)"
+                  className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs font-semibold text-white"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => onChange(triggers.filter((_, i) => i !== rIdx))}
+                className="flex items-center gap-1 rounded-lg bg-rose-500/10 px-2.5 py-1 text-xs text-rose-300 hover:bg-rose-500/20"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Delete Rule
+              </button>
+            </div>
+
+            {/* WHEN */}
+            <div className="mb-3">
+              <label className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-amber-400">
+                WHEN this event happens:
+              </label>
+              <select
+                value={rule.event}
+                onChange={(e) => {
+                  const copy = [...triggers];
+                  copy[rIdx] = { ...rule, event: e.target.value as TriggerEvent };
+                  onChange(copy);
+                }}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+              >
+                {TRIGGER_GROUPS.map((grp) => (
+                  <optgroup key={grp.group} label={grp.group}>
+                    {grp.events.map((ev) => (
+                      <option key={ev.event} value={ev.event}>
+                        {ev.label} ({ev.event})
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            </div>
+
+            {/* IF CONDITIONS */}
+            <div className="mb-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-sky-400">
+                  IF all conditions match (optional):
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextCond: TriggerCondition = {
+                      id: makeId('cond'),
+                      property: 'EffectStatusKey',
+                      operator: '==',
+                      value: 'Maximum_Life',
+                    };
+                    const copy = [...triggers];
+                    copy[rIdx] = { ...rule, conditions: [...rule.conditions, nextCond] };
+                    onChange(copy);
+                  }}
+                  className="flex items-center gap-1 rounded bg-sky-500/20 px-2 py-0.5 text-[11px] font-medium text-sky-300 hover:bg-sky-500/30"
+                >
+                  <Plus className="h-3 w-3" />
+                  Add Condition
+                </button>
+              </div>
+              {rule.conditions.length === 0 ? (
+                <p className="text-[11px] text-slate-500">No conditions — triggers every time {rule.event} fires.</p>
+              ) : (
+                <div className="space-y-2">
+                  {rule.conditions.map((cond, cIdx) => (
+                    <div key={cond.id} className="flex flex-wrap items-center gap-2">
+                      <select
+                        value={cond.property}
+                        onChange={(e) => {
+                          const copy = [...triggers];
+                          const conds = [...rule.conditions];
+                          conds[cIdx] = { ...cond, property: e.target.value as ConditionProperty };
+                          copy[rIdx] = { ...rule, conditions: conds };
+                          onChange(copy);
+                        }}
+                        className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white"
+                      >
+                        {CONDITION_PROPERTIES.map((cp) => (
+                          <option key={cp.value} value={cp.value}>
+                            {cp.label}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        value={cond.operator}
+                        onChange={(e) => {
+                          const copy = [...triggers];
+                          const conds = [...rule.conditions];
+                          conds[cIdx] = { ...cond, operator: e.target.value as ConditionOperator };
+                          copy[rIdx] = { ...rule, conditions: conds };
+                          onChange(copy);
+                        }}
+                        className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white"
+                      >
+                        <option value="==">==</option>
+                        <option value="!=">!=</option>
+                        <option value=">">&gt;</option>
+                        <option value=">=">&gt;=</option>
+                        <option value="<">&lt;</option>
+                        <option value="<=">&lt;=</option>
+                      </select>
+                      <input
+                        type="text"
+                        value={String(cond.value)}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          const parsed =
+                            raw === 'true' ? true : raw === 'false' ? false : !Number.isNaN(Number(raw)) && raw.trim() !== '' ? Number(raw) : raw;
+                          const copy = [...triggers];
+                          const conds = [...rule.conditions];
+                          conds[cIdx] = { ...cond, value: parsed };
+                          copy[rIdx] = { ...rule, conditions: conds };
+                          onChange(copy);
+                        }}
+                        className="min-w-[140px] flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-white"
+                        placeholder="Value (e.g. Maximum_Life, 0, Fire)"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const copy = [...triggers];
+                          copy[rIdx] = {
+                            ...rule,
+                            conditions: rule.conditions.filter((_, i) => i !== cIdx),
+                          };
+                          onChange(copy);
+                        }}
+                        className="rounded p-1 text-rose-400 hover:bg-rose-500/15"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* THEN REACTIONS */}
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">
+                  THEN execute these reactions:
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextReact: TriggerReaction = {
+                        kind: 'dispatchEffect',
+                        effect: { ...createBlankEffect(0), target: 'TriggerTarget' },
+                      };
+                      const copy = [...triggers];
+                      copy[rIdx] = { ...rule, reactions: [...rule.reactions, nextReact] };
+                      onChange(copy);
+                    }}
+                    className="rounded bg-emerald-500/20 px-2.5 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/30"
+                  >
+                    + Dispatch Effect
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextReact: TriggerReaction = {
+                        kind: 'modifyEventIntensity',
+                        operation: 'multiplyPercent',
+                        formula: { mode: 'flat', value: 150 },
+                      };
+                      const copy = [...triggers];
+                      copy[rIdx] = { ...rule, reactions: [...rule.reactions, nextReact] };
+                      onChange(copy);
+                    }}
+                    className="rounded bg-purple-500/20 px-2.5 py-1 text-[11px] font-medium text-purple-300 hover:bg-purple-500/30"
+                  >
+                    + Scale Intensity
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextReact: TriggerReaction = {
+                        kind: 'ignoreProtection',
+                        protection: 'Hiding',
+                      };
+                      const copy = [...triggers];
+                      copy[rIdx] = { ...rule, reactions: [...rule.reactions, nextReact] };
+                      onChange(copy);
+                    }}
+                    className="rounded bg-sky-500/20 px-2.5 py-1 text-[11px] font-medium text-sky-300 hover:bg-sky-500/30"
+                  >
+                    + Ignore Protection
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextReact: TriggerReaction = {
+                        kind: 'cancelEvent',
+                        reason: 'Countered',
+                      };
+                      const copy = [...triggers];
+                      copy[rIdx] = { ...rule, reactions: [...rule.reactions, nextReact] };
+                      onChange(copy);
+                    }}
+                    className="rounded bg-rose-500/20 px-2.5 py-1 text-[11px] font-medium text-rose-300 hover:bg-rose-500/30"
+                  >
+                    + Cancel Event
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextReact: TriggerReaction = {
+                        kind: 'redirectEvent',
+                        newTarget: 'Holder',
+                      };
+                      const copy = [...triggers];
+                      copy[rIdx] = { ...rule, reactions: [...rule.reactions, nextReact] };
+                      onChange(copy);
+                    }}
+                    className="rounded bg-amber-500/20 px-2.5 py-1 text-[11px] font-medium text-amber-300 hover:bg-amber-500/30"
+                  >
+                    + Redirect Target
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextReact: TriggerReaction = {
+                        kind: 'generateAction',
+                        casterTarget: 'Holder',
+                        aimTarget: 'TriggerCaster',
+                        action: {
+                          id: makeId('act'),
+                          name: 'Triggered Action',
+                          icon: './assets/images/Empty.png',
+                          priority: 150,
+                          actionClass: 'Attack',
+                          actionType: 'Armed',
+                          actionStyle: 'Melee',
+                          caster: 'Self',
+                          target: 'Aim',
+                          decisionBound: 0,
+                          effects: [createBlankEffect(0)],
+                        },
+                      };
+                      const copy = [...triggers];
+                      copy[rIdx] = { ...rule, reactions: [...rule.reactions, nextReact] };
+                      onChange(copy);
+                    }}
+                    className="rounded bg-teal-500/20 px-2.5 py-1 text-[11px] font-medium text-teal-300 hover:bg-teal-500/30"
+                  >
+                    + Bonus Action
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextReact: TriggerReaction = {
+                        kind: 'storageOp',
+                        op: 'add',
+                        source: 'TriggerTarget',
+                      };
+                      const copy = [...triggers];
+                      copy[rIdx] = { ...rule, reactions: [...rule.reactions, nextReact] };
+                      onChange(copy);
+                    }}
+                    className="rounded bg-slate-700 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-600"
+                  >
+                    + Store Reference
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextReact: TriggerReaction = {
+                        kind: 'setCharges',
+                        operation: 'add',
+                        formula: { mode: 'flat', value: 1 },
+                      };
+                      const copy = [...triggers];
+                      copy[rIdx] = { ...rule, reactions: [...rule.reactions, nextReact] };
+                      onChange(copy);
+                    }}
+                    className="rounded bg-orange-500/20 px-2.5 py-1 text-[11px] font-medium text-orange-300 hover:bg-orange-500/30"
+                  >
+                    + Set Stacks
+                  </button>
+                </div>
+              </div>
+
+              {rule.reactions.map((react, kIdx) => {
+                const updateReaction = (next: TriggerReaction) => {
+                  const copy = [...triggers];
+                  const reacts = [...rule.reactions];
+                  reacts[kIdx] = next;
+                  copy[rIdx] = { ...rule, reactions: reacts };
+                  onChange(copy);
+                };
+                const removeReaction = () => {
+                  const copy = [...triggers];
+                  copy[rIdx] = { ...rule, reactions: rule.reactions.filter((_, i) => i !== kIdx) };
+                  onChange(copy);
+                };
+
+                if (react.kind === 'dispatchEffect') {
+                  return (
+                    <div key={kIdx} className="space-y-2 rounded-xl border border-emerald-500/30 bg-slate-950/60 p-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-emerald-300">Dispatch Triggered Effect</span>
+                        <button type="button" onClick={removeReaction} className="text-xs text-rose-400 hover:underline">
+                          Remove
+                        </button>
+                      </div>
+                      <EffectBlockEditor
+                        effect={react.effect}
+                        index={kIdx}
+                        total={rule.reactions.length}
+                        db={db}
+                        contextMode="reaction"
+                        onChange={(nextFx) => updateReaction({ ...react, effect: nextFx })}
+                        onCreateLinkedEntity={onCreateLinkedEntity}
+                      />
+                      <ValueFormulaEditor
+                        label="Dynamic Intensity Formula (overrides flat intensity above)"
+                        value={react.intensityFormula ?? { mode: 'flat', value: react.effect.intensity }}
+                        db={db}
+                        onChange={(f) =>
+                          updateReaction({
+                            ...react,
+                            intensityFormula: f,
+                            effect: f.mode === 'flat' ? { ...react.effect, intensity: f.value } : react.effect,
+                          })
+                        }
+                      />
+                    </div>
+                  );
+                }
+
+                if (react.kind === 'modifyEventIntensity') {
+                  return (
+                    <div key={kIdx} className="space-y-2 rounded-xl border border-purple-500/30 bg-slate-950/60 p-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-purple-300">Modify Triggering Event Intensity</span>
+                        <button type="button" onClick={removeReaction} className="text-xs text-rose-400 hover:underline">
+                          Remove
+                        </button>
+                      </div>
+                      <select
+                        value={react.operation}
+                        onChange={(e) =>
+                          updateReaction({ ...react, operation: e.target.value as 'add' | 'multiplyPercent' | 'set' })
+                        }
+                        className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                      >
+                        <option value="multiplyPercent">Multiply by % (e.g. 150 = +50%)</option>
+                        <option value="add">Add / Subtract Flat</option>
+                        <option value="set">Overwrite To</option>
+                      </select>
+                      <ValueFormulaEditor
+                        value={react.formula}
+                        db={db}
+                        onChange={(f) => updateReaction({ ...react, formula: f })}
+                      />
+                    </div>
+                  );
+                }
+
+                if (react.kind === 'ignoreProtection') {
+                  return (
+                    <div key={kIdx} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-500/30 bg-slate-950/60 p-3">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-semibold text-sky-300">Ignore Protection:</span>
+                        <select
+                          value={react.protection}
+                          onChange={(e) => updateReaction({ ...react, protection: e.target.value as Protection | 'All' })}
+                          className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-white"
+                        >
+                          <option value="All">All Protections</option>
+                          {ALL_PROTECTIONS.map((p) => (
+                            <option key={p} value={p}>
+                              {p}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <button type="button" onClick={removeReaction} className="text-xs text-rose-400 hover:underline">
+                        Remove
+                      </button>
+                    </div>
+                  );
+                }
+
+                if (react.kind === 'cancelEvent') {
+                  return (
+                    <div key={kIdx} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/30 bg-slate-950/60 p-3">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-semibold text-rose-300">Cancel Triggering Event — Reason:</span>
+                        <input
+                          type="text"
+                          value={react.reason ?? ''}
+                          onChange={(e) => updateReaction({ ...react, reason: e.target.value })}
+                          className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-white"
+                        />
+                      </div>
+                      <button type="button" onClick={removeReaction} className="text-xs text-rose-400 hover:underline">
+                        Remove
+                      </button>
+                    </div>
+                  );
+                }
+
+                if (react.kind === 'redirectEvent') {
+                  return (
+                    <div key={kIdx} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-slate-950/60 p-3">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-semibold text-amber-300">Redirect Target To:</span>
+                        <select
+                          value={react.newTarget}
+                          onChange={(e) =>
+                            updateReaction({
+                              ...react,
+                              newTarget: e.target.value as 'Holder' | 'TriggerCaster' | 'TriggerTarget',
+                            })
+                          }
+                          className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-white"
+                        >
+                          <option value="Holder">Element Holder</option>
+                          <option value="TriggerCaster">Trigger Event Caster</option>
+                          <option value="TriggerTarget">Trigger Event Target</option>
+                        </select>
+                      </div>
+                      <button type="button" onClick={removeReaction} className="text-xs text-rose-400 hover:underline">
+                        Remove
+                      </button>
+                    </div>
+                  );
+                }
+
+                if (react.kind === 'generateAction') {
+                  return (
+                    <div key={kIdx} className="space-y-3 rounded-xl border border-teal-500/30 bg-slate-950/60 p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-teal-300">Queue Extra Bonus Action</span>
+                        <button type="button" onClick={removeReaction} className="text-xs text-rose-400 hover:underline">
+                          Remove
+                        </button>
+                      </div>
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <div>
+                          <label className="mb-1 block text-[11px] text-slate-400">Action Caster</label>
+                          <select
+                            value={react.casterTarget}
+                            onChange={(e) =>
+                              updateReaction({
+                                ...react,
+                                casterTarget: e.target.value as 'Holder' | 'TriggerCaster' | 'TriggerTarget',
+                              })
+                            }
+                            className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                          >
+                            <option value="Holder">Element Holder</option>
+                            <option value="TriggerCaster">Trigger Event Caster</option>
+                            <option value="TriggerTarget">Trigger Event Target</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[11px] text-slate-400">Action Aim Target</label>
+                          <select
+                            value={react.aimTarget}
+                            onChange={(e) =>
+                              updateReaction({
+                                ...react,
+                                aimTarget: e.target.value as 'Holder' | 'TriggerCaster' | 'TriggerTarget' | 'StoredTarget',
+                              })
+                            }
+                            className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                          >
+                            <option value="TriggerCaster">Trigger Event Caster</option>
+                            <option value="TriggerTarget">Trigger Event Target</option>
+                            <option value="Holder">Element Holder</option>
+                            <option value="StoredTarget">Stored Target in Element</option>
+                          </select>
+                        </div>
+                      </div>
+                      <ActionCardEditor
+                        action={react.action}
+                        db={db}
+                        onChange={(nextAction) => updateReaction({ ...react, action: nextAction })}
+                        onCreateLinkedEntity={onCreateLinkedEntity}
+                      />
+                    </div>
+                  );
+                }
+
+                if (react.kind === 'storageOp') {
+                  return (
+                    <div key={kIdx} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-700 bg-slate-950/60 p-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-semibold text-slate-200">Element Storage:</span>
+                        <select
+                          value={react.op}
+                          onChange={(e) =>
+                            updateReaction({ ...react, op: e.target.value as 'add' | 'remove' })
+                          }
+                          className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-white"
+                        >
+                          <option value="add">Store</option>
+                          <option value="remove">Pop Latest</option>
+                        </select>
+                        {react.op === 'add' && (
+                          <select
+                            value={react.source}
+                            onChange={(e) =>
+                              updateReaction({
+                                ...react,
+                                source: e.target.value as 'TriggerCaster' | 'TriggerTarget' | 'TriggerElementId',
+                              })
+                            }
+                            className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-white"
+                          >
+                            <option value="TriggerTarget">Trigger Target</option>
+                            <option value="TriggerCaster">Trigger Caster</option>
+                            <option value="TriggerElementId">Trigger Element ID</option>
+                          </select>
+                        )}
+                      </div>
+                      <button type="button" onClick={removeReaction} className="text-xs text-rose-400 hover:underline">
+                        Remove
+                      </button>
+                    </div>
+                  );
+                }
+
+                if (react.kind === 'setCharges') {
+                  return (
+                    <div key={kIdx} className="space-y-2 rounded-xl border border-orange-500/30 bg-slate-950/60 p-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-orange-300">Modify Element Stacks</span>
+                        <button type="button" onClick={removeReaction} className="text-xs text-rose-400 hover:underline">
+                          Remove
+                        </button>
+                      </div>
+                      <select
+                        value={react.operation}
+                        onChange={(e) =>
+                          updateReaction({ ...react, operation: e.target.value as 'add' | 'set' })
+                        }
+                        className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                      >
+                        <option value="add">Add / Subtract Stacks</option>
+                        <option value="set">Set Stacks To</option>
+                      </select>
+                      <ValueFormulaEditor
+                        value={react.formula}
+                        db={db}
+                        onChange={(f) => updateReaction({ ...react, formula: f })}
+                      />
+                    </div>
+                  );
+                }
+
+                return null;
+              })}
+            </div>
+
+            {/* Live Rule Summary */}
+            <div className="mt-3 rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-amber-200">
+              {describeTriggerRule(rule, db)}
+            </div>
+          </div>
+        ))
+      )}
+    </div>
+  );
+}

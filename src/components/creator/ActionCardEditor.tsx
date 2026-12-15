@@ -1,0 +1,328 @@
+import { Plus, ShieldAlert, Trash2 } from 'lucide-react';
+import {
+  ACTION_TAXONOMY,
+  getBlockingTaxonomy,
+  TARGET_RESOLVERS,
+} from '../../engine/taxonomy';
+import type {
+  ActionClass,
+  ActionDefinition,
+  EffectDefinition,
+  EntityCollection,
+  GameDatabase,
+  TargetResolver,
+} from '../../types/game';
+import { EffectBlockEditor } from './EffectBlockEditor';
+
+interface ActionCardEditorProps {
+  action: ActionDefinition;
+  db: GameDatabase;
+  decisionBounds?: number;
+  decisionLabels?: string[];
+  onChange: (next: ActionDefinition) => void;
+  onDelete?: () => void;
+  onPickIcon?: () => void;
+  onCreateLinkedEntity?: (collection: EntityCollection, assignToEffect: (newId: string) => void) => void;
+}
+
+export function createBlankEffect(order: number): EffectDefinition {
+  return {
+    id: `fx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    type: 'Damage',
+    classification: 'Instant',
+    order,
+    absolutePriority: false,
+    priority: 0,
+    absoluteChance: true,
+    chance: 100,
+    accuracy: 100,
+    caster: 'Caster',
+    target: 'Aim',
+    decisionBound: 0,
+    intensity: 10,
+    force: 'Slashing',
+  };
+}
+
+export function ActionCardEditor({
+  action,
+  db,
+  decisionBounds = 0,
+  decisionLabels,
+  onChange,
+  onDelete,
+  onPickIcon,
+  onCreateLinkedEntity,
+}: ActionCardEditorProps) {
+  const tax = ACTION_TAXONOMY[action.actionClass];
+  const blocking = getBlockingTaxonomy(action.actionClass, action.actionType, action.actionStyle);
+
+  const pooledEffects = action.effects.filter((e) => !e.absoluteChance);
+  const totalWeight = pooledEffects.reduce((acc, e) => acc + Math.max(0, e.chance), 0);
+
+  const handleClassChange = (nextClass: ActionClass) => {
+    const info = ACTION_TAXONOMY[nextClass];
+    onChange({
+      ...action,
+      actionClass: nextClass,
+      actionType: info.types[0],
+      actionStyle: info.styles[0],
+    });
+  };
+
+  const moveEffect = (idx: number, dir: -1 | 1) => {
+    const nextIdx = idx + dir;
+    if (nextIdx < 0 || nextIdx >= action.effects.length) return;
+    const copy = [...action.effects];
+    const [removed] = copy.splice(idx, 1);
+    copy.splice(nextIdx, 0, removed);
+    onChange({
+      ...action,
+      effects: copy.map((e, i) => ({ ...e, order: i })),
+    });
+  };
+
+  return (
+    <div className="rounded-2xl border border-slate-700 bg-slate-900/75 p-4 shadow-md">
+      {/* Action Header */}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={onPickIcon}
+            className="group relative h-12 w-12 overflow-hidden rounded-xl border border-slate-600 hover:border-amber-400"
+            title="Change Action Icon"
+          >
+            <img src={action.icon || './assets/images/Empty.png'} alt={action.name} className="h-full w-full object-cover" />
+          </button>
+          <div>
+            <input
+              type="text"
+              value={action.name}
+              onChange={(e) => onChange({ ...action, name: e.target.value })}
+              placeholder="Action Name"
+              className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-sm font-semibold text-white focus:border-amber-400 focus:outline-none"
+            />
+            <p className="mt-0.5 text-[11px] text-slate-400">{tax.description}</p>
+          </div>
+        </div>
+
+        {onDelete && (
+          <button
+            type="button"
+            onClick={onDelete}
+            className="flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-500/20"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            Remove Action
+          </button>
+        )}
+      </div>
+
+      {/* 3-Axis Taxonomy Picker */}
+      <div className="mb-4 grid gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3 sm:grid-cols-3">
+        <div>
+          <label className="mb-1 block text-[11px] font-medium text-slate-400">1. Action Class</label>
+          <div className="flex gap-1">
+            {(['Attack', 'Technique', 'Ability'] as const).map((cls) => (
+              <button
+                key={cls}
+                type="button"
+                onClick={() => handleClassChange(cls)}
+                className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition ${
+                  action.actionClass === cls
+                    ? 'bg-amber-500 text-slate-950'
+                    : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                }`}
+              >
+                {cls}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div>
+          <label className="mb-1 block text-[11px] font-medium text-slate-400">2. Subtype</label>
+          <div className="flex gap-1">
+            {tax.types.map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => onChange({ ...action, actionType: t })}
+                className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition ${
+                  action.actionType === t
+                    ? 'bg-indigo-500 text-white'
+                    : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                }`}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div>
+          <label className="mb-1 block text-[11px] font-medium text-slate-400">3. Style</label>
+          <div className="flex gap-1">
+            {tax.styles.map((s) => (
+              <button
+                key={s}
+                type="button"
+                onClick={() => onChange({ ...action, actionStyle: s })}
+                className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition ${
+                  action.actionStyle === s
+                    ? 'bg-teal-500 text-slate-950'
+                    : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                }`}
+              >
+                {s}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Live Counterplay / Blocking Callout */}
+        <div className="flex flex-wrap items-center gap-2 border-t border-slate-800/80 pt-2.5 text-[11px] sm:col-span-3">
+          <span className="flex items-center gap-1 font-semibold text-amber-300">
+            <ShieldAlert className="h-3.5 w-3.5" />
+            Counterplay:
+          </span>
+          <span className="text-slate-400">Denied by:</span>
+          {blocking.denials.map((d) => (
+            <span key={d} className="rounded bg-rose-500/15 px-1.5 py-0.5 text-rose-300">
+              {d}
+            </span>
+          ))}
+          <span className="ml-1 text-slate-400">Blocked by:</span>
+          {blocking.protections.map((p) => (
+            <span key={p} className="rounded bg-sky-500/15 px-1.5 py-0.5 text-sky-300">
+              {p}
+            </span>
+          ))}
+        </div>
+      </div>
+
+      {/* Execution & Targeting Settings */}
+      <div className="mb-4 grid gap-3 sm:grid-cols-4">
+        <div>
+          <label className="mb-1 block text-[11px] text-slate-400">Base Priority (Speed)</label>
+          <input
+            type="number"
+            value={action.priority}
+            onChange={(e) => onChange({ ...action, priority: Number(e.target.value) || 0 })}
+            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+          />
+        </div>
+        <div>
+          <label className="mb-1 block text-[11px] text-slate-400">Action Caster</label>
+          <select
+            value={action.caster}
+            onChange={(e) => onChange({ ...action, caster: e.target.value as TargetResolver })}
+            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+          >
+            {TARGET_RESOLVERS.map((tr) => (
+              <option key={tr.value} value={tr.value}>
+                {tr.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="mb-1 block text-[11px] text-slate-400">Action Target</label>
+          <select
+            value={action.target}
+            onChange={(e) => onChange({ ...action, target: e.target.value as TargetResolver })}
+            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+          >
+            {TARGET_RESOLVERS.map((tr) => (
+              <option key={tr.value} value={tr.value}>
+                {tr.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="mb-1 block text-[11px] text-slate-400">Decision Choice</label>
+          <select
+            value={action.decisionBound}
+            onChange={(e) => onChange({ ...action, decisionBound: Number(e.target.value) })}
+            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+          >
+            <option value={0}>Always Runs (No Choice Needed)</option>
+            {Array.from({ length: Math.max(0, decisionBounds) }, (_, i) => i + 1).map((d) => (
+              <option key={d} value={d}>
+                Choice #{d} {decisionLabels?.[d - 1] ? `(${decisionLabels[d - 1]})` : ''}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {/* Weighted Pool Bar if applicable */}
+      {pooledEffects.length > 0 && totalWeight > 0 && (
+        <div className="mb-3 rounded-xl border border-purple-500/30 bg-purple-950/20 p-2.5 text-xs text-purple-200">
+          <div className="mb-1 font-semibold">
+            Weighted Random Pool (1 effect picked per cast, total weight = {totalWeight}):
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {pooledEffects.map((e, i) => (
+              <span key={e.id} className="rounded bg-purple-500/20 px-2 py-0.5 text-[11px]">
+                Effect #{action.effects.indexOf(e) + 1 || i + 1}: {Math.round((e.chance / totalWeight) * 100)}% ({e.chance}/{totalWeight})
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Effects List */}
+      <div className="space-y-2.5">
+        <div className="flex items-center justify-between">
+          <h5 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+            Effects ({action.effects.length})
+          </h5>
+          <button
+            type="button"
+            onClick={() =>
+              onChange({
+                ...action,
+                effects: [...action.effects, createBlankEffect(action.effects.length)],
+              })
+            }
+            className="flex items-center gap-1 rounded-lg bg-emerald-500/20 px-3 py-1 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/30"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Add Effect
+          </button>
+        </div>
+
+        {action.effects.length === 0 ? (
+          <p className="rounded-xl border border-dashed border-slate-700 p-4 text-center text-xs text-slate-500">
+            No effects yet. Click "Add Effect" to deal damage, heal, apply buffs, deny, or summon minions.
+          </p>
+        ) : (
+          action.effects.map((fx, idx) => (
+            <EffectBlockEditor
+              key={fx.id}
+              effect={fx}
+              index={idx}
+              total={action.effects.length}
+              db={db}
+              contextMode="action"
+              onChange={(nextFx) => {
+                const copy = [...action.effects];
+                copy[idx] = nextFx;
+                onChange({ ...action, effects: copy });
+              }}
+              onMove={(dir) => moveEffect(idx, dir)}
+              onDelete={() => {
+                const copy = action.effects.filter((_, i) => i !== idx).map((e, i) => ({ ...e, order: i }));
+                onChange({ ...action, effects: copy });
+              }}
+              onCreateLinkedEntity={onCreateLinkedEntity}
+            />
+          ))
+        )}
+      </div>
+    </div>
+  );
+}

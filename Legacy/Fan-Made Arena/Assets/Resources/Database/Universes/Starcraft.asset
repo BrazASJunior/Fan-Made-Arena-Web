@@ -1,0 +1,30 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e14fd1647cc55c64eac9dc0bb68b32e7, type: 3}
+  m_Name: Starcraft
+  m_EditorClassIdentifier: 
+  Name: Starcraft
+  Title: Real Time Strategy Game (RTS)
+  Text: 'StarCraft (SC) was introduced by Blizzard Entertainment in 1998. It is similar
+    to Blizzard''s previous hit Warcraft II, except that it has a space opera setting
+    as opposed to a high fantasy setting. StarCraft is praised for being a benchmark
+    of RTS for its depth, intensity, and balanced races.
+
+
+    The main storyline
+    of the game revolves around a war between three galactic species: the protoss(a
+    race of humanoid religious warriors), the zerg (vile insect-like aliens who share
+    a hive mind) and the terrans (initially, descendants of human prisoners from
+    Earth). '
+  Icon: {fileID: 21300000, guid: 434cc2a5ed4b20f4099bcbe549a0763b, type: 3}
+  Links:
+  - {fileID: 11400000, guid: 8d5e9bf4eb4922c41b71f120f31b5e69, type: 2}

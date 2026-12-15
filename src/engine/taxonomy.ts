@@ -1,0 +1,437 @@
+import type {
+  ActionClass,
+  ActionStyle,
+  ActionType,
+  AtomicForce,
+  Denial,
+  DynamicElementSelector,
+  EffectType,
+  ElementChanger,
+  Force,
+  GroupForce,
+  Protection,
+  StatusKey,
+  TargetResolver,
+  TriggerEvent,
+} from '../types/game';
+
+export const ATOMIC_FORCES: AtomicForce[] = [
+  'Slashing',
+  'Piercing',
+  'Shocking',
+  'Crushing',
+  'Fire',
+  'Nature',
+  'Frost',
+  'Lightning',
+  'Shadow',
+  'Holy',
+  'Arcane',
+  'Soul',
+  'Organic',
+  'Mental',
+  'Chemical',
+  'Sound',
+];
+
+export const GROUP_FORCES: GroupForce[] = [
+  'Physical',
+  'Elemental',
+  'Mystical',
+  'Sensory',
+  'All',
+];
+
+export const ALL_FORCES: Force[] = [...ATOMIC_FORCES, ...GROUP_FORCES];
+
+export const FORCE_META: Record<
+  Force,
+  { group: GroupForce | 'All'; color: string; bg: string; description: string }
+> = {
+  Slashing: { group: 'Physical', color: '#f87171', bg: 'bg-red-500/15', description: 'Bladed & cutting strikes' },
+  Piercing: { group: 'Physical', color: '#fb923c', bg: 'bg-orange-500/15', description: 'Puncturing & precision strikes' },
+  Shocking: { group: 'Physical', color: '#facc15', bg: 'bg-yellow-500/15', description: 'Concussive shockwave impact' },
+  Crushing: { group: 'Physical', color: '#a8a29e', bg: 'bg-stone-500/15', description: 'Heavy blunt force' },
+  Fire: { group: 'Elemental', color: '#f97316', bg: 'bg-orange-600/20', description: 'Scorching flame & demonic heat' },
+  Nature: { group: 'Elemental', color: '#4ade80', bg: 'bg-green-500/15', description: 'Living flora, venom & growth' },
+  Frost: { group: 'Elemental', color: '#38bdf8', bg: 'bg-sky-500/15', description: 'Freezing ice & chill' },
+  Lightning: { group: 'Elemental', color: '#fde047', bg: 'bg-yellow-400/15', description: 'High-voltage storm arcs' },
+  Shadow: { group: 'Mystical', color: '#a78bfa', bg: 'bg-violet-500/20', description: 'Void, curses & darkness' },
+  Holy: { group: 'Mystical', color: '#fef08a', bg: 'bg-amber-300/15', description: 'Radiant light & restoration' },
+  Arcane: { group: 'Mystical', color: '#60a5fa', bg: 'bg-blue-500/15', description: 'Pure raw mana & spellcraft' },
+  Soul: { group: 'Mystical', color: '#e879f9', bg: 'bg-fuchsia-500/20', description: 'Spirit, fel & life essence' },
+  Organic: { group: 'Sensory', color: '#34d399', bg: 'bg-emerald-500/15', description: 'Biological tissue & mutation' },
+  Mental: { group: 'Sensory', color: '#f472b6', bg: 'bg-pink-500/15', description: 'Psychic & mind pressure' },
+  Chemical: { group: 'Sensory', color: '#a3e635', bg: 'bg-lime-500/15', description: 'Acid, toxins & alchemy' },
+  Sound: { group: 'Sensory', color: '#22d3ee', bg: 'bg-cyan-500/15', description: 'Sonic resonance & shock' },
+  Physical: { group: 'All', color: '#f87171', bg: 'bg-red-500/15', description: 'All Physical: Slashing, Piercing, Shocking, Crushing' },
+  Elemental: { group: 'All', color: '#fb923c', bg: 'bg-orange-500/15', description: 'All Elemental: Fire, Nature, Frost, Lightning' },
+  Mystical: { group: 'All', color: '#c084fc', bg: 'bg-purple-500/15', description: 'All Mystical: Shadow, Holy, Arcane, Soul' },
+  Sensory: { group: 'All', color: '#2dd4bf', bg: 'bg-teal-500/15', description: 'All Sensory: Organic, Mental, Chemical, Sound' },
+  All: { group: 'All', color: '#f1f5f9', bg: 'bg-slate-400/20', description: 'All 16 Forces simultaneously' },
+};
+
+export function expandForce(force: Force): AtomicForce[] {
+  switch (force) {
+    case 'Physical':
+      return ['Slashing', 'Piercing', 'Shocking', 'Crushing'];
+    case 'Elemental':
+      return ['Fire', 'Nature', 'Frost', 'Lightning'];
+    case 'Mystical':
+      return ['Shadow', 'Holy', 'Arcane', 'Soul'];
+    case 'Sensory':
+      return ['Organic', 'Mental', 'Chemical', 'Sound'];
+    case 'All':
+      return [...ATOMIC_FORCES];
+    default:
+      return [force];
+  }
+}
+
+export const ACTION_TAXONOMY: Record<
+  ActionClass,
+  {
+    types: [ActionType, ActionType];
+    styles: [ActionStyle, ActionStyle];
+    description: string;
+  }
+> = {
+  Attack: {
+    types: ['Armed', 'Unarmed'],
+    styles: ['Melee', 'Ranged'],
+    description: 'Direct offensive strikes using weapons or body.',
+  },
+  Technique: {
+    types: ['Own', 'External'],
+    styles: ['Movement', 'Command'],
+    description: 'Tactical maneuvers, positioning, evasion, and leadership.',
+  },
+  Ability: {
+    types: ['Harmful', 'Harmless'],
+    styles: ['Magic', 'Morphing'],
+    description: 'Supernatural spells, transformations, and arcane effects.',
+  },
+};
+
+export interface TaxonomyRuleInfo {
+  denials: Denial[];
+  protections: Protection[];
+}
+
+/**
+ * Exact 1:1 port of Character.cs projectAction / beTargetedByAction rules.
+ */
+export function getBlockingTaxonomy(
+  actionClass: ActionClass,
+  actionType: ActionType,
+  actionStyle: ActionStyle
+): TaxonomyRuleInfo {
+  const denials: Denial[] = [];
+  const protections: Protection[] = [];
+
+  if (actionClass === 'Attack') {
+    denials.push('Sleep', 'Stun', 'Paralysis');
+    denials.push(actionType === 'Armed' ? 'Disarm' : 'Exhaustion');
+    denials.push(actionStyle === 'Melee' ? 'Hurling' : 'Blindness');
+
+    protections.push('Refuge', 'Incorporeal', 'Block');
+    protections.push(actionType === 'Armed' ? 'Parry' : 'Dodge');
+    protections.push(actionStyle === 'Melee' ? 'Retreat' : 'Wall');
+  } else if (actionClass === 'Technique') {
+    denials.push('Sleep', 'Madness', 'KnockDown');
+    denials.push(actionType === 'Own' ? 'Daze' : 'Isolation');
+    denials.push(actionStyle === 'Movement' ? 'Root' : 'Demoralization');
+
+    protections.push('Refuge', 'Banishment', 'Preparation');
+    protections.push(actionType === 'Own' ? 'Watch' : 'PreInformation');
+    protections.push(actionStyle === 'Movement' ? 'Settlement' : 'Insurgency');
+  } else {
+    denials.push('Madness', 'Stun', 'Despair');
+    denials.push(actionType === 'Harmful' ? 'Pacification' : 'Taunt');
+    denials.push(actionStyle === 'Magic' ? 'Silence' : 'Freeze');
+
+    protections.push('Banishment', 'Incorporeal', 'Nullification');
+    protections.push(actionType === 'Harmful' ? 'Love' : 'Hate');
+    protections.push(actionStyle === 'Magic' ? 'Ward' : 'Stability');
+  }
+
+  return { denials, protections };
+}
+
+export const DENIAL_META: Record<
+  Denial,
+  { blocks: string; verbInf: string; verbPast: string }
+> = {
+  Disarm: { blocks: 'Armed Attacks', verbInf: 'to disarm', verbPast: 'disarmed' },
+  Exhaustion: { blocks: 'Unarmed Attacks', verbInf: 'to exhaust', verbPast: 'exhausted' },
+  Hurling: { blocks: 'Melee Attacks', verbInf: 'to hurl', verbPast: 'hurled' },
+  Blindness: { blocks: 'Ranged Attacks', verbInf: 'to blind', verbPast: 'blinded' },
+  Paralysis: { blocks: 'All Attacks', verbInf: 'to paralyze', verbPast: 'paralyzed' },
+  Isolation: { blocks: 'External Techniques', verbInf: 'to isolate', verbPast: 'isolated' },
+  Daze: { blocks: 'Own Techniques', verbInf: 'to daze', verbPast: 'dazed' },
+  Root: { blocks: 'Movement Techniques', verbInf: 'to root', verbPast: 'rooted' },
+  Demoralization: { blocks: 'Command Techniques', verbInf: 'to demoralize', verbPast: 'demoralized' },
+  KnockDown: { blocks: 'All Techniques', verbInf: 'to knock down', verbPast: 'knocked down' },
+  Silence: { blocks: 'Magic Abilities', verbInf: 'to silence', verbPast: 'silenced' },
+  Freeze: { blocks: 'Morphing Abilities', verbInf: 'to freeze', verbPast: 'frozen' },
+  Pacification: { blocks: 'Harmful Abilities', verbInf: 'to pacify', verbPast: 'pacified' },
+  Taunt: { blocks: 'Harmless Abilities', verbInf: 'to taunt', verbPast: 'taunted' },
+  Despair: { blocks: 'All Abilities', verbInf: 'to despair', verbPast: 'despaired' },
+  Sleep: { blocks: 'Attacks & Techniques', verbInf: 'to numb', verbPast: 'numbed' },
+  Madness: { blocks: 'Techniques & Abilities', verbInf: 'to madden', verbPast: 'maddened' },
+  Stun: { blocks: 'Attacks & Abilities', verbInf: 'to stun', verbPast: 'stunned' },
+  Sabotage: { blocks: 'Actions on Allies', verbInf: 'to sabotage', verbPast: 'sabotaged' },
+  Fear: { blocks: 'Actions on Enemies', verbInf: 'to fear', verbPast: 'feared' },
+};
+
+export const PROTECTION_META: Record<
+  Protection,
+  { blocks: string }
+> = {
+  Parry: { blocks: 'Armed Attacks' },
+  Dodge: { blocks: 'Unarmed Attacks' },
+  Retreat: { blocks: 'Melee Attacks' },
+  Wall: { blocks: 'Ranged Attacks' },
+  Block: { blocks: 'All Attacks' },
+  PreInformation: { blocks: 'External Techniques' },
+  Watch: { blocks: 'Own Techniques' },
+  Settlement: { blocks: 'Movement Techniques' },
+  Insurgency: { blocks: 'Command Techniques' },
+  Preparation: { blocks: 'All Techniques' },
+  Ward: { blocks: 'Magic Abilities' },
+  Stability: { blocks: 'Morphing Abilities' },
+  Love: { blocks: 'Harmful Abilities' },
+  Hate: { blocks: 'Harmless Abilities' },
+  Nullification: { blocks: 'All Abilities' },
+  Refuge: { blocks: 'Attacks & Techniques' },
+  Banishment: { blocks: 'Techniques & Abilities' },
+  Incorporeal: { blocks: 'Attacks & Abilities' },
+  Hostility: { blocks: 'Actions from Allies' },
+  Hiding: { blocks: 'Actions from Enemies' },
+};
+
+export const ALL_DENIALS: Denial[] = Object.keys(DENIAL_META) as Denial[];
+export const ALL_PROTECTIONS: Protection[] = Object.keys(PROTECTION_META) as Protection[];
+
+export const STATUS_KEYS: Array<{ key: StatusKey; label: string }> = [
+  { key: 'Maximum_Life', label: 'Maximum Life' },
+  { key: 'Current_Life', label: 'Current Life' },
+  { key: 'Minimum_Life', label: 'Minimum Life' },
+  { key: 'Speed', label: 'Speed' },
+];
+
+export const ELEMENT_CHANGERS: Array<{
+  op: ElementChanger;
+  label: string;
+  hint: string;
+}> = [
+  { op: 'Add', label: 'Add', hint: 'Increase or apply' },
+  { op: 'Remove', label: 'Remove', hint: 'Subtract, dispel, or destroy' },
+  { op: 'Steal', label: 'Steal', hint: 'Take from target and give to caster' },
+  { op: 'GiveAway', label: 'Give Away', hint: 'Transfer from caster to target' },
+  { op: 'Replace', label: 'Replace / Set', hint: 'Overwrite value or transform minion' },
+  { op: 'Swap', label: 'Swap', hint: 'Exchange between target and caster' },
+  { op: 'Convert', label: 'Convert', hint: 'Transform primary stat into secondary stat' },
+  { op: 'Invert', label: 'Invert', hint: 'Multiply current stat by -1' },
+  { op: 'Reverse', label: 'Reverse', hint: 'Flip opposing stat (e.g. Power ↔ Vulnerability)' },
+];
+
+export const TARGET_RESOLVERS: Array<{ value: TargetResolver; label: string; group: string }> = [
+  { value: 'Self', label: 'Self (Effect Caster)', group: 'Direct' },
+  { value: 'Aim', label: 'Selected Aim', group: 'Direct' },
+  { value: 'Caster', label: 'Action Caster', group: 'Direct' },
+  { value: 'TriggerCaster', label: 'Trigger Event Caster', group: 'Trigger' },
+  { value: 'TriggerTarget', label: 'Trigger Event Target', group: 'Trigger' },
+  { value: 'StoredTarget', label: 'Stored Target', group: 'Trigger' },
+  { value: 'All', label: 'All Living Characters', group: 'Area' },
+  { value: 'AllAllies', label: 'All Allies', group: 'Area' },
+  { value: 'AllFoes', label: 'All Enemies', group: 'Area' },
+  { value: 'AllHeroes', label: 'All Heroes', group: 'Area' },
+  { value: 'AllAlliedHeroes', label: 'All Allied Heroes', group: 'Area' },
+  { value: 'AllEnemyHeroes', label: 'All Enemy Heroes', group: 'Area' },
+  { value: 'AllMinions', label: 'All Minions', group: 'Area' },
+  { value: 'AllAlliedMinions', label: 'All Allied Minions', group: 'Area' },
+  { value: 'AllEnemyMinions', label: 'All Enemy Minions', group: 'Area' },
+  { value: 'Random', label: 'Random Character', group: 'Random' },
+  { value: 'RandomAlly', label: 'Random Ally', group: 'Random' },
+  { value: 'RandomFoe', label: 'Random Enemy', group: 'Random' },
+  { value: 'RandomHero', label: 'Random Hero', group: 'Random' },
+  { value: 'RandomAlliedHero', label: 'Random Allied Hero', group: 'Random' },
+  { value: 'RandomEnemyHero', label: 'Random Enemy Hero', group: 'Random' },
+  { value: 'RandomMinion', label: 'Random Minion', group: 'Random' },
+  { value: 'RandomAlliedMinion', label: 'Random Allied Minion', group: 'Random' },
+  { value: 'RandomEnemyMinion', label: 'Random Enemy Minion', group: 'Random' },
+];
+
+export const DYNAMIC_SELECTORS: Array<{ value: DynamicElementSelector; label: string }> = [
+  { value: 'Static', label: 'Specific Entity' },
+  { value: 'RandomOnDatabase', label: 'Random from Database' },
+  { value: 'RandomOnTarget', label: 'Random on Target' },
+  { value: 'NewestOnTarget', label: 'Newest on Target' },
+  { value: 'OldestOnTarget', label: 'Oldest on Target' },
+  { value: 'StrongestOnTarget', label: 'Strongest on Target' },
+  { value: 'WeakestOnTarget', label: 'Weakest on Target' },
+  { value: 'LongestOnTarget', label: 'Longest Duration on Target' },
+  { value: 'ShortestOnTarget', label: 'Shortest Duration on Target' },
+  { value: 'StoredInTarget', label: 'Stored in Target' },
+  { value: 'RandomOnCaster', label: 'Random on Caster' },
+  { value: 'NewestOnCaster', label: 'Newest on Caster' },
+  { value: 'OldestOnCaster', label: 'Oldest on Caster' },
+  { value: 'StrongestOnCaster', label: 'Strongest on Caster' },
+  { value: 'WeakestOnCaster', label: 'Weakest on Caster' },
+  { value: 'LongestOnCaster', label: 'Longest Duration on Caster' },
+  { value: 'ShortestOnCaster', label: 'Shortest Duration on Caster' },
+  { value: 'StoredInCaster', label: 'Stored in Caster' },
+];
+
+export const TRIGGER_GROUPS: Array<{
+  group: string;
+  events: Array<{ event: TriggerEvent; label: string }>;
+}> = [
+  {
+    group: 'Combat & Actions (Active — When Holder Acts)',
+    events: [
+      { event: 'ActionGenerating', label: 'Turn Start (Generating Actions)' },
+      { event: 'ProjectingAction', label: 'When Projecting an Action (Before Checks)' },
+      { event: 'Acting', label: 'When Acting Successfully' },
+      { event: 'DealingLifeDamage', label: 'When Dealing Life Damage' },
+      { event: 'DealingBarrierDamage', label: 'When Dealing Barrier Damage' },
+      { event: 'BreakingBarrier', label: 'When Breaking a Barrier' },
+      { event: 'Healing', label: 'When Healing' },
+      { event: 'HeroKilling', label: 'When Killing a Hero' },
+      { event: 'MinionKilling', label: 'When Killing a Minion' },
+      { event: 'CounteredByDenial', label: 'When Countered by Denial' },
+      { event: 'CounteredByProtection', label: 'When Countered by Protection' },
+    ],
+  },
+  {
+    group: 'Combat & Actions (Passive — When Holder is Targeted)',
+    events: [
+      { event: 'BeingProjected', label: 'When Targeted by Incoming Action (Before Checks)' },
+      { event: 'BeingTargeted', label: 'When Hit by an Action' },
+      { event: 'TakingLifeDamage', label: 'When Taking Life Damage' },
+      { event: 'TakingBarrierDamage', label: 'When Barrier Takes Damage' },
+      { event: 'TakingBarrierBreaking', label: 'When Own Barrier Breaks' },
+      { event: 'BeingHealed', label: 'When Being Healed' },
+      { event: 'HeroDying', label: 'When Hero Dies' },
+      { event: 'MinionDying', label: 'When Minion Dies' },
+      { event: 'SavedByDenial', label: 'When Saved by Caster Denial' },
+      { event: 'SavedByProtection', label: 'When Saved by Own Protection' },
+    ],
+  },
+  {
+    group: 'Stats, Denials & Protections (Active / Passive)',
+    events: [
+      { event: 'Statusing', label: 'When Changing Status (Active)' },
+      { event: 'BeingStatused', label: 'When Status Changes (Passive)' },
+      { event: 'Denying', label: 'When Applying Denial (Active)' },
+      { event: 'BeingDenied', label: 'When Receiving Denial (Passive)' },
+      { event: 'Protecting', label: 'When Granting Protection (Active)' },
+      { event: 'BeingProtected', label: 'When Receiving Protection (Passive)' },
+      { event: 'Powering', label: 'When Changing Power (Active)' },
+      { event: 'BeingPowered', label: 'When Power Changes (Passive)' },
+      { event: 'Resisting', label: 'When Changing Resistance (Active)' },
+      { event: 'BeingResisted', label: 'When Resistance Changes (Passive)' },
+      { event: 'Vulnerabiliting', label: 'When Changing Vulnerability (Active)' },
+      { event: 'BeingVulnerabilited', label: 'When Vulnerability Changes (Passive)' },
+      { event: 'Bonusing', label: 'When Changing Bonus (Active)' },
+      { event: 'BeingBonused', label: 'When Bonus Changes (Passive)' },
+    ],
+  },
+  {
+    group: 'Elements & Minions (Active / Passive)',
+    events: [
+      { event: 'Applying', label: 'When Applying Buff' },
+      { event: 'GettingApplied', label: 'When Buff Applied to Self' },
+      { event: 'Dispelling', label: 'When Dispelling Buff' },
+      { event: 'GettingDispelled', label: 'When Buff Dispelled' },
+      { event: 'Absorbing', label: 'When Absorbing Buff' },
+      { event: 'GettingAbsorbed', label: 'When Buff Absorbed' },
+      { event: 'Expelling', label: 'When Expelling Buff' },
+      { event: 'GettingExpelled', label: 'When Buff Expelled' },
+      { event: 'Building', label: 'When Building Barrier' },
+      { event: 'GettingBuilt', label: 'When Barrier Built on Self' },
+      { event: 'Detaching', label: 'When Detaching Barrier' },
+      { event: 'GettingDetached', label: 'When Barrier Detached' },
+      { event: 'Replacing', label: 'When Stealing/Replacing Barrier' },
+      { event: 'GettingReplaced', label: 'When Barrier Replaced' },
+      { event: 'Transferring', label: 'When Transferring Barrier' },
+      { event: 'GettingTransferred', label: 'When Barrier Transferred' },
+      { event: 'Creating', label: 'When Creating Item' },
+      { event: 'GettingCreated', label: 'When Item Created on Self' },
+      { event: 'Breaking', label: 'When Breaking Item' },
+      { event: 'GettingBroken', label: 'When Item Broken' },
+      { event: 'Stealing', label: 'When Stealing Item' },
+      { event: 'GettingStolen', label: 'When Item Stolen' },
+      { event: 'Giving', label: 'When Giving Item' },
+      { event: 'Receiving', label: 'When Receiving Item' },
+      { event: 'Stablishing', label: 'When Establishing Field' },
+      { event: 'Destroying', label: 'When Destroying Field' },
+      { event: 'Claiming', label: 'When Claiming Field' },
+      { event: 'Passing', label: 'When Passing Field' },
+      { event: 'Spawning', label: 'When Spawning Minion' },
+      { event: 'Unsummoning', label: 'When Unsummoning Minion' },
+      { event: 'Transforming', label: 'When Transforming Minion' },
+    ],
+  },
+];
+
+export function elementVerb(type: EffectType, op: ElementChanger = 'Add'): string {
+  switch (type) {
+    case 'Buff':
+      return op === 'Add' ? 'apply' : op === 'Remove' ? 'dispel' : op === 'Steal' ? 'absorb' : 'expel';
+    case 'Barrier':
+      return op === 'Add' ? 'build' : op === 'Remove' ? 'detach' : op === 'Steal' ? 'replace' : 'transfer';
+    case 'Item':
+      return op === 'Add' ? 'create' : op === 'Remove' ? 'break' : op === 'Steal' ? 'steal' : 'give';
+    case 'Field':
+      return op === 'Add' ? 'establish' : op === 'Remove' ? 'destroy' : op === 'Steal' ? 'claim' : 'pass';
+    case 'Minion':
+      return op === 'Add'
+        ? 'spawn'
+        : op === 'Remove'
+        ? 'unsummon'
+        : op === 'Steal'
+        ? 'enslave'
+        : op === 'Replace'
+        ? 'transform into'
+        : 'bind';
+    default:
+      return op.toLowerCase();
+  }
+}
+
+export function isPassiveTrigger(event: TriggerEvent): boolean {
+  const passive: Set<TriggerEvent> = new Set([
+    'BeingTargeted',
+    'BeingProjected',
+    'SavedByDenial',
+    'SavedByProtection',
+    'TakingLifeDamage',
+    'TakingBarrierDamage',
+    'TakingBarrierBreaking',
+    'BeingHealed',
+    'BeingDenied',
+    'BeingProtected',
+    'GettingApplied',
+    'GettingDispelled',
+    'GettingAbsorbed',
+    'GettingExpelled',
+    'GettingBuilt',
+    'GettingDetached',
+    'GettingReplaced',
+    'GettingTransferred',
+    'GettingCreated',
+    'GettingBroken',
+    'GettingStolen',
+    'Receiving',
+    'BeingPowered',
+    'BeingResisted',
+    'BeingStatused',
+    'BeingVulnerabilited',
+    'BeingBonused',
+    'HeroDying',
+    'MinionDying',
+  ]);
+  return passive.has(event);
+}

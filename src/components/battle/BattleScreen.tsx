@@ -1,0 +1,773 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Crosshair,
+  FastForward,
+  Flame,
+  Info,
+  Pause,
+  Play,
+  RotateCcw,
+  ScrollText,
+  Shield,
+  SkipForward,
+  Swords,
+  Trophy,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { generateAiOrders } from '../../engine/ai';
+import { createBattleState, submitTurn } from '../../engine/battleEngine';
+import { ALL_DENIALS, ALL_PROTECTIONS } from '../../engine/taxonomy';
+import type {
+  ActiveElementInstance,
+  BattleCharacter,
+  BattleSnapshot,
+  BattleState,
+  BattleStep,
+  EntityRef,
+  PlayerOrder,
+  TeamSide,
+} from '../../types/game';
+import { isSfxMuted, playSfx, setSfxMuted } from '../../utils/sound';
+import { DetailsModal } from '../common/DetailsModal';
+import type { MatchLaunchConfig } from '../lobby/HeroSelectScreen';
+
+interface BattleScreenProps {
+  config: MatchLaunchConfig;
+  onExit: () => void;
+}
+
+const SPEED_MS: Record<string, number> = {
+  '1x': 900,
+  '2x': 450,
+  '4x': 180,
+  Instant: 0,
+};
+
+function LifeBar({ current, max }: { current: number; max: number }) {
+  const safeMax = Math.max(1, max);
+  const pct = Math.max(0, Math.min(100, (current / safeMax) * 100));
+  const extraTiers = Math.max(0, Math.floor((max - 1) / 100));
+  const barColor =
+    pct > 55 ? 'bg-emerald-500' : pct > 25 ? 'bg-amber-500' : 'bg-rose-500';
+
+  return (
+    <div className="space-y-0.5">
+      <div className="flex items-center justify-between text-[11px] font-bold">
+        <span className="text-slate-200">
+          {current} / {max} HP
+        </span>
+        {extraTiers > 0 && (
+          <span className="rounded bg-amber-500/20 px-1.5 text-[10px] text-amber-300">
+            Tier {extraTiers + 1}
+          </span>
+        )}
+      </div>
+      <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-800 ring-1 ring-slate-700">
+        <div className={`h-full transition-all duration-300 ${barColor}`} style={{ width: `${pct}%` }} />
+      </div>
+    </div>
+  );
+}
+
+export function BattleScreen({ config, onExit }: BattleScreenProps) {
+  const db = config.matchDb;
+
+  // Determine which canonical team belongs to the local player's left side
+  const myCanonicalTeam: TeamSide =
+    config.mode === 'online' && config.localRole === 'guest' ? 'enemies' : 'allies';
+  const foeCanonicalTeam: TeamSide = myCanonicalTeam === 'allies' ? 'enemies' : 'allies';
+
+  const initialBattle = useMemo(
+    () => createBattleState(config.allyHeroIds, config.enemyHeroIds, db, config.seed),
+    [config.allyHeroIds, config.enemyHeroIds, db, config.seed]
+  );
+
+  const [battleState, setBattleState] = useState<BattleState>(initialBattle.state);
+
+  // Playback queue
+  const [stepQueue, setStepQueue] = useState<BattleStep[]>(initialBattle.steps);
+  const [cursor, setCursor] = useState(0);
+  const [isPlaying, setIsPlaying] = useState(true);
+  const [speed, setSpeed] = useState<keyof typeof SPEED_MS>('2x');
+  const [muted, setMuted] = useState(() => isSfxMuted());
+
+  // Planning orders
+  const [planningTeam, setPlanningTeam] = useState<TeamSide>(myCanonicalTeam);
+  const [draftOrders, setDraftOrders] = useState<Record<string, PlayerOrder>>({});
+  const [hotseatP1Orders, setHotseatP1Orders] = useState<PlayerOrder[] | null>(null);
+  const [aimingForId, setAimingForId] = useState<string | null>(null);
+
+  // Online turn lockstep state
+  const [localOrdersSent, setLocalOrdersSent] = useState<PlayerOrder[] | null>(null);
+  const [remoteOrdersReceived, setRemoteOrdersReceived] = useState<PlayerOrder[] | null>(null);
+
+  // Modals / logs
+  const [inspectRef, setInspectRef] = useState<{ hero?: ReturnType<typeof db.heroes.find>; ref?: EntityRef } | null>(null);
+  const [showLog, setShowLog] = useState(true);
+
+  const isAnimating = cursor < stepQueue.length;
+  const activeStep: BattleStep | undefined = isAnimating
+    ? stepQueue[cursor]
+    : stepQueue[stepQueue.length - 1];
+
+  const displayedSnapshot: BattleSnapshot = useMemo(() => {
+    if (activeStep) return activeStep.snapshot;
+    return {
+      turn: battleState.turn,
+      winner: battleState.winner,
+      characters: battleState.characters,
+      allyIds: battleState.livingIds.filter((id) => battleState.characters[id]?.team === 'allies'),
+      enemyIds: battleState.livingIds.filter((id) => battleState.characters[id]?.team === 'enemies'),
+      activeFields: battleState.activeFields,
+    };
+  }, [activeStep, battleState]);
+
+  // Step Playback Timer
+  useEffect(() => {
+    if (!isPlaying || !isAnimating) return;
+    const delay = SPEED_MS[speed];
+    if (delay === 0) {
+      setCursor(stepQueue.length);
+      return;
+    }
+    const timer = setTimeout(() => {
+      const nextStep = stepQueue[cursor];
+      if (nextStep?.kind === 'death') playSfx('cancel');
+      else if (nextStep?.kind === 'victory') playSfx('win');
+      else if (nextStep?.kind === 'action') playSfx('mid');
+      setCursor((c) => c + 1);
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [isPlaying, isAnimating, cursor, speed, stepQueue]);
+
+  // Initialize default draft orders whenever turn changes or playback finishes
+  useEffect(() => {
+    if (isAnimating) return;
+    setDraftOrders((prev) => {
+      const next: Record<string, PlayerOrder> = {};
+      for (const id of battleState.livingIds) {
+        const ch = battleState.characters[id];
+        if (!ch || !ch.alive) continue;
+        const existing = prev[id];
+        const validAim =
+          existing && battleState.characters[existing.aimId]?.alive
+            ? existing.aimId
+            : battleState.characters[ch.aimId]?.alive
+            ? ch.aimId
+            : battleState.livingIds.find((oid) => battleState.characters[oid]?.team !== ch.team) ?? id;
+
+        next[id] = {
+          characterInstanceId: id,
+          aimId: validAim,
+          act: existing?.act ?? ch.act ?? 'Q',
+          decision: existing?.decision ?? ch.decision ?? 1,
+        };
+      }
+      return next;
+    });
+  }, [battleState, isAnimating]);
+
+  // PeerJS incoming turn orders listener
+  const turnRef = useRef(battleState.turn);
+  turnRef.current = battleState.turn;
+
+  useEffect(() => {
+    if (config.mode !== 'online' || !config.peerSession) return;
+    config.peerSession.setCallbacks({
+      onMessage: (msg) => {
+        if (msg.type === 'TURN_ORDERS' && msg.turn === turnRef.current) {
+          setRemoteOrdersReceived(msg.orders);
+        }
+      },
+    });
+  }, [config.mode, config.peerSession]);
+
+  // Execute turn once both online players have submitted
+  useEffect(() => {
+    if (config.mode !== 'online' || !localOrdersSent || !remoteOrdersReceived) return;
+    const allOrders = [...localOrdersSent, ...remoteOrdersReceived];
+    const res = submitTurn(battleState, allOrders, db);
+    setBattleState(res.state);
+    setStepQueue(res.steps);
+    setCursor(0);
+    setIsPlaying(true);
+    setLocalOrdersSent(null);
+    setRemoteOrdersReceived(null);
+  }, [localOrdersSent, remoteOrdersReceived, battleState, config.mode, db]);
+
+  const collectTeamOrders = (team: TeamSide): PlayerOrder[] => {
+    return battleState.livingIds
+      .filter((id) => battleState.characters[id]?.team === team && battleState.characters[id]?.alive)
+      .map((id) => {
+        const ch = battleState.characters[id];
+        return (
+          draftOrders[id] ?? {
+            characterInstanceId: id,
+            aimId: ch.aimId,
+            act: ch.act,
+            decision: ch.decision,
+          }
+        );
+      });
+  };
+
+  const handleFightClick = () => {
+    if (isAnimating || battleState.winner) return;
+    playSfx('major');
+    setAimingForId(null);
+
+    if (config.mode === 'ai') {
+      const playerOrders = collectTeamOrders(myCanonicalTeam);
+      const aiOrders = generateAiOrders(battleState, foeCanonicalTeam, db);
+      const res = submitTurn(battleState, [...playerOrders, ...aiOrders], db);
+      setBattleState(res.state);
+      setStepQueue(res.steps);
+      setCursor(0);
+      setIsPlaying(true);
+    } else if (config.mode === 'hotseat') {
+      if (planningTeam === 'allies') {
+        setHotseatP1Orders(collectTeamOrders('allies'));
+        setPlanningTeam('enemies');
+      } else {
+        const p2Orders = collectTeamOrders('enemies');
+        const res = submitTurn(battleState, [...(hotseatP1Orders ?? []), ...p2Orders], db);
+        setBattleState(res.state);
+        setStepQueue(res.steps);
+        setCursor(0);
+        setIsPlaying(true);
+        setHotseatP1Orders(null);
+        setPlanningTeam('allies');
+      }
+    } else if (config.mode === 'online') {
+      const myOrders = collectTeamOrders(myCanonicalTeam);
+      config.peerSession?.send({ type: 'TURN_ORDERS', turn: battleState.turn, orders: myOrders });
+      setLocalOrdersSent(myOrders);
+    }
+  };
+
+  const handleRematch = () => {
+    const newSeed = Date.now() >>> 0;
+    const init = createBattleState(config.allyHeroIds, config.enemyHeroIds, db, newSeed);
+    setBattleState(init.state);
+    setStepQueue(init.steps);
+    setCursor(0);
+    setIsPlaying(true);
+    setPlanningTeam(myCanonicalTeam);
+    setHotseatP1Orders(null);
+  };
+
+  const allLivingChars = Object.values(displayedSnapshot.characters).filter((c) => c.alive);
+  const leftChars = allLivingChars.filter((c) => c.team === myCanonicalTeam);
+  const rightChars = allLivingChars.filter((c) => c.team === foeCanonicalTeam);
+
+  const canControlChar = (c: BattleCharacter) =>
+    !isAnimating &&
+    !battleState.winner &&
+    !localOrdersSent &&
+    c.alive &&
+    (config.mode === 'hotseat' ? c.team === planningTeam : c.team === myCanonicalTeam);
+
+  const renderCharacterCard = (c: BattleCharacter) => {
+    const ord = draftOrders[c.instanceId];
+    const aimChar = ord ? displayedSnapshot.characters[ord.aimId] : displayedSnapshot.characters[c.aimId];
+    const isCasterFlashing = isAnimating && activeStep?.casterId === c.instanceId;
+    const isTargetFlashing = isAnimating && activeStep?.targetId === c.instanceId;
+    const isControlled = canControlChar(c);
+    const heroDef = c.kind === 'Hero' ? db.heroes.find((h) => h.id === c.defId) : undefined;
+    const activeSkillId =
+      c.kind === 'Hero' && c.heroKit
+        ? ord?.act === 'W'
+          ? c.heroKit.wSkillId
+          : ord?.act === 'E'
+          ? c.heroKit.eSkillId
+          : ord?.act === 'R'
+          ? c.heroKit.rSkillId
+          : c.heroKit.qSkillId
+        : undefined;
+    const activeSkill = activeSkillId ? db.skills.find((s) => s.id === activeSkillId) : undefined;
+
+    const totalBarrier = c.barriers.reduce((acc, b) => acc + b.charges, 0);
+    const activeDenials = ALL_DENIALS.filter((d) => c.denial[d] > 0);
+    const activeProtections = ALL_PROTECTIONS.filter((p) => c.protection[p] > 0);
+    const elements: ActiveElementInstance[] = [...c.buffs, ...c.barriers, ...c.items];
+
+    return (
+      <div
+        key={c.instanceId}
+        onClick={() => {
+          if (aimingForId) {
+            playSfx('pop');
+            setDraftOrders((prev) => ({
+              ...prev,
+              [aimingForId]: {
+                ...(prev[aimingForId] ?? {
+                  characterInstanceId: aimingForId,
+                  aimId: c.instanceId,
+                  act: 'Q',
+                  decision: 1,
+                }),
+                aimId: c.instanceId,
+              },
+            }));
+            setAimingForId(null);
+          }
+        }}
+        className={`relative rounded-2xl border bg-slate-900/90 p-3.5 transition ${
+          aimingForId
+            ? 'cursor-crosshair border-amber-400/80 ring-2 ring-amber-400/30 hover:bg-slate-800'
+            : isCasterFlashing
+            ? 'animate-caster-glow border-amber-400'
+            : isTargetFlashing
+            ? 'animate-target-glow border-rose-500'
+            : 'border-slate-800'
+        }`}
+      >
+        {/* Top Row: Portrait + Name + HP */}
+        <div className="flex items-start gap-3">
+          <div className="relative shrink-0">
+            <img
+              src={c.icon || './assets/images/Empty.png'}
+              alt={c.name}
+              className={`h-16 w-16 rounded-xl border object-cover ${
+                c.kind === 'Minion' ? 'border-teal-500/60' : 'border-slate-600'
+              }`}
+            />
+            {c.kind === 'Minion' && (
+              <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 rounded bg-teal-600 px-1.5 text-[9px] font-bold text-white">
+                MINION
+              </span>
+            )}
+          </div>
+
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="truncate text-sm font-bold text-white">{c.name}</div>
+              {heroDef && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setInspectRef({ hero: heroDef });
+                  }}
+                  className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-amber-300"
+                  title="Inspect Hero Kit"
+                >
+                  <Info className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            <LifeBar current={c.status.Current_Life} max={c.status.Maximum_Life} />
+
+            {totalBarrier > 0 && (
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-cyan-300">
+                <Shield className="h-3.5 w-3.5" />
+                <span>Barrier: {totalBarrier}</span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Denials & Protections Pills */}
+        {(activeDenials.length > 0 || activeProtections.length > 0) && (
+          <div className="mt-2.5 flex flex-wrap gap-1">
+            {activeDenials.map((d) => (
+              <span key={d} className="rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300">
+                {d} ({c.denial[d]}t)
+              </span>
+            ))}
+            {activeProtections.map((p) => (
+              <span key={p} className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">
+                {p} ({c.protection[p]}t)
+              </span>
+            ))}
+          </div>
+        )}
+
+        {/* Active Buffs / Barriers / Items Tray */}
+        {elements.length > 0 && (
+          <div className="mt-2.5 flex flex-wrap gap-1.5">
+            {elements.map((el) => (
+              <button
+                key={el.instanceId}
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const col =
+                    el.category === 'Buff'
+                      ? 'buffs'
+                      : el.category === 'Barrier'
+                      ? 'barriers'
+                      : el.category === 'Item'
+                      ? 'items'
+                      : 'fields';
+                  setInspectRef({ ref: { collection: col, id: el.defId } });
+                }}
+                title={`${el.name} (${el.charges}x${el.permanent ? ', Permanent' : `, ${el.duration}t`})`}
+                className="relative flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950/80 px-1.5 py-1 text-[10px] text-slate-200 hover:border-amber-400"
+              >
+                <img src={el.icon} alt={el.name} className="h-4 w-4 rounded object-cover" />
+                <span className="font-bold text-amber-300">{el.charges}</span>
+                {!el.permanent && <span className="text-slate-400">({el.duration}t)</span>}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Tactical Controls (Only for Active Planning Team) */}
+        {isControlled && (
+          <div
+            className="mt-3 space-y-2 border-t border-slate-800 pt-2.5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {c.kind === 'Hero' && c.heroKit && (
+              <div className="grid grid-cols-4 gap-1.5">
+                {(['Q', 'W', 'E', 'R'] as const).map((actKey) => {
+                  const skId =
+                    actKey === 'Q'
+                      ? c.heroKit!.qSkillId
+                      : actKey === 'W'
+                      ? c.heroKit!.wSkillId
+                      : actKey === 'E'
+                      ? c.heroKit!.eSkillId
+                      : c.heroKit!.rSkillId;
+                  const sk = db.skills.find((s) => s.id === skId);
+                  const selected = (ord?.act ?? 'Q') === actKey;
+                  return (
+                    <button
+                      key={actKey}
+                      type="button"
+                      title={sk ? `${sk.name}: ${sk.text}` : actKey}
+                      onClick={() => {
+                        playSfx('minor');
+                        setDraftOrders((prev) => ({
+                          ...prev,
+                          [c.instanceId]: {
+                            ...(prev[c.instanceId] ?? {
+                              characterInstanceId: c.instanceId,
+                              aimId: c.aimId,
+                              act: actKey,
+                              decision: 1,
+                            }),
+                            act: actKey,
+                            decision: sk && sk.decisionBounds > 0 ? 1 : 0,
+                          },
+                        }));
+                      }}
+                      className={`flex flex-col items-center rounded-xl border p-1.5 transition ${
+                        selected
+                          ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                          : 'border-slate-700 bg-slate-950/70 text-slate-400 hover:border-slate-500'
+                      }`}
+                    >
+                      <img
+                        src={sk?.icon || './assets/images/Empty.png'}
+                        alt={actKey}
+                        className="h-7 w-7 rounded object-cover"
+                      />
+                      <span className="mt-0.5 text-[10px] font-black">{actKey}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Selected Skill Summary + Decision + Aim */}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              {activeSkill && activeSkill.decisionBounds > 0 && (
+                <select
+                  value={ord?.decision ?? 1}
+                  onChange={(e) =>
+                    setDraftOrders((prev) => ({
+                      ...prev,
+                      [c.instanceId]: {
+                        ...prev[c.instanceId],
+                        decision: Number(e.target.value),
+                      },
+                    }))
+                  }
+                  className="rounded-lg border border-indigo-500/50 bg-indigo-950/40 px-2 py-1 text-[11px] font-semibold text-indigo-200"
+                >
+                  {Array.from({ length: activeSkill.decisionBounds }, (_, i) => i + 1).map((d) => (
+                    <option key={d} value={d}>
+                      #{d} {activeSkill.decisionLabels?.[d - 1] ?? `Option ${d}`}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setAimingForId(aimingForId === c.instanceId ? null : c.instanceId)}
+                className={`ml-auto flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-semibold transition ${
+                  aimingForId === c.instanceId
+                    ? 'border-amber-400 bg-amber-500 text-slate-950'
+                    : 'border-slate-700 bg-slate-950 text-slate-200 hover:border-amber-400'
+                }`}
+              >
+                <Crosshair className="h-3.5 w-3.5" />
+                <span>Aim: {aimChar?.name ?? 'Select'}</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div className="mx-auto max-w-7xl space-y-4 p-4 pb-10">
+      {/* Top Battle HUD */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/90 px-4 py-3">
+        <div className="flex items-center gap-3">
+          <span className="rounded-xl bg-amber-500/20 px-3 py-1 text-xs font-black text-amber-300">
+            TURN {displayedSnapshot.turn}
+          </span>
+          <span className="text-xs font-medium text-slate-300">
+            {config.mode === 'hotseat' && !isAnimating
+              ? `Planning: ${planningTeam === 'allies' ? 'Player 1 (Left)' : 'Player 2 (Right)'}`
+              : localOrdersSent
+              ? `Waiting for ${config.opponentUsername ?? 'Friend'}...`
+              : isAnimating
+              ? 'Resolving Turn Events...'
+              : 'Choose Skills & Targets'}
+          </span>
+          {aimingForId && (
+            <span className="animate-pulse rounded-lg bg-amber-500 px-2.5 py-1 text-xs font-bold text-slate-950">
+              Click any character card to set Aim!
+            </span>
+          )}
+        </div>
+
+        {/* Playback & Speed Controls */}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setIsPlaying((p) => !p)}
+            disabled={!isAnimating}
+            className="rounded-lg border border-slate-700 bg-slate-800 p-1.5 text-slate-200 hover:bg-slate-700 disabled:opacity-40"
+            title={isPlaying ? 'Pause' : 'Play'}
+          >
+            {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => setCursor((c) => Math.min(stepQueue.length, c + 1))}
+            disabled={!isAnimating}
+            className="rounded-lg border border-slate-700 bg-slate-800 p-1.5 text-slate-200 hover:bg-slate-700 disabled:opacity-40"
+            title="Next Step"
+          >
+            <SkipForward className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setCursor(stepQueue.length)}
+            disabled={!isAnimating}
+            className="rounded-lg border border-slate-700 bg-slate-800 p-1.5 text-slate-200 hover:bg-slate-700 disabled:opacity-40"
+            title="Skip to Planning"
+          >
+            <FastForward className="h-4 w-4" />
+          </button>
+
+          <select
+            value={speed}
+            onChange={(e) => setSpeed(e.target.value as keyof typeof SPEED_MS)}
+            className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-white"
+          >
+            <option value="1x">1x Speed</option>
+            <option value="2x">2x Speed</option>
+            <option value="4x">4x Speed</option>
+            <option value="Instant">Instant</option>
+          </select>
+
+          <button
+            type="button"
+            onClick={() => {
+              const next = !muted;
+              setMuted(next);
+              setSfxMuted(next);
+            }}
+            className="rounded-lg border border-slate-700 bg-slate-800 p-1.5 text-slate-200 hover:bg-slate-700"
+            title="Toggle SFX"
+          >
+            {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowLog((s) => !s)}
+            className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 hover:bg-slate-700"
+          >
+            <ScrollText className="h-3.5 w-3.5" />
+            Log
+          </button>
+
+          <button
+            type="button"
+            onClick={onExit}
+            className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-semibold text-rose-300 hover:bg-rose-500/20"
+          >
+            Leave
+          </button>
+        </div>
+      </div>
+
+      {/* Active Global Fields Banner */}
+      {displayedSnapshot.activeFields.length > 0 && (
+        <div className="flex flex-wrap items-center justify-center gap-2 rounded-xl border border-orange-500/30 bg-orange-950/20 px-4 py-2">
+          <Flame className="h-4 w-4 text-orange-400" />
+          <span className="text-xs font-bold text-orange-300">Active Fields:</span>
+          {displayedSnapshot.activeFields.map((fld) => (
+            <button
+              key={fld.instanceId}
+              onClick={() => setInspectRef({ ref: { collection: 'fields', id: fld.defId } })}
+              className="flex items-center gap-1.5 rounded-lg border border-orange-500/40 bg-slate-900 px-2.5 py-1 text-xs text-orange-100 hover:border-orange-400"
+            >
+              <img src={fld.icon} alt={fld.name} className="h-4 w-4 rounded object-cover" />
+              <span>{fld.name}</span>
+              <span className="font-bold text-amber-300">×{fld.charges}</span>
+              {!fld.permanent && <span className="text-slate-400">({fld.duration}t)</span>}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Current Event Spotlight */}
+      {activeStep && (
+        <div
+          className={`flex items-center gap-3 rounded-2xl border px-4 py-3 shadow-lg ${
+            activeStep.failed
+              ? 'border-rose-500/40 bg-rose-950/25'
+              : 'border-amber-500/40 bg-slate-900/95'
+          }`}
+        >
+          <img
+            src={activeStep.icon || './assets/images/Tittle.png'}
+            alt="Event"
+            className="h-11 w-11 shrink-0 rounded-xl border border-slate-700 object-cover"
+          />
+          <div className="min-w-0 flex-1">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
+              {isAnimating ? `Step ${cursor + 1} / ${stepQueue.length}` : 'Latest Event'} • Priority{' '}
+              {activeStep.priority}
+            </div>
+            <div className="text-sm font-medium text-white">{activeStep.summary}</div>
+          </div>
+
+          {!isAnimating && !displayedSnapshot.winner && (
+            <button
+              type="button"
+              disabled={Boolean(localOrdersSent)}
+              onClick={handleFightClick}
+              className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-5 py-2.5 text-sm font-black text-slate-950 shadow-lg transition hover:scale-105 disabled:opacity-40"
+            >
+              <Swords className="h-4 w-4" />
+              {config.mode === 'hotseat' && planningTeam === 'allies'
+                ? 'LOCK P1 ORDERS'
+                : localOrdersSent
+                ? 'WAITING...'
+                : 'FIGHT!'}
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Main 3-Column Arena */}
+      <div className="grid gap-4 lg:grid-cols-12">
+        {/* Left Squad (Your Team) */}
+        <div className="space-y-3 lg:col-span-4">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-400">
+            {config.localUsername ? `${config.localUsername}'s Squad` : 'Allied Squad'} ({leftChars.length})
+          </h3>
+          {leftChars.map(renderCharacterCard)}
+        </div>
+
+        {/* Center: Battle Log & Action Timeline */}
+        <div className="space-y-3 lg:col-span-4">
+          {showLog && (
+            <div className="flex h-[520px] flex-col rounded-2xl border border-slate-800 bg-slate-900/80">
+              <div className="border-b border-slate-800 px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-slate-400">
+                Combat Log ({battleState.log.length} Events)
+              </div>
+              <div className="flex-1 space-y-1.5 overflow-y-auto p-3 text-xs">
+                {battleState.log.map((entry, i) => (
+                  <div
+                    key={entry.id}
+                    className={`flex items-start gap-2 rounded-lg px-2 py-1.5 ${
+                      entry.kind === 'turn_start'
+                        ? 'bg-amber-500/10 font-bold text-amber-300'
+                        : entry.kind === 'death'
+                        ? 'bg-rose-500/15 font-semibold text-rose-300'
+                        : entry.failed
+                        ? 'text-slate-400'
+                        : 'text-slate-200'
+                    }`}
+                  >
+                    <span className="shrink-0 font-mono text-[10px] text-slate-500">
+                      T{entry.turn}.{i + 1}
+                    </span>
+                    <span>{entry.summary}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Right Squad (Opponent) */}
+        <div className="space-y-3 lg:col-span-4">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-rose-400">
+            {config.opponentUsername ? `${config.opponentUsername}'s Squad` : 'Enemy Squad'} ({rightChars.length})
+          </h3>
+          {rightChars.map(renderCharacterCard)}
+        </div>
+      </div>
+
+      {/* Victory / Defeat Overlay */}
+      {!isAnimating && displayedSnapshot.winner && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl border border-amber-500/50 bg-slate-900 p-6 text-center shadow-2xl">
+            <Trophy className="mx-auto mb-3 h-12 w-12 text-amber-400" />
+            <h2 className="text-2xl font-black text-white">
+              {displayedSnapshot.winner === 'draw'
+                ? 'DRAW!'
+                : displayedSnapshot.winner === myCanonicalTeam
+                ? 'VICTORY!'
+                : 'DEFEAT!'}
+            </h2>
+            <p className="mt-2 text-sm text-slate-300">
+              Battle finished on Turn {displayedSnapshot.turn}.
+            </p>
+            <div className="mt-6 flex justify-center gap-3">
+              {config.mode !== 'online' && (
+                <button
+                  onClick={handleRematch}
+                  className="flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2.5 text-xs font-bold text-slate-950 hover:bg-amber-400"
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  Rematch
+                </button>
+              )}
+              <button
+                onClick={onExit}
+                className="rounded-xl border border-slate-700 bg-slate-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-700"
+              >
+                Back to Lobby
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {inspectRef && (
+        <DetailsModal
+          hero={inspectRef.hero}
+          initialRef={inspectRef.ref}
+          db={db}
+          onClose={() => setInspectRef(null)}
+        />
+      )}
+    </div>
+  );
+}

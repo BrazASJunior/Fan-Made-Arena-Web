@@ -1,0 +1,12 @@
+fileFormatVersion: 2
+guid: a95be0a23c5ddda4fb78d7e9839da1ec
+AudioImporter:
+  serializedVersion: 4
+  format: 0
+  quality: -1
+  stream: 1
+  3D: 1
+  forceToMono: 0
+  useHardware: 0
+  loopable: 0
+  userData: 

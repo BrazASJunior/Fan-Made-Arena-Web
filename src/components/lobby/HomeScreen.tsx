@@ -1,0 +1,148 @@
+import { BookOpen, Cpu, Database, Globe2, Sparkles, Swords, Users } from 'lucide-react';
+import { useDatabase } from '../../context/DatabaseContext';
+
+export type AppScreen = 'home' | 'select' | 'battle' | 'forge' | 'encyclopedia';
+
+interface HomeScreenProps {
+  onNavigate: (screen: AppScreen, modeHint?: 'ai' | 'hotseat' | 'online') => void;
+  onOpenDbSettings: () => void;
+}
+
+export function HomeScreen({ onNavigate, onOpenDbSettings }: HomeScreenProps) {
+  const { db, config } = useDatabase();
+
+  return (
+    <div className="relative min-h-[calc(100vh-56px)] overflow-hidden">
+      {/* Subtle atmospheric backdrop */}
+      <div
+        className="pointer-events-none absolute inset-0 bg-cover bg-center opacity-15"
+        style={{ backgroundImage: "url('./assets/images/backgrounds/RedVsBlue.jpg')" }}
+      />
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-slate-950/70 via-slate-950/85 to-slate-950" />
+
+      <div className="relative mx-auto flex max-w-6xl flex-col items-center px-4 py-12 text-center">
+        <img
+          src="./assets/images/Tittle.png"
+          alt="Fan-Made Arena"
+          className="mb-4 h-28 w-auto drop-shadow-[0_0_24px_rgba(245,158,11,0.35)] sm:h-36"
+        />
+        <h1 className="bg-gradient-to-r from-amber-200 via-amber-400 to-orange-400 bg-clip-text text-4xl font-black tracking-tight text-transparent sm:text-5xl">
+          FAN-MADE ARENA
+        </h1>
+        <p className="mt-3 max-w-2xl text-sm leading-relaxed text-slate-300 sm:text-base">
+          Craft custom heroes, design reactive trigger combos, sync your roster with Grist or Supabase, and battle friends online directly from GitHub Pages.
+        </p>
+
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-2 text-xs text-slate-400">
+          <span className="rounded-full border border-slate-700 bg-slate-900/80 px-3 py-1">
+            {db.heroes.length} Heroes
+          </span>
+          <span className="rounded-full border border-slate-700 bg-slate-900/80 px-3 py-1">
+            {db.skills.length} Skills
+          </span>
+          <span className="rounded-full border border-slate-700 bg-slate-900/80 px-3 py-1">
+            {db.buffs.length + db.barriers.length + db.items.length + db.fields.length} Elements
+          </span>
+          <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-3 py-1 text-amber-300">
+            DB: {config.mode.toUpperCase()}
+          </span>
+        </div>
+
+        {/* Primary Play Cards */}
+        <div className="mt-10 grid w-full gap-4 sm:grid-cols-3">
+          <button
+            onClick={() => onNavigate('select', 'ai')}
+            className="group flex flex-col items-start rounded-2xl border border-amber-500/40 bg-slate-900/85 p-5 text-left shadow-lg transition hover:-translate-y-0.5 hover:border-amber-400 hover:bg-slate-900"
+          >
+            <div className="mb-3 rounded-xl bg-amber-500/20 p-2.5 text-amber-300 group-hover:bg-amber-500 group-hover:text-slate-950 transition">
+              <Cpu className="h-6 w-6" />
+            </div>
+            <h2 className="text-lg font-bold text-white">Single Player vs AI</h2>
+            <p className="mt-1 text-xs leading-relaxed text-slate-400">
+              Build a 1–5 hero squad and test your strategies or custom heroes against the tactical AI.
+            </p>
+          </button>
+
+          <button
+            onClick={() => onNavigate('select', 'online')}
+            className="group flex flex-col items-start rounded-2xl border border-indigo-500/40 bg-slate-900/85 p-5 text-left shadow-lg transition hover:-translate-y-0.5 hover:border-indigo-400 hover:bg-slate-900"
+          >
+            <div className="mb-3 rounded-xl bg-indigo-500/20 p-2.5 text-indigo-300 group-hover:bg-indigo-500 group-hover:text-white transition">
+              <Globe2 className="h-6 w-6" />
+            </div>
+            <h2 className="text-lg font-bold text-white">Online vs Friend</h2>
+            <p className="mt-1 text-xs leading-relaxed text-slate-400">
+              Share a PeerJS room code — custom heroes and skills automatically sync when the match starts!
+            </p>
+          </button>
+
+          <button
+            onClick={() => onNavigate('select', 'hotseat')}
+            className="group flex flex-col items-start rounded-2xl border border-teal-500/40 bg-slate-900/85 p-5 text-left shadow-lg transition hover:-translate-y-0.5 hover:border-teal-400 hover:bg-slate-900"
+          >
+            <div className="mb-3 rounded-xl bg-teal-500/20 p-2.5 text-teal-300 group-hover:bg-teal-500 group-hover:text-slate-950 transition">
+              <Users className="h-6 w-6" />
+            </div>
+            <h2 className="text-lg font-bold text-white">Local 2P Hotseat</h2>
+            <p className="mt-1 text-xs leading-relaxed text-slate-400">
+              Draft two squads on the same screen and play turn-by-turn with a friend beside you.
+            </p>
+          </button>
+        </div>
+
+        {/* Forge & Tools Row */}
+        <div className="mt-5 grid w-full gap-4 sm:grid-cols-3">
+          <button
+            onClick={() => onNavigate('forge')}
+            className="flex items-center gap-4 rounded-2xl border border-emerald-500/40 bg-emerald-950/25 p-4 text-left transition hover:border-emerald-400 hover:bg-emerald-950/40"
+          >
+            <div className="rounded-xl bg-emerald-500/20 p-3 text-emerald-300">
+              <Sparkles className="h-6 w-6" />
+            </div>
+            <div>
+              <div className="text-sm font-bold text-white">Character & Content Forge</div>
+              <div className="text-xs text-slate-400">
+                Create Heroes, Skills, Triggers & Elements
+              </div>
+            </div>
+          </button>
+
+          <button
+            onClick={() => onNavigate('encyclopedia')}
+            className="flex items-center gap-4 rounded-2xl border border-slate-700 bg-slate-900/80 p-4 text-left transition hover:border-slate-500"
+          >
+            <div className="rounded-xl bg-slate-800 p-3 text-amber-300">
+              <BookOpen className="h-6 w-6" />
+            </div>
+            <div>
+              <div className="text-sm font-bold text-white">Mechanics Encyclopedia</div>
+              <div className="text-xs text-slate-400">
+                20 Denials, 20 Protections & 16 Forces
+              </div>
+            </div>
+          </button>
+
+          <button
+            onClick={onOpenDbSettings}
+            className="flex items-center gap-4 rounded-2xl border border-slate-700 bg-slate-900/80 p-4 text-left transition hover:border-slate-500"
+          >
+            <div className="rounded-xl bg-slate-800 p-3 text-sky-300">
+              <Database className="h-6 w-6" />
+            </div>
+            <div>
+              <div className="text-sm font-bold text-white">Database & Sync</div>
+              <div className="text-xs text-slate-400">
+                Connect Grist Tables or Supabase
+              </div>
+            </div>
+          </button>
+        </div>
+
+        <div className="mt-8 flex items-center gap-2 text-xs text-slate-500">
+          <Swords className="h-3.5 w-3.5" />
+          <span>Legacy Unity project faithfully ported & upgraded for the Web</span>
+        </div>
+      </div>
+    </div>
+  );
+}

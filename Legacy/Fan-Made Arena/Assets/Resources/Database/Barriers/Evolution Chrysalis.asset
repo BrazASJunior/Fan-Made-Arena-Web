@@ -1,0 +1,89 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: f5635b94e583ccb49ba688f3791ce272, type: 3}
+  m_Name: Evolution Chrysalis
+  m_EditorClassIdentifier: 
+  Name: Evolution Chrysalis
+  Title: 
+  Text: 'Gained maximum health also heals <color=purple>(organic)</color> you.
+
+
+    <#909497><i>An
+    evolving cocoon that nourishes mutations.</i></color>'
+  Icon: {fileID: 21300000, guid: 8da4c913822cbcf49b3620cb1c4676f5, type: 3}
+  Links:
+  - {fileID: 11400000, guid: 5b40ed238a2dd2748b335234987c383e, type: 2}
+  Duration: 3
+  Stackable: 1
+  Permanent: 0
+  Unique: 1
+  ForceFx:
+  - Type: 3
+    Classification: 3
+    AbsolutePriority: 0
+    Priority: 0
+    AbsoluteChance: 0
+    Chance: 100
+    Accuracy: 100
+    Intensity: 0
+    Trigger: 61
+    SpecialTarget: {fileID: 0}
+    DecisionBound: 0
+    Order: 0
+    ID: 13
+    ExtraID: 0
+    SpecialID: 0
+  ElementFx: []
+  DenialFx: []
+  ProtectionFx: []
+  StatusFx: []
+  MetaFx:
+  - Type: 20
+    Classification: 3
+    AbsolutePriority: 0
+    Priority: 0
+    AbsoluteChance: 0
+    Chance: 100
+    Accuracy: 100
+    Intensity: 0
+    Trigger: 61
+    SpecialTarget: {fileID: 0}
+    DecisionBound: 0
+    Order: 2
+    MetaType: 6
+    Request: 4
+    Condition: 0
+    ComparingToSource: 0
+    ExtraID: {fileID: 0}
+    dExtraID: 0
+  ConditionFx:
+  - Type: 20
+    Classification: 3
+    AbsolutePriority: 0
+    Priority: 0
+    AbsoluteChance: 0
+    Chance: 100
+    Accuracy: 100
+    Intensity: 0
+    Trigger: 61
+    SpecialTarget: {fileID: 0}
+    DecisionBound: 0
+    Order: 1
+    ComparingToSource: 0
+    ARequest: 3
+    AExtraID: 0
+    Condition: 1
+    BRequest: 14
+    BExtraID: 1
+    FMAExtraID: {fileID: 0}
+    FMBExtraID: {fileID: 0}
+  TriggerFx: []

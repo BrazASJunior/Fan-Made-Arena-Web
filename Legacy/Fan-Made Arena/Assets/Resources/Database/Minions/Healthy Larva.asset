@@ -1,0 +1,54 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: b852c3a7d1d85a44785ca8faae83cd85, type: 3}
+  m_Name: Healthy Larva
+  m_EditorClassIdentifier: 
+  Name: Healthy Larva
+  Title: 
+  Text: 
+  Icon: {fileID: 21300000, guid: 22dd55a9f7ccc544298e8e13f14c492a, type: 3}
+  Links:
+  - {fileID: 11400000, guid: 302210e7383caf44394fb12e887c03d3, type: 2}
+  status: 0f0000000f0000000000000000000000
+  Action:
+    Name: Zerg Bite
+    Sprite: {fileID: 21300000, guid: 70b681fb83464a14b830bfce858f7bdd, type: 3}
+    Priority: 0
+    ActionClass: 0
+    UnifiedClass: 0
+    UnifiedType: 1
+    ForceFx:
+    - Type: 1
+      Classification: 0
+      AbsolutePriority: 0
+      Priority: 0
+      AbsoluteChance: 0
+      Chance: 1
+      Accuracy: 100
+      Intensity: 5
+      Trigger: 0
+      SpecialTarget: {fileID: 0}
+      DecisionBound: 0
+      Order: 0
+      ID: 2
+      ExtraID: 0
+      SpecialID: 0
+    ElementFx: []
+    DenialFx: []
+    ProtectionFx: []
+    StatusFx: []
+    MetaFx: []
+    ConditionFx: []
+    TriggerFx: []
+    Caster: 21
+    Target: 2
+    DecisionBound: 0

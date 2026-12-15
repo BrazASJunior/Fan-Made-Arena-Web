@@ -1,0 +1,659 @@
+// Complete Domain Schema for Fan-Made Arena Web
+// Faithfully preserves every mechanic from the Unity Legacy engine (Game.cs, ActionStructure.cs, BattleManager.cs)
+// while replacing numeric MetaFx/ConditionFx/TriggerFx bytecode with declarative TriggerRules & ValueFormulas.
+
+export type ActionClass = 'Attack' | 'Technique' | 'Ability';
+
+export type ActionType =
+  | 'Armed'
+  | 'Unarmed'
+  | 'Own'
+  | 'External'
+  | 'Harmful'
+  | 'Harmless';
+
+export type ActionStyle =
+  | 'Melee'
+  | 'Ranged'
+  | 'Movement'
+  | 'Command'
+  | 'Magic'
+  | 'Morphing';
+
+export type AtomicForce =
+  | 'Slashing'
+  | 'Piercing'
+  | 'Shocking'
+  | 'Crushing'
+  | 'Fire'
+  | 'Nature'
+  | 'Frost'
+  | 'Lightning'
+  | 'Shadow'
+  | 'Holy'
+  | 'Arcane'
+  | 'Soul'
+  | 'Organic'
+  | 'Mental'
+  | 'Chemical'
+  | 'Sound';
+
+export type GroupForce =
+  | 'Physical'
+  | 'Elemental'
+  | 'Mystical'
+  | 'Sensory'
+  | 'All';
+
+export type Force = AtomicForce | GroupForce;
+
+export type Denial =
+  | 'Disarm'
+  | 'Exhaustion'
+  | 'Hurling'
+  | 'Blindness'
+  | 'Paralysis'
+  | 'Isolation'
+  | 'Daze'
+  | 'Root'
+  | 'Demoralization'
+  | 'KnockDown'
+  | 'Silence'
+  | 'Freeze'
+  | 'Pacification'
+  | 'Taunt'
+  | 'Despair'
+  | 'Sleep'
+  | 'Madness'
+  | 'Stun'
+  | 'Sabotage'
+  | 'Fear';
+
+export type Protection =
+  | 'Parry'
+  | 'Dodge'
+  | 'Retreat'
+  | 'Wall'
+  | 'Block'
+  | 'PreInformation'
+  | 'Watch'
+  | 'Settlement'
+  | 'Insurgency'
+  | 'Preparation'
+  | 'Ward'
+  | 'Stability'
+  | 'Love'
+  | 'Hate'
+  | 'Nullification'
+  | 'Refuge'
+  | 'Banishment'
+  | 'Incorporeal'
+  | 'Hostility'
+  | 'Hiding';
+
+export type StatusKey =
+  | 'Maximum_Life'
+  | 'Current_Life'
+  | 'Minimum_Life'
+  | 'Speed';
+
+export type ElementChanger =
+  | 'Add'
+  | 'Remove'
+  | 'Steal'
+  | 'GiveAway'
+  | 'Replace'
+  | 'Swap'
+  | 'Convert'
+  | 'Invert'
+  | 'Reverse';
+
+export type EffectType =
+  | 'Action'
+  | 'Damage'
+  | 'BarrierDamage'
+  | 'Heal'
+  | 'Buff'
+  | 'Barrier'
+  | 'Field'
+  | 'Item'
+  | 'Minion'
+  | 'Denial'
+  | 'Protection'
+  | 'Bonus'
+  | 'Power'
+  | 'Resistance'
+  | 'Vulnerability'
+  | 'Status'
+  | 'LifeState'
+  | 'Storage'
+  | 'Fading';
+
+export type EffectClass =
+  | 'Instant'
+  | 'Periodic'
+  | 'Modifier'
+  | 'Triggering';
+
+export type TargetResolver =
+  | 'Self'
+  | 'Aim'
+  | 'Caster'
+  | 'Random'
+  | 'RandomAlly'
+  | 'RandomFoe'
+  | 'All'
+  | 'AllAllies'
+  | 'AllFoes'
+  | 'RandomHero'
+  | 'RandomAlliedHero'
+  | 'RandomEnemyHero'
+  | 'AllHeroes'
+  | 'AllAlliedHeroes'
+  | 'AllEnemyHeroes'
+  | 'RandomMinion'
+  | 'RandomAlliedMinion'
+  | 'RandomEnemyMinion'
+  | 'AllMinions'
+  | 'AllAlliedMinions'
+  | 'AllEnemyMinions'
+  | 'TriggerCaster'
+  | 'TriggerTarget'
+  | 'StoredTarget';
+
+export type DynamicElementSelector =
+  | 'Static'
+  | 'RandomOnTarget'
+  | 'NewestOnTarget'
+  | 'OldestOnTarget'
+  | 'StrongestOnTarget'
+  | 'WeakestOnTarget'
+  | 'LongestOnTarget'
+  | 'ShortestOnTarget'
+  | 'StoredInTarget'
+  | 'RandomOnCaster'
+  | 'NewestOnCaster'
+  | 'OldestOnCaster'
+  | 'StrongestOnCaster'
+  | 'WeakestOnCaster'
+  | 'LongestOnCaster'
+  | 'ShortestOnCaster'
+  | 'StoredInCaster'
+  | 'RandomOnDatabase';
+
+export type TriggerEvent =
+  // Active (caster-side)
+  | 'Acting'
+  | 'ProjectingAction'
+  | 'CounteredByDenial'
+  | 'CounteredByProtection'
+  | 'DealingLifeDamage'
+  | 'DealingBarrierDamage'
+  | 'BreakingBarrier'
+  | 'Healing'
+  | 'Denying'
+  | 'Protecting'
+  | 'Applying'
+  | 'Dispelling'
+  | 'Absorbing'
+  | 'Expelling'
+  | 'Building'
+  | 'Detaching'
+  | 'Replacing'
+  | 'Transferring'
+  | 'Creating'
+  | 'Breaking'
+  | 'Stealing'
+  | 'Giving'
+  | 'Stablishing'
+  | 'Destroying'
+  | 'Passing'
+  | 'Claiming'
+  | 'Spawning'
+  | 'Unsummoning'
+  | 'Transforming'
+  | 'Powering'
+  | 'Resisting'
+  | 'Statusing'
+  | 'Vulnerabiliting'
+  | 'Bonusing'
+  | 'HeroKilling'
+  | 'MinionKilling'
+  // Passive (target-side)
+  | 'BeingTargeted'
+  | 'BeingProjected'
+  | 'SavedByDenial'
+  | 'SavedByProtection'
+  | 'TakingLifeDamage'
+  | 'TakingBarrierDamage'
+  | 'TakingBarrierBreaking'
+  | 'BeingHealed'
+  | 'BeingDenied'
+  | 'BeingProtected'
+  | 'GettingApplied'
+  | 'GettingDispelled'
+  | 'GettingAbsorbed'
+  | 'GettingExpelled'
+  | 'GettingBuilt'
+  | 'GettingDetached'
+  | 'GettingReplaced'
+  | 'GettingTransferred'
+  | 'GettingCreated'
+  | 'GettingBroken'
+  | 'GettingStolen'
+  | 'Receiving'
+  | 'BeingPowered'
+  | 'BeingResisted'
+  | 'BeingStatused'
+  | 'BeingVulnerabilited'
+  | 'BeingBonused'
+  | 'HeroDying'
+  | 'MinionDying'
+  // Turn-start generation
+  | 'ActionGenerating';
+
+export type ValueSource =
+  | 'TriggerIntensity'
+  | 'ElementCharges'
+  | 'CasterCurrentHP'
+  | 'CasterMaxHP'
+  | 'TargetCurrentHP'
+  | 'TargetMaxHP'
+  | 'CasterBuffCharges'
+  | 'TargetBuffCharges'
+  | 'HolderBuffCharges'
+  | 'StoredCount';
+
+export type ValueFormula =
+  | {
+      mode: 'flat';
+      value: number;
+    }
+  | {
+      mode: 'scaled';
+      source: ValueSource;
+      percent: number; // e.g., 25 = 25% of source
+      flatOffset?: number;
+      scaleByElementCharges?: boolean;
+      refEntityId?: string;
+    };
+
+export type ConditionProperty =
+  | 'EffectType'
+  | 'EffectClass'
+  | 'EffectOperation'
+  | 'EffectStatusKey'
+  | 'EffectForce'
+  | 'EffectDenial'
+  | 'EffectProtection'
+  | 'EffectElementId'
+  | 'EffectIntensity'
+  | 'ActionClass'
+  | 'ActionType'
+  | 'ActionStyle'
+  | 'ActionAct'
+  | 'TargetIsSelf'
+  | 'CasterIsAlly'
+  | 'TargetHasBuff'
+  | 'HolderHasBuff'
+  | 'FailReason'
+  | 'ElementCharges';
+
+export type ConditionOperator = '==' | '!=' | '>' | '>=' | '<' | '<=';
+
+export interface TriggerCondition {
+  id: string;
+  property: ConditionProperty;
+  operator: ConditionOperator;
+  value: string | number | boolean;
+  refEntityId?: string;
+}
+
+export type TriggerReaction =
+  | {
+      kind: 'dispatchEffect';
+      effect: EffectDefinition;
+      intensityFormula?: ValueFormula;
+    }
+  | {
+      kind: 'modifyEventIntensity';
+      operation: 'add' | 'multiplyPercent' | 'set';
+      formula: ValueFormula;
+    }
+  | {
+      kind: 'cancelEvent';
+      reason?: string;
+    }
+  | {
+      kind: 'redirectEvent';
+      newTarget: 'Holder' | 'TriggerCaster' | 'TriggerTarget';
+    }
+  | {
+      kind: 'ignoreProtection';
+      protection: Protection | 'All';
+    }
+  | {
+      kind: 'generateAction';
+      action: ActionDefinition;
+      casterTarget: 'Holder' | 'TriggerCaster' | 'TriggerTarget';
+      aimTarget: 'Holder' | 'TriggerCaster' | 'TriggerTarget' | 'StoredTarget';
+    }
+  | {
+      kind: 'storageOp';
+      op: 'add' | 'remove';
+      source: 'TriggerCaster' | 'TriggerTarget' | 'TriggerElementId';
+    }
+  | {
+      kind: 'setCharges';
+      operation: 'add' | 'set';
+      formula: ValueFormula;
+    };
+
+export interface TriggerRule {
+  id: string;
+  label?: string;
+  event: TriggerEvent;
+  conditions: TriggerCondition[];
+  reactions: TriggerReaction[];
+}
+
+export interface EffectDefinition {
+  id: string;
+  type: EffectType;
+  classification: EffectClass;
+  order: number;
+
+  // Priority & Chance
+  absolutePriority: boolean;
+  priority: number;
+  absoluteChance: boolean;
+  chance: number; // Weight if !absoluteChance, or % chance to include in action if absoluteChance
+  accuracy: number; // 0-100 roll when executing the effect
+
+  // Targeting & Decision
+  caster: TargetResolver;
+  target: TargetResolver;
+  decisionBound: number; // 0 = always, >0 = exact decision, <0 = decision > -bound
+
+  // Payload
+  intensity: number;
+  operation?: ElementChanger; // Used by Bonus/Power/Resistance/Vulnerability/Denial/Protection/Status/Buff/Barrier/Item/Field/Minion
+
+  // Force fields (Damage, Heal, Bonus, Power, Resistance, Vulnerability)
+  force?: Force;
+  secondaryForce?: Force;
+
+  // Denial / Protection / Status
+  denial?: Denial;
+  secondaryDenial?: Denial;
+  protection?: Protection;
+  secondaryProtection?: Protection;
+  statusKey?: StatusKey;
+  secondaryStatusKey?: StatusKey;
+
+  // Element & Minion fields (Buff, Barrier, Item, Field, Minion)
+  elementSelector?: DynamicElementSelector;
+  entityId?: string; // ID in corresponding Database collection
+  durationInTurns?: number; // Extra duration added on top of Base.duration (or override)
+}
+
+export interface ActionDefinition {
+  id: string;
+  name: string;
+  icon: string;
+  priority: number;
+  actionClass: ActionClass;
+  actionType: ActionType;
+  actionStyle: ActionStyle;
+  caster: TargetResolver;
+  target: TargetResolver;
+  decisionBound: number;
+  effects: EffectDefinition[];
+}
+
+export interface CharacterBaseStats {
+  maximumLife: number;
+  currentLife: number;
+  minimumLife: number;
+  speed: number;
+}
+
+export type ElementCategory = 'Buff' | 'Barrier' | 'Item' | 'Field';
+
+export interface FMThingBase {
+  id: string;
+  name: string;
+  title: string;
+  text: string;
+  icon: string;
+  links: EntityRef[];
+  updatedAt?: string;
+}
+
+export type EntityCollection =
+  | 'universes'
+  | 'heroes'
+  | 'traits'
+  | 'skills'
+  | 'buffs'
+  | 'barriers'
+  | 'items'
+  | 'fields'
+  | 'minions';
+
+export interface EntityRef {
+  collection: EntityCollection;
+  id: string;
+}
+
+export interface UniverseDef extends FMThingBase {}
+
+export interface ElementDef extends FMThingBase {
+  category: ElementCategory;
+  duration: number;
+  stackable: boolean;
+  permanent: boolean;
+  unique: boolean;
+  effects: EffectDefinition[];
+  triggers: TriggerRule[];
+}
+
+export interface MinionDef extends FMThingBase {
+  stats: CharacterBaseStats;
+  action: ActionDefinition;
+}
+
+export interface SkillDef extends FMThingBase {
+  decisionBounds: number; // 0 = no choices, >0 = fixed choices, <0 = dynamic
+  decisionLabels?: string[];
+  actions: ActionDefinition[];
+}
+
+export interface TraitDef extends FMThingBase {
+  actions: ActionDefinition[];
+  triggers?: TriggerRule[];
+}
+
+export interface HeroDef extends FMThingBase {
+  universeId: string;
+  stats: CharacterBaseStats;
+  traitId: string;
+  qSkillId: string;
+  wSkillId: string;
+  eSkillId: string;
+  rSkillId: string;
+}
+
+export interface GameDatabase {
+  version: number;
+  universes: UniverseDef[];
+  heroes: HeroDef[];
+  traits: TraitDef[];
+  skills: SkillDef[];
+  buffs: ElementDef[];
+  barriers: ElementDef[];
+  items: ElementDef[];
+  fields: ElementDef[];
+  minions: MinionDef[];
+}
+
+// ---------- Runtime Battle State Types ----------
+
+export type TeamSide = 'allies' | 'enemies';
+
+export interface ActiveElementInstance {
+  instanceId: string;
+  defId: string;
+  category: ElementCategory;
+  name: string;
+  icon: string;
+  charges: number;
+  duration: number;
+  stackable: boolean;
+  permanent: boolean;
+  unique: boolean;
+  casterId: string;
+  holderId: string; // 'FIELD' for global fields
+  priority: number;
+  storage: Array<{ kind: 'character' | 'element' | 'entity'; value: string; label?: string }>;
+  appliedModifiers: Array<{
+    effect: EffectDefinition;
+    appliedIntensity: number;
+    targetId: string;
+  }>;
+  triggers: TriggerRule[];
+  periodicEffects: EffectDefinition[];
+}
+
+export interface BattleCharacter {
+  instanceId: string;
+  kind: 'Hero' | 'Minion';
+  defId: string;
+  team: TeamSide;
+  name: string;
+  title: string;
+  icon: string;
+  alive: boolean;
+  age: number;
+  masterId?: string; // For minions
+  aimId: string;
+  act: 'Q' | 'W' | 'E' | 'R';
+  decision: number;
+
+  status: Record<StatusKey, number>;
+  bonus: Record<AtomicForce, number>;
+  power: Record<AtomicForce, number>;
+  resistance: Record<AtomicForce, number>;
+  vulnerability: Record<AtomicForce, number>;
+  denial: Record<Denial, number>;
+  protection: Record<Protection, number>;
+
+  buffs: ActiveElementInstance[];
+  barriers: ActiveElementInstance[];
+  items: ActiveElementInstance[];
+
+  // Hero-specific kit snapshot
+  heroKit?: {
+    traitId: string;
+    qSkillId: string;
+    wSkillId: string;
+    eSkillId: string;
+    rSkillId: string;
+  };
+  minionAction?: ActionDefinition;
+}
+
+export interface PlayerOrder {
+  characterInstanceId: string;
+  aimId: string;
+  act: 'Q' | 'W' | 'E' | 'R';
+  decision: number;
+}
+
+export interface QueuedAction {
+  instanceId: string;
+  name: string;
+  icon: string;
+  sourceName: string;
+  sourceDefId: string;
+  actionClass: ActionClass;
+  actionType: ActionType;
+  actionStyle: ActionStyle;
+  casterId: string;
+  targetId: string;
+  priority: number;
+  act?: 'Q' | 'W' | 'E' | 'R';
+  denied: boolean;
+  failReason?: string;
+  ignoredProtections: Array<Protection | 'All'>;
+  effects: QueuedEffect[];
+}
+
+export interface QueuedEffect {
+  instanceId: string;
+  sourceName: string;
+  sourceIcon: string;
+  sourceDefId?: string;
+  sourceElementInstanceId?: string;
+  actionInstanceId?: string;
+  actionClass?: ActionClass;
+  actionType?: ActionType;
+  actionStyle?: ActionStyle;
+  actionAct?: 'Q' | 'W' | 'E' | 'R';
+  effect: EffectDefinition;
+  casterId: string;
+  targetId: string;
+  priority: number;
+  intensity: number;
+  failed: boolean;
+  failReason?: string;
+  redirectedBy?: string;
+  isFadingReversal?: boolean;
+  isFieldAnnouncement?: boolean;
+  textOverride?: string;
+}
+
+export interface BattleStep {
+  id: string;
+  turn: number;
+  kind:
+    | 'turn_start'
+    | 'action'
+    | 'effect'
+    | 'trigger'
+    | 'death'
+    | 'fade'
+    | 'turn_end'
+    | 'victory';
+  priority: number;
+  icon: string;
+  casterId?: string;
+  targetId?: string;
+  casterName?: string;
+  targetName?: string;
+  summary: string;
+  failed?: boolean;
+  snapshot: BattleSnapshot;
+}
+
+export interface BattleSnapshot {
+  turn: number;
+  winner: TeamSide | 'draw' | null;
+  characters: Record<string, BattleCharacter>;
+  allyIds: string[];
+  enemyIds: string[];
+  activeFields: ActiveElementInstance[];
+}
+
+export interface BattleState {
+  seed: number;
+  rngState: number;
+  turn: number;
+  nextSeq: number;
+  winner: TeamSide | 'draw' | null;
+  characters: Record<string, BattleCharacter>;
+  livingIds: string[];
+  deadIds: string[];
+  activeFields: ActiveElementInstance[];
+  log: BattleStep[];
+}

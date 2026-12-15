@@ -1,0 +1,39 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d30bd0dfd93bf3e40aa7934ac5ea276d, type: 3}
+  m_Name: Yugi
+  m_EditorClassIdentifier: 
+  Name: Yugi
+  Title: The King of Games
+  Text: 'Minion master, skill changing hero, Yugi has his skills randomly set and
+    they are always changing. He battles using cards, external command abilities,
+    to summon powerful minions, events and traps. He can do a vast variety of things,
+    but depends on his card drawings to do them. Yugi holds an instant win possibility
+    with his Exodia if he is lucky enough to reunite all his parts.
+
+
+    Yugi Muto
+    is the main character and protagonist of the original Yu-Gi-Oh! series, along
+    with the spirit of Yami Yugi. Yugi is kind-hearted and child-like. He is good
+    at games, riddles, and puzzles, especially Duel Monsters. It was stated once
+    that Yugi is the modern day version of Pharaoh Atem. Yugi possesses the three
+    thousand-year-old mystical Millennium Puzzle, which allows his body to bear host
+    to the spirit/soul of the Puzzle, Yami Yugi.'
+  Icon: {fileID: 21300000, guid: fb740b29fa1fda74b951f800b884f6b7, type: 3}
+  Links: []
+  status: 64000000640000000000000000000000
+  universe: {fileID: 11400000, guid: 748c2c2bcc28f3644ae141fb572c96d2, type: 2}
+  trait: {fileID: 11400000, guid: 9f13e24f47b02be49b983ef59f51af36, type: 2}
+  Q: {fileID: 11400000, guid: c7d68e0e74cea9741b601d662d11b1a5, type: 2}
+  W: {fileID: 11400000, guid: c7d68e0e74cea9741b601d662d11b1a5, type: 2}
+  E: {fileID: 11400000, guid: c7d68e0e74cea9741b601d662d11b1a5, type: 2}
+  R: {fileID: 11400000, guid: c7d68e0e74cea9741b601d662d11b1a5, type: 2}

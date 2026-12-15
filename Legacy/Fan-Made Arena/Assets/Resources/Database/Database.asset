@@ -1,0 +1,101 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4252f8602f30cd04791456d1caa0c75d, type: 3}
+  m_Name: Database
+  m_EditorClassIdentifier: 
+  dynamicSprite: {fileID: 21300000, guid: fb740b29fa1fda74b951f800b884f6b7, type: 3}
+  emptySprite: {fileID: 21300000, guid: fb740b29fa1fda74b951f800b884f6b7, type: 3}
+  succesfulDeathSprite: {fileID: 21300000, guid: c517252d8c2a44e4aaaa4ae4a045e3c2,
+    type: 3}
+  failedDeathSprite: {fileID: 21300000, guid: c517252d8c2a44e4aaaa4ae4a045e3c2, type: 3}
+  MajorButton: {fileID: 8300000, guid: 785437cb8b05ce340baf4c80edd6a773, type: 3}
+  MidButton: {fileID: 8300000, guid: 57a9945f01879694cba3da45113d1e20, type: 3}
+  MinorButton: {fileID: 8300000, guid: 134ce61cbb41d7d45966156da1005172, type: 3}
+  Pop: {fileID: 8300000, guid: 116cdea8569fc73428c5d7b12c0ecc87, type: 3}
+  Win: {fileID: 8300000, guid: 97af88b0131587c46a47446f50ffcab7, type: 3}
+  Cancel: {fileID: 8300000, guid: 6381cb4ddff58af4b935d8a21c3e0df5, type: 3}
+  Musics:
+  - {fileID: 8300000, guid: 648d3e34376669b409a7010a5a6e576c, type: 3}
+  - {fileID: 8300000, guid: 3ad6667716eab1241a05c7c5095349ca, type: 3}
+  - {fileID: 8300000, guid: 25849784b3810274dad727469dbd2f7c, type: 3}
+  - {fileID: 8300000, guid: 4c7997d2f8975f14aa86db92ee38df11, type: 3}
+  - {fileID: 8300000, guid: 2edab53cdcba59a42baa91be91a55810, type: 3}
+  - {fileID: 8300000, guid: b7f892b16f8191148a66cb274d1e0088, type: 3}
+  - {fileID: 8300000, guid: fbbbb0915df09f24e9db33c947fe3a5e, type: 3}
+  - {fileID: 8300000, guid: e8a0d91eb387ac24fae52b8ae1a07a5c, type: 3}
+  - {fileID: 8300000, guid: 4945c91feb876b64a88f3763077ca96a, type: 3}
+  - {fileID: 8300000, guid: 76f27f1183f5065498bc5d627b41480b, type: 3}
+  - {fileID: 8300000, guid: fc1fc3da890524542be5688fba75eaa2, type: 3}
+  - {fileID: 8300000, guid: ca0b234e0315955468e6d8f11478b419, type: 3}
+  - {fileID: 8300000, guid: a95be0a23c5ddda4fb78d7e9839da1ec, type: 3}
+  Heroes:
+  - {fileID: 11400000, guid: 4083f92a776798f498cb48553def67a8, type: 2}
+  - {fileID: 11400000, guid: 8d5e9bf4eb4922c41b71f120f31b5e69, type: 2}
+  - {fileID: 11400000, guid: a94d778a662f3374499b7eb3ae32ec70, type: 2}
+  - {fileID: 11400000, guid: 6c4f1e80bfa14b2489aa97c163a09342, type: 2}
+  - {fileID: 11400000, guid: 0990ebef914129e44b592b3c479ac081, type: 2}
+  - {fileID: 11400000, guid: 6cf4c501523772c44ae2f734bddd890e, type: 2}
+  - {fileID: 11400000, guid: 765774c9c555c7443845b8aad88a11f9, type: 2}
+  - {fileID: 11400000, guid: fb3c5ac4a13913c40ab50c400eafdbee, type: 2}
+  - {fileID: 11400000, guid: 4cf3c72accb68e444933fe3541f7ab84, type: 2}
+  - {fileID: 11400000, guid: 484198892d00b2940b42a8de2260d1bf, type: 2}
+  - {fileID: 11400000, guid: ebe675e850a16544c8cc2bce083aa7a2, type: 2}
+  - {fileID: 11400000, guid: 9738376236d3b2549adf1257b5b6ff1f, type: 2}
+  Universes:
+  - {fileID: 11400000, guid: 6672d6d605b1a754d93cfda88e223641, type: 2}
+  - {fileID: 11400000, guid: dd5575805caa9814a9485ab5b3ed0c6f, type: 2}
+  - {fileID: 11400000, guid: 74eed8036e73ed94bbce453dc28445f2, type: 2}
+  - {fileID: 11400000, guid: 7ade296868fd08641aafa03fa56bb8dc, type: 2}
+  - {fileID: 11400000, guid: 130e1a650f5f4164d9c18faa117ae62e, type: 2}
+  - {fileID: 11400000, guid: 7b76df0c4f6342a4988b451e241ce986, type: 2}
+  - {fileID: 11400000, guid: 48b6bc201bf98ea47a537f21efe254cc, type: 2}
+  - {fileID: 11400000, guid: ade833982601760419e4a89cc3fb0708, type: 2}
+  - {fileID: 11400000, guid: dc69da852ab0a9a4189e2071051ab57d, type: 2}
+  - {fileID: 11400000, guid: 4dfc44b8c984c424ebc0d7d4882632ba, type: 2}
+  - {fileID: 11400000, guid: 748c2c2bcc28f3644ae141fb572c96d2, type: 2}
+  Traits:
+  - {fileID: 11400000, guid: 9f13e24f47b02be49b983ef59f51af36, type: 2}
+  - {fileID: 11400000, guid: 83011d92eb1bfae44b3211d28f123372, type: 2}
+  - {fileID: 11400000, guid: 75abed3e0f392254d83c15382b6dbc1b, type: 2}
+  Skills:
+  - {fileID: 11400000, guid: c7d68e0e74cea9741b601d662d11b1a5, type: 2}
+  - {fileID: 11400000, guid: 201693b42584b4e4db66f80f026f4ed2, type: 2}
+  - {fileID: 11400000, guid: 54b2cf2717ad1ac498dfa05196aa09ce, type: 2}
+  - {fileID: 11400000, guid: 5b40ed238a2dd2748b335234987c383e, type: 2}
+  - {fileID: 11400000, guid: 302210e7383caf44394fb12e887c03d3, type: 2}
+  - {fileID: 11400000, guid: 727d544e620b7704d97565f35917f511, type: 2}
+  - {fileID: 11400000, guid: 3e73f714e2e8b22449d5d6a2a4eb8c2e, type: 2}
+  - {fileID: 11400000, guid: 64832320770778547ae51ce0c2302e45, type: 2}
+  - {fileID: 11400000, guid: f4a3e19fb9d71d64f92580b2a6ee352c, type: 2}
+  - {fileID: 11400000, guid: 356f724d70ae68a49abc20691905cba2, type: 2}
+  - {fileID: 11400000, guid: ed35c4f20f5cbd744b1e1297d986c054, type: 2}
+  Buffs:
+  - {fileID: 11400000, guid: 164bfa043992e364ebca908c88dfa6f8, type: 2}
+  - {fileID: 11400000, guid: 3e6fdc72d5d662d4b89213bcf8a0bbeb, type: 2}
+  - {fileID: 11400000, guid: a0ed769f407f6f1408590a4573ebcb3b, type: 2}
+  - {fileID: 11400000, guid: c59bd0f68c8efb14da8975184eee47a0, type: 2}
+  - {fileID: 11400000, guid: 8bbdd732bb2ea7448b04efcce28d56d6, type: 2}
+  - {fileID: 11400000, guid: 5533cbecd28d5e14b8e3ca351fa6e5ed, type: 2}
+  - {fileID: 11400000, guid: 46d1b1eac4b0bb54c9e4b975be869809, type: 2}
+  Barriers:
+  - {fileID: 11400000, guid: b869614ffe08bc44db4dea6e2391e99f, type: 2}
+  - {fileID: 11400000, guid: ee7283425ccafd5478a9b9dbe377aa9c, type: 2}
+  Items:
+  - {fileID: 11400000, guid: 1e86bb8f5eddaf7479c3714ca3fbb3c8, type: 2}
+  - {fileID: 11400000, guid: 5d188407fad44c14ea6446ddc2568705, type: 2}
+  Minions:
+  - {fileID: 11400000, guid: 0b20ba918f4296c4084611024fcd415e, type: 2}
+  - {fileID: 11400000, guid: 44688353290bbea4b9e2ac2cd81b29d7, type: 2}
+  - {fileID: 11400000, guid: 1152ed9e73d3f544bb523cdbc59b9e1a, type: 2}
+  Fields:
+  - {fileID: 11400000, guid: 40dd6d1e13f522d488478ea682626b18, type: 2}
+  - {fileID: 11400000, guid: 1af9d6f0daa789042b8bad77dcb40c28, type: 2}
