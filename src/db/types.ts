@@ -1,4 +1,4 @@
-import type { EntityCollection, FMThingBase, GameDatabase } from '../types/game';
+import type { BalanceConfig, EntityCollection, FMThingBase, GameDatabase } from '../types/game';
 
 export type DbMode = 'local' | 'grist' | 'supabase';
 
@@ -31,6 +31,7 @@ export interface DatabaseAdapter {
   pushAll: (db: GameDatabase) => Promise<void>;
   upsertEntity: (collection: EntityCollection, entity: FMThingBase) => Promise<void>;
   deleteEntity: (collection: EntityCollection, id: string) => Promise<void>;
+  saveBalanceConfig?: (cfg: BalanceConfig) => Promise<void>;
   testConnection: () => Promise<{ ok: boolean; message: string }>;
 }
 

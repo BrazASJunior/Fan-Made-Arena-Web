@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { generateAiOrders } from '../../engine/ai';
 import { createBattleState, submitTurn } from '../../engine/battleEngine';
+import { describeSkillOrTrait } from '../../engine/describe';
 import { ALL_DENIALS, ALL_PROTECTIONS, SKILL_SLOT_META } from '../../engine/taxonomy';
 import type {
   ActiveElementInstance,
@@ -442,7 +443,7 @@ export function BattleScreen({ config, onExit }: BattleScreenProps) {
                       type="button"
                       title={
                         sk
-                          ? `${slotMeta.label} — ${sk.name}: ${sk.text}`
+                          ? `${slotMeta.label} — ${sk.name}: ${describeSkillOrTrait(sk, db)}`
                           : slotMeta.label
                       }
                       onClick={() => {

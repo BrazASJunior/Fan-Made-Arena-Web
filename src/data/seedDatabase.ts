@@ -1,3 +1,4 @@
+import { createDefaultBalanceConfig } from '../engine/balanceConfig';
 import type { GameDatabase } from '../types/game';
 
 export const ASSET_GALLERY = {
@@ -43,6 +44,7 @@ export const ASSET_GALLERY = {
 export function createSeedDatabase(): GameDatabase {
   return {
     version: 1,
+    balanceConfig: createDefaultBalanceConfig(),
     universes: [
       {
         id: 'univ_starcraft',
@@ -149,7 +151,7 @@ export function createSeedDatabase(): GameDatabase {
         category: 'Buff',
         name: 'Biomass Gathering',
         title: 'Evolutionary Harvester',
-        text: '10% of all life damage dealt returns as Biomass stacks on the target.',
+        text: 'Every wound inflicted feeds the Swarm, returning life damage as Biomass.',
         icon: './assets/images/elements/Biomass Gathering.png',
         links: [
           { collection: 'traits', id: 'trait_biomass_harvester' },
@@ -185,7 +187,7 @@ export function createSeedDatabase(): GameDatabase {
                   chance: 100,
                   accuracy: 100,
                   caster: 'Self',
-                  target: 'TriggerTarget',
+                  target: 'TriggerCaster',
                   decisionBound: 0,
                   intensity: 1,
                   operation: 'Add',

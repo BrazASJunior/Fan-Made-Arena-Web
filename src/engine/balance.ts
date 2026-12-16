@@ -9,24 +9,44 @@ import type {
   SkillDef,
   TargetResolver,
   TraitDef,
+  TriggerCondition,
   TriggerRule,
 } from '../types/game';
+import {
+  DEFAULT_BALANCE_CONFIG,
+  getBalanceConfig,
+  type BalanceConfig,
+  type PresetTier,
+} from './balanceConfig';
 import { expandForce } from './taxonomy';
+
+export type BalanceLayer = 'raw' | 'nested' | 'character';
 
 export interface BalanceBreakdownItem {
   label: string;
   points: number;
 }
 
+export interface BalanceNode {
+  label: string;
+  points: number;
+  layer: BalanceLayer;
+  detail?: string;
+  children?: BalanceNode[];
+}
+
 export interface BalanceReport {
   score: number;
   verdict: 'underpowered' | 'balanced' | 'overpowered';
   breakdown: BalanceBreakdownItem[];
+  layer?: BalanceLayer;
+  nodes?: BalanceNode[];
 }
 
-function classifyVerdict(score: number): BalanceReport['verdict'] {
-  if (score < -15) return 'underpowered';
-  if (score > 15) return 'overpowered';
+function classifyVerdict(score: number, cfg: BalanceConfig): BalanceReport['verdict'] {
+  const threshold = cfg.nested.verdictThreshold;
+  if (score < -threshold) return 'underpowered';
+  if (score > threshold) return 'overpowered';
   return 'balanced';
 }
 
@@ -34,52 +54,76 @@ function roundScore(n: number): number {
   return Math.round(n * 10) / 10;
 }
 
-/**
- * Anchored Priority Curve:
- *   10  -> -100
- *   50  ->  -25
- *   100 ->    0
- *   200 ->  +25
- *   500 -> +100
- */
-export function scorePriority(priority: number): number {
-  const anchors: Array<[number, number]> = [
-    [10, -100],
-    [50, -25],
-    [100, 0],
-    [200, 25],
-    [500, 100],
-  ];
+function scoreTierCurve(value: number, tiers: PresetTier[]): number {
+  const sorted = [...tiers].sort((a, b) => a.value - b.value);
+  const anchors: Array<[number, number]> = sorted.map((t) => [t.value, t.balancePoints ?? 0]);
 
-  if (priority <= anchors[0][0]) {
-    const slope = (anchors[1][1] - anchors[0][1]) / (anchors[1][0] - anchors[0][0]);
-    return roundScore(anchors[0][1] + (priority - anchors[0][0]) * slope);
+  if (anchors.length < 2) return 0;
+
+  if (value <= anchors[0][0]) {
+    const dx = anchors[1][0] - anchors[0][0];
+    const slope = dx !== 0 ? (anchors[1][1] - anchors[0][1]) / dx : 0;
+    return roundScore(anchors[0][1] + (value - anchors[0][0]) * slope);
   }
   for (let i = 0; i < anchors.length - 1; i++) {
     const [x0, y0] = anchors[i];
     const [x1, y1] = anchors[i + 1];
-    if (priority <= x1) {
-      const t = (priority - x0) / (x1 - x0);
+    if (value <= x1) {
+      const dx = x1 - x0;
+      const t = dx !== 0 ? (value - x0) / dx : 0;
       return roundScore(y0 + t * (y1 - y0));
     }
   }
   const last = anchors[anchors.length - 1];
   const prev = anchors[anchors.length - 2];
-  const slope = (last[1] - prev[1]) / (last[0] - prev[0]);
-  return roundScore(last[1] + (priority - last[0]) * slope);
+  const dx = last[0] - prev[0];
+  const slope = dx !== 0 ? (last[1] - prev[1]) / dx : 0;
+  return roundScore(last[1] + (value - last[0]) * slope);
 }
 
-function targetScopeMultiplier(target: TargetResolver): number {
-  if (target === 'AllAllies' || target === 'AllFoes' || target === 'AllAlliedHeroes' || target === 'AllEnemyHeroes') {
-    return 2.2;
+/**
+ * Interpolates Priority points from configured 5-tier anchors.
+ * Default anchors: 10 -> -100, 50 -> -25, 100 -> 0, 200 -> +25, 500 -> +100.
+ */
+export function scorePriority(priority: number, config?: BalanceConfig): number {
+  const cfg = config ?? DEFAULT_BALANCE_CONFIG;
+  return scoreTierCurve(priority, cfg.presets.priority.tiers);
+}
+
+/**
+ * Interpolates Hero Starting/Current Life (% of Max HP) balance points.
+ * Default anchors: 5% -> -95, 25% -> -70, 50% -> -45, 80% -> -18, 100% -> 0.
+ */
+export function scoreStartingLifePct(startingLifePct: number, config?: BalanceConfig): number {
+  const cfg = config ?? DEFAULT_BALANCE_CONFIG;
+  return scoreTierCurve(startingLifePct, cfg.presets.heroStartingLifePct.tiers);
+}
+
+/**
+ * Interpolates Minimum Life / Death Threshold balance points.
+ * Default anchors: 50 -> -65, 10 -> -15, 0 -> 0, -25 -> +35, -100 -> +120.
+ */
+export function scoreMinLife(minimumLife: number, config?: BalanceConfig): number {
+  const cfg = config ?? DEFAULT_BALANCE_CONFIG;
+  return scoreTierCurve(minimumLife, cfg.presets.heroMinLife.tiers);
+}
+
+function targetScopeMultiplier(target: TargetResolver, cfg: BalanceConfig): number {
+  if (
+    target === 'AllAllies' ||
+    target === 'AllFoes' ||
+    target === 'AllAlliedHeroes' ||
+    target === 'AllEnemyHeroes'
+  ) {
+    return cfg.raw.targetScopeTeamAll;
   }
   if (target === 'AllAlliedMinions' || target === 'AllEnemyMinions') {
-    return 1.5;
+    return cfg.raw.targetScopeTeamMinions;
   }
   if (target === 'All' || target === 'AllHeroes' || target === 'AllMinions') {
-    return 1.4;
+    return cfg.raw.targetScopeBattlefieldAll;
   }
-  return 1.0;
+  return cfg.raw.targetScopeSingle;
 }
 
 function isHarmfulEffect(fx: EffectDefinition): boolean {
@@ -95,7 +139,13 @@ function isHarmfulEffect(fx: EffectDefinition): boolean {
     if (fx.statusKey === 'Minimum_Life') return op === 'Add' && fx.intensity > 0;
     return op === 'Remove' && fx.intensity > 0;
   }
-  if (fx.type === 'Buff' || fx.type === 'Barrier' || fx.type === 'Item' || fx.type === 'Field' || fx.type === 'Minion') {
+  if (
+    fx.type === 'Buff' ||
+    fx.type === 'Barrier' ||
+    fx.type === 'Item' ||
+    fx.type === 'Field' ||
+    fx.type === 'Minion'
+  ) {
     return op === 'Remove' || op === 'Steal';
   }
   return false;
@@ -108,13 +158,180 @@ function forceScopeFactor(primary?: Force, secondary?: Force): number {
   return factor;
 }
 
-export function evaluateTriggerRuleBalance(
+function collectAllDatabaseEffects(db: GameDatabase): EffectDefinition[] {
+  const effects: EffectDefinition[] = [];
+  for (const s of db.skills) {
+    for (const a of s.actions) effects.push(...a.effects);
+  }
+  for (const t of db.traits) {
+    for (const a of t.actions) effects.push(...a.effects);
+    for (const tr of t.triggers ?? []) {
+      for (const r of tr.reactions) {
+        if (r.kind === 'dispatchEffect') effects.push(r.effect);
+        else if (r.kind === 'generateAction') effects.push(...r.action.effects);
+      }
+    }
+  }
+  for (const m of db.minions) {
+    effects.push(...m.action.effects);
+  }
+  for (const col of [db.buffs, db.barriers, db.items, db.fields]) {
+    for (const el of col) {
+      effects.push(...el.effects);
+      for (const tr of el.triggers) {
+        for (const r of tr.reactions) {
+          if (r.kind === 'dispatchEffect') effects.push(r.effect);
+          else if (r.kind === 'generateAction') effects.push(...r.action.effects);
+        }
+      }
+    }
+  }
+  return effects;
+}
+
+/**
+ * Estimates how likely a TriggerCondition is to be satisfied in an average match,
+ * based on how commonly the referenced Buff/Element/Denial/Force/EffectType appears in `db`.
+ */
+export function estimateConditionLikelihood(
+  cond: TriggerCondition,
+  db: GameDatabase,
+  cfg?: BalanceConfig
+): { probability: number; reason: string } {
+  const conf = cfg ?? getBalanceConfig(db);
+  const floor = Math.max(0.05, Math.min(0.95, conf.nested.minConditionLikelihood));
+  const allEffects = collectAllDatabaseEffects(db);
+  const clampProb = (p: number) => Math.max(floor, Math.min(0.92, p));
+
+  switch (cond.property) {
+    case 'TargetHasBuff':
+    case 'HolderHasBuff':
+    case 'EffectElementId': {
+      const targetId = cond.refEntityId || String(cond.value);
+      const matchingSources = allEffects.filter((fx) => {
+        const op = fx.operation ?? 'Add';
+        const isGrant = op === 'Add' || op === 'Replace' || op === 'GiveAway';
+        return fx.entityId === targetId && isGrant;
+      });
+      if (matchingSources.length === 0) {
+        return { probability: floor, reason: 'no database source grants this element' };
+      }
+      const el = [...db.buffs, ...db.barriers, ...db.items, ...db.fields].find(
+        (x) => x.id === targetId
+      );
+      const durabilityMult = el?.permanent ? 1.3 : Math.min(1.25, Math.max(0.7, (el?.duration || 2) / 3));
+      const reliabilitySum = matchingSources.reduce((acc, fx) => {
+        const accRate = Math.max(0.1, Math.min(1, fx.accuracy / 100));
+        const chRate = fx.absoluteChance ? Math.max(0.05, Math.min(1, fx.chance / 100)) : 0.5;
+        return acc + accRate * chRate;
+      }, 0);
+      const est = clampProb(0.16 + reliabilitySum * 0.24 * durabilityMult);
+      return {
+        probability: Math.round(est * 100) / 100,
+        reason: `${matchingSources.length} source(s) in DB`,
+      };
+    }
+
+    case 'EffectDenial': {
+      const val = String(cond.value);
+      const matches = allEffects.filter(
+        (fx) => fx.type === 'Denial' && (fx.denial === val || fx.secondaryDenial === val)
+      ).length;
+      if (matches === 0) return { probability: floor, reason: `no ${val} sources in DB` };
+      const ratio = matches / Math.max(1, allEffects.length);
+      return {
+        probability: Math.round(clampProb(0.18 + ratio * 2.2) * 100) / 100,
+        reason: `${matches} ${val} effect(s) in DB`,
+      };
+    }
+
+    case 'EffectProtection': {
+      const val = String(cond.value);
+      const matches = allEffects.filter(
+        (fx) => fx.type === 'Protection' && (fx.protection === val || fx.secondaryProtection === val)
+      ).length;
+      if (matches === 0) return { probability: floor, reason: `no ${val} sources in DB` };
+      const ratio = matches / Math.max(1, allEffects.length);
+      return {
+        probability: Math.round(clampProb(0.18 + ratio * 2.2) * 100) / 100,
+        reason: `${matches} ${val} effect(s) in DB`,
+      };
+    }
+
+    case 'EffectForce': {
+      const val = String(cond.value);
+      const matches = allEffects.filter(
+        (fx) => fx.force === val || fx.secondaryForce === val
+      ).length;
+      if (matches === 0) return { probability: floor, reason: `no ${val} force in DB` };
+      const ratio = matches / Math.max(1, allEffects.length);
+      return {
+        probability: Math.round(clampProb(0.2 + ratio * 2.0) * 100) / 100,
+        reason: `${matches} ${val} effect(s) in DB`,
+      };
+    }
+
+    case 'EffectType': {
+      const val = String(cond.value);
+      const matches = allEffects.filter((fx) => fx.type === val).length;
+      if (matches === 0) return { probability: floor, reason: `no ${val} effects in DB` };
+      const ratio = matches / Math.max(1, allEffects.length);
+      return {
+        probability: Math.round(clampProb(0.24 + ratio * 1.8) * 100) / 100,
+        reason: `${matches} ${val} effect(s) in DB`,
+      };
+    }
+
+    case 'ElementCharges': {
+      const threshold = Math.max(1, Number(cond.value) || 1);
+      if (cond.operator === '<' || cond.operator === '<=') {
+        return { probability: clampProb(0.7), reason: 'low stack threshold' };
+      }
+      if (cond.operator === '==') {
+        return {
+          probability: Math.round(clampProb(0.45 / Math.max(1, threshold * 0.6)) * 100) / 100,
+          reason: `exact ${threshold} stacks`,
+        };
+      }
+      return {
+        probability: Math.round(clampProb(1 / (1 + threshold * 0.25)) * 100) / 100,
+        reason: `${threshold}+ stacks required`,
+      };
+    }
+
+    case 'TargetIsSelf':
+      return { probability: 0.45, reason: 'self-target check' };
+    case 'CasterIsAlly':
+      return { probability: 0.5, reason: 'ally-caster check' };
+    case 'EffectIntensity':
+      return { probability: 0.65, reason: 'intensity threshold' };
+    case 'ActionClass':
+    case 'ActionType':
+    case 'ActionStyle':
+      return { probability: 0.55, reason: 'action classification filter' };
+    default:
+      return { probability: 0.5, reason: 'conditional filter' };
+  }
+}
+
+export function evaluateTriggerRuleDetailed(
   rule: TriggerRule,
   db: GameDatabase,
-  visited: Set<string>
-): number {
+  visited: Set<string> = new Set()
+): { score: number; likelihood: number; breakdown: BalanceBreakdownItem[] } {
+  const cfg = getBalanceConfig(db);
   let total = 0;
-  const condFactor = rule.conditions.length > 0 ? Math.max(0.45, 1 - rule.conditions.length * 0.18) : 1;
+
+  let condLikelihood = 1;
+  const reasons: string[] = [];
+  for (const cond of rule.conditions) {
+    const est = estimateConditionLikelihood(cond, db, cfg);
+    condLikelihood *= est.probability;
+    reasons.push(`${cond.property} (${Math.round(est.probability * 100)}%: ${est.reason})`);
+  }
+  if (rule.conditions.length > 0) {
+    condLikelihood = Math.max(cfg.nested.minConditionLikelihood, Math.min(0.95, condLikelihood));
+  }
 
   for (const react of rule.reactions) {
     if (react.kind === 'dispatchEffect') {
@@ -122,9 +339,9 @@ export function evaluateTriggerRuleBalance(
       if (react.intensityFormula?.mode === 'scaled') {
         const pct = react.intensityFormula.percent;
         const mult = react.intensityFormula.scaleByElementCharges ? 1.5 : 1;
-        total += (pct * 0.65 * mult) + (react.intensityFormula.flatOffset ?? 0) * 2;
+        total += pct * 0.65 * mult + (react.intensityFormula.flatOffset ?? 0) * 2;
       } else {
-        total += evaluateEffectBalance(fx, db, undefined, visited).score * 0.85;
+        total += evaluateEffectBalance(fx, db, undefined, visited, { inElement: true }).score * 0.85;
       }
     } else if (react.kind === 'modifyEventIntensity') {
       total += 22;
@@ -143,58 +360,101 @@ export function evaluateTriggerRuleBalance(
     }
   }
 
-  return roundScore(total * condFactor);
+  const finalScore = roundScore(total * condLikelihood);
+  const condLabel =
+    rule.conditions.length > 0
+      ? `Trigger (${rule.label || rule.event}, ${Math.round(condLikelihood * 100)}% cond prob: ${reasons.join('; ')})`
+      : `Trigger (${rule.label || rule.event})`;
+
+  return {
+    score: finalScore,
+    likelihood: condLikelihood,
+    breakdown: [{ label: condLabel, points: finalScore }],
+  };
+}
+
+export function evaluateTriggerRuleBalance(
+  rule: TriggerRule,
+  db: GameDatabase,
+  visited: Set<string> = new Set()
+): number {
+  return evaluateTriggerRuleDetailed(rule, db, visited).score;
 }
 
 export function evaluateEffectBalance(
   fx: EffectDefinition,
   db: GameDatabase,
   poolTotalWeight?: number,
-  visited: Set<string> = new Set()
+  visited: Set<string> = new Set(),
+  options?: { inElement?: boolean }
 ): BalanceReport {
+  const cfg = getBalanceConfig(db);
+  const w = cfg.raw;
   let raw = 0;
   const op = fx.operation ?? 'Add';
 
   switch (fx.type) {
     case 'Damage': {
-      const dual = fx.secondaryForce ? 1.12 : 1.0;
-      raw = Math.abs(fx.intensity) * 3.0 * dual;
+      const dual = fx.secondaryForce ? w.dualForceMultiplier : 1.0;
+      raw = Math.abs(fx.intensity) * w.damagePerPoint * dual;
       break;
     }
     case 'Heal': {
-      const dual = fx.secondaryForce ? 1.12 : 1.0;
-      raw = Math.abs(fx.intensity) * 2.8 * dual;
+      const dual = fx.secondaryForce ? w.dualForceMultiplier : 1.0;
+      raw = Math.abs(fx.intensity) * w.healPerPoint * dual;
       break;
     }
     case 'Denial': {
-      const universal = fx.denial === 'Stun' || fx.denial === 'Sleep' || fx.denial === 'Madness' || fx.denial === 'Sabotage' || fx.denial === 'Fear';
-      const classWide = fx.denial === 'Paralysis' || fx.denial === 'KnockDown' || fx.denial === 'Despair';
-      const mult = universal ? 1.35 : classWide ? 1.2 : 1.0;
-      raw = Math.abs(fx.intensity) * 18 * mult;
+      const universal =
+        fx.denial === 'Stun' ||
+        fx.denial === 'Sleep' ||
+        fx.denial === 'Madness' ||
+        fx.denial === 'Sabotage' ||
+        fx.denial === 'Fear';
+      const classWide =
+        fx.denial === 'Paralysis' || fx.denial === 'KnockDown' || fx.denial === 'Despair';
+      const mult = universal
+        ? w.denialUniversalMultiplier
+        : classWide
+        ? w.denialClassWideMultiplier
+        : 1.0;
+      raw = Math.abs(fx.intensity) * w.denialTurnWeight * mult;
       break;
     }
     case 'Protection': {
-      const universal = fx.protection === 'Refuge' || fx.protection === 'Banishment' || fx.protection === 'Incorporeal' || fx.protection === 'Hiding' || fx.protection === 'Hostility';
-      const classWide = fx.protection === 'Block' || fx.protection === 'Preparation' || fx.protection === 'Nullification';
-      const mult = universal ? 1.35 : classWide ? 1.2 : 1.0;
-      raw = Math.abs(fx.intensity) * 14 * mult;
+      const universal =
+        fx.protection === 'Refuge' ||
+        fx.protection === 'Banishment' ||
+        fx.protection === 'Incorporeal' ||
+        fx.protection === 'Hiding' ||
+        fx.protection === 'Hostility';
+      const classWide =
+        fx.protection === 'Block' ||
+        fx.protection === 'Preparation' ||
+        fx.protection === 'Nullification';
+      const mult = universal
+        ? w.protectionUniversalMultiplier
+        : classWide
+        ? w.protectionClassWideMultiplier
+        : 1.0;
+      raw = Math.abs(fx.intensity) * w.protectionTurnWeight * mult;
       break;
     }
     case 'Power':
     case 'Vulnerability': {
-      raw = Math.abs(fx.intensity) * 12 * forceScopeFactor(fx.force, fx.secondaryForce);
+      raw = Math.abs(fx.intensity) * w.powerVulnerabilityWeight * forceScopeFactor(fx.force, fx.secondaryForce);
       break;
     }
     case 'Bonus':
     case 'Resistance': {
-      raw = Math.abs(fx.intensity) * 5 * forceScopeFactor(fx.force, fx.secondaryForce);
+      raw = Math.abs(fx.intensity) * w.bonusResistanceWeight * forceScopeFactor(fx.force, fx.secondaryForce);
       break;
     }
     case 'Status': {
-      if (fx.statusKey === 'Speed') raw = Math.abs(fx.intensity) * 10;
-      else if (fx.statusKey === 'Current_Life') raw = Math.abs(fx.intensity) * 2.8;
-      else if (fx.statusKey === 'Minimum_Life') raw = Math.abs(fx.intensity) * 3.0;
-      else raw = Math.abs(fx.intensity) * 2.2;
+      if (fx.statusKey === 'Speed') raw = Math.abs(fx.intensity) * w.statusSpeedWeight;
+      else if (fx.statusKey === 'Current_Life') raw = Math.abs(fx.intensity) * w.statusCurrentLifeWeight;
+      else if (fx.statusKey === 'Minimum_Life') raw = Math.abs(fx.intensity) * w.statusMinLifeWeight;
+      else raw = Math.abs(fx.intensity) * w.statusMaxLifeWeight;
       break;
     }
     case 'Buff':
@@ -212,17 +472,21 @@ export function evaluateEffectBalance(
       const el = fx.entityId ? pool.find((x) => x.id === fx.entityId) : undefined;
       const stacks = Math.max(1, fx.intensity);
       if (fx.type === 'Barrier') {
-        const baseShield = stacks * 2.6;
-        const extra = el && !visited.has(el.id) ? Math.max(0, evaluateElementBalance(el, db, visited).score * 0.4) : 0;
+        const baseShield = stacks * w.barrierPerCharge;
+        const extra =
+          el && !visited.has(el.id)
+            ? Math.max(0, evaluateElementBalance(el, db, visited).score * w.barrierElementExtraFactor)
+            : 0;
         raw = baseShield + extra;
       } else if (el && !visited.has(el.id)) {
         const elScore = evaluateElementBalance(el, db, visited).score;
-        raw = Math.max(12, elScore) * Math.min(3, 1 + (stacks - 1) * 0.45);
+        const stackMult = Math.min(w.maxStackMultiplier, 1 + (stacks - 1) * w.stackDiminishingFactor);
+        raw = Math.max(12, elScore) * stackMult;
       } else {
         raw = stacks * 26;
       }
-      if (op === 'Steal') raw *= 1.45;
-      if (op === 'Remove') raw *= 0.9;
+      if (op === 'Steal') raw *= w.stealMultiplier;
+      if (op === 'Remove') raw *= w.removeMultiplier;
       break;
     }
     case 'Minion': {
@@ -234,23 +498,23 @@ export function evaluateEffectBalance(
       raw = 10;
   }
 
-  // Timing factor when effect lives inside an Element
-  if (fx.classification === 'Periodic') raw *= 2.1;
-  else if (fx.classification === 'Modifier') raw *= 1.4;
+  // Standalone timing fallback (inside Element, evaluateElementBalance handles exact duration weighting)
+  if (!options?.inElement) {
+    if (fx.classification === 'Periodic') raw *= cfg.nested.periodicPerTurnFactor * 2.5;
+    else if (fx.classification === 'Modifier') raw *= cfg.nested.modifierPerTurnFactor * 3.0;
+  }
 
   // Target scope & self-drawback check
-  const scope = targetScopeMultiplier(fx.target);
+  const scope = targetScopeMultiplier(fx.target, cfg);
   const selfTargeting = fx.target === 'Self';
   const harmful = isHarmfulEffect(fx);
 
   let signed = raw * scope;
   if (selfTargeting && harmful) {
-    // Self-damage or self-denial acts as a drawback balancing stronger effects
-    signed = -raw * 0.85;
+    signed = -raw * w.selfHarmDrawbackFactor;
   } else if (fx.target === 'AllFoes' && !harmful) {
     signed = -raw * 0.9;
   } else if (fx.target === 'All' && fx.type === 'Damage') {
-    // Hits allies and enemies alike, net modest advantage only if caster built around it
     signed = raw * 0.5;
   }
 
@@ -264,10 +528,17 @@ export function evaluateEffectBalance(
   }
 
   const finalScore = roundScore(signed * accMult * chanceMult);
+  const probPct = Math.round(chanceMult * 100);
   return {
     score: finalScore,
-    verdict: classifyVerdict(finalScore),
-    breakdown: [{ label: `${fx.type} (${fx.accuracy}% acc, ${Math.round(chanceMult * 100)}% prob)`, points: finalScore }],
+    verdict: classifyVerdict(finalScore, cfg),
+    layer: 'raw',
+    breakdown: [
+      {
+        label: `${fx.type} (${fx.accuracy}% acc, ${probPct}% prob)`,
+        points: finalScore,
+      },
+    ],
   };
 }
 
@@ -277,33 +548,76 @@ export function evaluateActionBalance(
   includePriority = true,
   visited: Set<string> = new Set()
 ): BalanceReport {
+  const cfg = getBalanceConfig(db);
   const breakdown: BalanceBreakdownItem[] = [];
+  const nodes: BalanceNode[] = [];
   let total = 0;
 
   if (includePriority) {
-    const prioPts = scorePriority(action.priority);
+    const prioPts = scorePriority(action.priority, cfg);
     breakdown.push({ label: `Base Priority (${action.priority})`, points: prioPts });
+    nodes.push({
+      label: `Base Priority (${action.priority})`,
+      points: prioPts,
+      layer: 'nested',
+    });
     total += prioPts;
   }
 
-  const poolTotalWeight = action.effects
-    .filter((e) => !e.absoluteChance)
-    .reduce((acc, e) => acc + Math.max(0, e.chance), 0);
+  const actionScope = targetScopeMultiplier(action.target, cfg);
+  const andEffects = action.effects.filter((e) => e.absoluteChance);
+  const orEffects = action.effects.filter((e) => !e.absoluteChance);
+  const poolTotalWeight = orEffects.reduce((acc, e) => acc + Math.max(0, e.chance), 0);
 
-  const actionScope = targetScopeMultiplier(action.target);
-
-  for (const fx of action.effects) {
-    const res = evaluateEffectBalance(fx, db, poolTotalWeight, visited);
-    const scaled = roundScore(res.score * (fx.target === 'Aim' ? actionScope : 1));
-    breakdown.push({ label: `${fx.type} (${fx.intensity})`, points: scaled });
+  // AND effects (all execute independently)
+  for (const fx of andEffects) {
+    const res = evaluateEffectBalance(fx, db, undefined, visited, { inElement: false });
+    const mult = actionScope;
+    const scaled = roundScore(res.score * mult);
+    const label = `${fx.type} (${fx.intensity}${fx.chance < 100 ? `, ${fx.chance}%` : ''})`;
+    breakdown.push({ label, points: scaled });
+    nodes.push({
+      label,
+      points: scaled,
+      layer: 'raw',
+      detail: `${fx.target}${action.target !== 'Aim' && fx.target !== 'Aim' ? ` × ${action.target}` : ''}`,
+    });
     total += scaled;
+  }
+
+  // OR weighted pool (weighted expectation by normalized branch chance)
+  if (orEffects.length > 0) {
+    const branchNodes: BalanceNode[] = [];
+    let poolSum = 0;
+    for (const fx of orEffects) {
+      const res = evaluateEffectBalance(fx, db, poolTotalWeight || 1, visited, { inElement: false });
+      const scaled = roundScore(res.score * actionScope);
+      const pct = poolTotalWeight > 0 ? Math.round((fx.chance / poolTotalWeight) * 100) : 0;
+      poolSum += scaled;
+      branchNodes.push({
+        label: `${fx.type} (${fx.intensity}, ${pct}% pool share)`,
+        points: scaled,
+        layer: 'raw',
+      });
+    }
+    const roundedPool = roundScore(poolSum);
+    breakdown.push({ label: `OR Pool (${orEffects.length} outcomes)`, points: roundedPool });
+    nodes.push({
+      label: `OR Pool (${orEffects.length} outcomes)`,
+      points: roundedPool,
+      layer: 'nested',
+      children: branchNodes,
+    });
+    total += roundedPool;
   }
 
   const finalScore = roundScore(total);
   return {
     score: finalScore,
-    verdict: classifyVerdict(finalScore),
+    verdict: classifyVerdict(finalScore, cfg),
+    layer: 'nested',
     breakdown,
+    nodes,
   };
 }
 
@@ -312,37 +626,80 @@ export function evaluateElementBalance(
   db: GameDatabase,
   visited: Set<string> = new Set()
 ): BalanceReport {
+  const cfg = getBalanceConfig(db);
+  const n = cfg.nested;
   const nextVisited = new Set(visited);
   nextVisited.add(element.id);
 
   const breakdown: BalanceBreakdownItem[] = [];
+  const nodes: BalanceNode[] = [];
   let total = 0;
 
-  const durationFactor = element.permanent ? 1.5 : Math.max(0.6, Math.min(1.6, (element.duration || 3) / 3));
-
   for (const fx of element.effects) {
-    const res = evaluateEffectBalance(fx, db, undefined, nextVisited);
-    const pts = roundScore(res.score * durationFactor);
-    breakdown.push({ label: `${fx.classification} ${fx.type}`, points: pts });
+    const rawRes = evaluateEffectBalance(fx, db, undefined, nextVisited, { inElement: true });
+    let factor = 1.0;
+    let factorDesc = 'Instant';
+    if (fx.classification === 'Periodic') {
+      factor = element.permanent
+        ? n.permanentPeriodicTurns
+        : Math.max(1, element.duration || 1) * n.periodicPerTurnFactor;
+      factorDesc = element.permanent
+        ? `Periodic × Permanent (${factor.toFixed(1)})`
+        : `Periodic × ${element.duration}t (${factor.toFixed(2)})`;
+    } else if (fx.classification === 'Modifier') {
+      factor = element.permanent
+        ? n.permanentModifierFactor
+        : Math.max(0.5, (element.duration || 3) * n.modifierPerTurnFactor);
+      factorDesc = element.permanent
+        ? `Modifier × Permanent (${factor.toFixed(1)})`
+        : `Modifier × ${element.duration}t (${factor.toFixed(2)})`;
+    }
+    const pts = roundScore(rawRes.score * factor);
+    const label = `${fx.classification} ${fx.type}`;
+    breakdown.push({ label, points: pts });
+    nodes.push({ label, points: pts, layer: 'nested', detail: factorDesc });
     total += pts;
   }
 
+  const trigFactor = element.permanent
+    ? n.permanentTriggerFactor
+    : Math.max(0.5, (element.duration || 3) * n.triggerPerTurnFactor);
+
   for (const trig of element.triggers) {
-    const pts = roundScore(evaluateTriggerRuleBalance(trig, db, nextVisited) * durationFactor);
-    breakdown.push({ label: `Trigger (${trig.label || trig.event})`, points: pts });
+    const det = evaluateTriggerRuleDetailed(trig, db, nextVisited);
+    const pts = roundScore(det.score * trigFactor);
+    const label = `Trigger (${trig.label || trig.event})`;
+    breakdown.push({ label, points: pts });
+    nodes.push({
+      label,
+      points: pts,
+      layer: 'nested',
+      detail: `${det.breakdown[0]?.label ?? ''} × ${trigFactor.toFixed(2)} duration factor`,
+    });
     total += pts;
   }
 
   if (element.stackable) {
-    breakdown.push({ label: 'Stackable bonus', points: 6 });
-    total += 6;
+    breakdown.push({ label: 'Stackable bonus', points: n.stackableBonus });
+    nodes.push({ label: 'Stackable bonus', points: n.stackableBonus, layer: 'nested' });
+    total += n.stackableBonus;
+  } else if (element.unique && total > 0) {
+    const discounted = roundScore(total * n.uniqueDiscountFactor);
+    const delta = roundScore(discounted - total);
+    if (delta !== 0) {
+      breakdown.push({ label: 'Unique restriction', points: delta });
+      nodes.push({ label: 'Unique restriction', points: delta, layer: 'nested' });
+      total = discounted;
+    }
   }
 
   const finalScore = roundScore(total);
   return {
     score: finalScore,
-    verdict: classifyVerdict(finalScore),
+    verdict: classifyVerdict(finalScore, cfg),
+    layer: 'nested',
     breakdown,
+    nodes,
   };
 }
 
@@ -351,33 +708,55 @@ export function evaluateMinionBalance(
   db: GameDatabase,
   visited: Set<string> = new Set()
 ): BalanceReport {
+  const cfg = getBalanceConfig(db);
+  const n = cfg.nested;
   const nextVisited = new Set(visited);
   nextVisited.add(minion.id);
 
-  const hpPts = roundScore(minion.stats.currentLife * 1.1 + (minion.stats.maximumLife - minion.stats.currentLife) * 0.35);
-  const spdPts = roundScore(minion.stats.speed * 4);
+  const hpPts = roundScore(
+    minion.stats.currentLife * n.minionHpWeight +
+      (minion.stats.maximumLife - minion.stats.currentLife) * n.minionMaxHpDeltaWeight
+  );
+  const minLifePts =
+    minion.stats.minimumLife !== 0 ? roundScore(scoreMinLife(minion.stats.minimumLife, cfg) * 0.5) : 0;
+  const spdPts = roundScore(minion.stats.speed * n.minionSpeedWeight);
   const actRes = evaluateActionBalance(minion.action, db, false, nextVisited);
-  const actPts = roundScore(actRes.score * 1.4);
+  const actPts = roundScore(actRes.score * n.minionActionMultiplier);
 
   const breakdown: BalanceBreakdownItem[] = [
     { label: `Stats (${minion.stats.currentLife}/${minion.stats.maximumLife} HP)`, points: hpPts },
+    ...(minLifePts !== 0
+      ? [{ label: `Death Threshold (${minion.stats.minimumLife} HP)`, points: minLifePts }]
+      : []),
     ...(spdPts !== 0 ? [{ label: `Speed (${minion.stats.speed})`, points: spdPts }] : []),
     { label: `Auto-Action (${minion.action.name})`, points: actPts },
   ];
 
-  const finalScore = roundScore(hpPts + spdPts + actPts);
+  const finalScore = roundScore(hpPts + minLifePts + spdPts + actPts);
   return {
     score: finalScore,
-    verdict: classifyVerdict(finalScore),
+    verdict: classifyVerdict(finalScore, cfg),
+    layer: 'nested',
     breakdown,
   };
 }
 
 export function evaluateSkillBalance(skill: SkillDef, db: GameDatabase): BalanceReport {
-  const breakdown: BalanceBreakdownItem[] = [{ label: 'Turn Cast Baseline', points: -60 }];
+  const cfg = getBalanceConfig(db);
+  const n = cfg.nested;
+  const breakdown: BalanceBreakdownItem[] = [{ label: 'Turn Cast Baseline', points: n.skillBaseline }];
+  const nodes: BalanceNode[] = [
+    { label: 'Turn Cast Baseline', points: n.skillBaseline, layer: 'nested' },
+  ];
 
   if (skill.actions.length === 0) {
-    return { score: -60, verdict: 'underpowered', breakdown };
+    return {
+      score: n.skillBaseline,
+      verdict: classifyVerdict(n.skillBaseline, cfg),
+      layer: 'nested',
+      breakdown,
+      nodes,
+    };
   }
 
   let actionsSum = 0;
@@ -389,29 +768,47 @@ export function evaluateSkillBalance(skill: SkillDef, db: GameDatabase): Balance
       perChoice.push(choicePts);
     }
     const avgChoice = perChoice.reduce((a, b) => a + b, 0) / Math.max(1, perChoice.length);
-    const versatility = (skill.decisionBounds - 1) * 8;
+    const versatility = (skill.decisionBounds - 1) * n.decisionVersatilityBonus;
     actionsSum = roundScore(avgChoice + versatility);
-    breakdown.push({ label: `Avg Decision Action Value (${skill.decisionBounds} choices)`, points: roundScore(avgChoice) });
+    breakdown.push({
+      label: `Avg Decision Action Value (${skill.decisionBounds} choices)`,
+      points: roundScore(avgChoice),
+    });
     breakdown.push({ label: 'Decision Versatility', points: versatility });
+    nodes.push({
+      label: `Decision Choices (${skill.decisionBounds})`,
+      points: actionsSum,
+      layer: 'nested',
+    });
   } else {
     for (const act of skill.actions) {
       const res = evaluateActionBalance(act, db, true);
       actionsSum += res.score;
       breakdown.push({ label: `Action: ${act.name}`, points: res.score });
+      nodes.push({
+        label: `Action: ${act.name}`,
+        points: res.score,
+        layer: 'nested',
+        children: res.nodes,
+      });
     }
   }
 
-  const finalScore = roundScore(-60 + actionsSum);
+  const finalScore = roundScore(n.skillBaseline + actionsSum);
   return {
     score: finalScore,
-    verdict: classifyVerdict(finalScore),
+    verdict: classifyVerdict(finalScore, cfg),
+    layer: 'nested',
     breakdown,
+    nodes,
   };
 }
 
 export function evaluateTraitBalance(trait: TraitDef, db: GameDatabase): BalanceReport {
-  const breakdown: BalanceBreakdownItem[] = [{ label: 'Trait Baseline', points: -40 }];
-  let total = -40;
+  const cfg = getBalanceConfig(db);
+  const n = cfg.nested;
+  const breakdown: BalanceBreakdownItem[] = [{ label: 'Trait Baseline', points: n.traitBaseline }];
+  let total = n.traitBaseline;
 
   for (const act of trait.actions) {
     const res = evaluateActionBalance(act, db, false);
@@ -419,23 +816,48 @@ export function evaluateTraitBalance(trait: TraitDef, db: GameDatabase): Balance
     total += res.score;
   }
 
+  for (const trig of trait.triggers ?? []) {
+    const det = evaluateTriggerRuleDetailed(trig, db);
+    const pts = roundScore(det.score * n.permanentTriggerFactor);
+    breakdown.push({ label: `Trait Trigger (${trig.label || trig.event})`, points: pts });
+    total += pts;
+  }
+
   const finalScore = roundScore(total);
   return {
     score: finalScore,
-    verdict: classifyVerdict(finalScore),
+    verdict: classifyVerdict(finalScore, cfg),
+    layer: 'nested',
     breakdown,
   };
 }
 
 export function evaluateHeroBalance(hero: HeroDef, db: GameDatabase): BalanceReport {
+  const cfg = getBalanceConfig(db);
+  const n = cfg.nested;
   const breakdown: BalanceBreakdownItem[] = [];
   let total = 0;
 
-  const hpDelta = roundScore((hero.stats.maximumLife - 100) * 1.5 + (hero.stats.currentLife - hero.stats.maximumLife) * 1.2);
-  const spdDelta = roundScore(hero.stats.speed * 10);
+  const hpDelta = roundScore((hero.stats.maximumLife - n.heroBaseHp) * n.heroHpWeight);
+  const startPct =
+    hero.stats.maximumLife > 0 ? (hero.stats.currentLife / hero.stats.maximumLife) * 100 : 100;
+  const startLifePts = scoreStartingLifePct(startPct, cfg);
+  const minLifePts = scoreMinLife(hero.stats.minimumLife, cfg);
+  const spdDelta = roundScore(hero.stats.speed * n.heroSpeedWeight);
   if (hpDelta !== 0) {
-    breakdown.push({ label: `HP Stat Delta (${hero.stats.maximumLife})`, points: hpDelta });
+    breakdown.push({ label: `Max HP Delta (${hero.stats.maximumLife})`, points: hpDelta });
     total += hpDelta;
+  }
+  if (startLifePts !== 0) {
+    breakdown.push({ label: `Starting Life (${Math.round(startPct)}%)`, points: startLifePts });
+    total += startLifePts;
+  }
+  if (minLifePts !== 0) {
+    breakdown.push({
+      label: `Death Threshold (${hero.stats.minimumLife} HP)`,
+      points: minLifePts,
+    });
+    total += minLifePts;
   }
   if (spdDelta !== 0) {
     breakdown.push({ label: `Base Speed (${hero.stats.speed})`, points: spdDelta });
@@ -450,10 +872,10 @@ export function evaluateHeroBalance(hero: HeroDef, db: GameDatabase): BalanceRep
   }
 
   const slots = [
-    ['Q', hero.qSkillId],
-    ['W', hero.wSkillId],
-    ['E', hero.eSkillId],
-    ['R', hero.rSkillId],
+    ['Q · Basic', hero.qSkillId],
+    ['W · Signature', hero.wSkillId],
+    ['E · Auxiliary', hero.eSkillId],
+    ['R · Alternative', hero.rSkillId],
   ] as const;
 
   for (const [key, sId] of slots) {
@@ -468,7 +890,8 @@ export function evaluateHeroBalance(hero: HeroDef, db: GameDatabase): BalanceRep
   const finalScore = roundScore(total);
   return {
     score: finalScore,
-    verdict: classifyVerdict(finalScore),
+    verdict: classifyVerdict(finalScore, cfg),
+    layer: 'character',
     breakdown,
   };
 }

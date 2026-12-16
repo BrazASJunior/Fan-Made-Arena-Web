@@ -13,6 +13,7 @@ import type {
 } from '../../types/game';
 import { EntityLink } from './EntityLink';
 import { RichEntityText } from './RichEntityText';
+import { SkillMechanicsView } from './SkillMechanicsView';
 
 interface DetailsModalProps {
   hero?: HeroDef;
@@ -152,34 +153,58 @@ export function DetailsModal({ hero, initialRef, db, onClose }: DetailsModalProp
                 </div>
               </div>
 
-              {entity.text && (
-                <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 text-sm leading-relaxed text-slate-200">
-                  <RichEntityText
-                    text={entity.text}
-                    db={db}
-                    excludeRef={activeRef}
-                    preferredRefs={referencedEntries}
-                    onNavigate={(r) => setActiveRef(r)}
-                  />
-                </div>
-              )}
-
-              {rulesSummary && (
-                <div className="rounded-xl border border-indigo-500/30 bg-indigo-950/25 p-4">
-                  <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-indigo-300">
-                    Mechanics Breakdown
-                  </h4>
-                  <div className="font-sans text-xs leading-relaxed text-indigo-100">
+              {entity.text &&
+                (activeRef.collection === 'heroes' || activeRef.collection === 'universes') && (
+                  <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 text-sm leading-relaxed text-slate-200">
                     <RichEntityText
-                      text={rulesSummary}
+                      text={entity.text}
                       db={db}
                       excludeRef={activeRef}
                       preferredRefs={referencedEntries}
                       onNavigate={(r) => setActiveRef(r)}
                     />
                   </div>
-                </div>
+                )}
+
+              {(activeRef.collection === 'skills' || activeRef.collection === 'traits') ? (
+                <SkillMechanicsView
+                  item={entity as SkillDef | TraitDef}
+                  collection={activeRef.collection}
+                  db={db}
+                  onNavigate={(r) => setActiveRef(r)}
+                />
+              ) : (
+                rulesSummary && (
+                  <div className="rounded-xl border border-indigo-500/30 bg-indigo-950/25 p-4">
+                    <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-indigo-300">
+                      Mechanics Breakdown
+                    </h4>
+                    <div className="font-sans text-xs leading-relaxed text-indigo-100">
+                      <RichEntityText
+                        text={rulesSummary}
+                        db={db}
+                        excludeRef={activeRef}
+                        preferredRefs={referencedEntries}
+                        onNavigate={(r) => setActiveRef(r)}
+                      />
+                    </div>
+                  </div>
+                )
               )}
+
+              {entity.text &&
+                activeRef.collection !== 'heroes' &&
+                activeRef.collection !== 'universes' && (
+                  <div className="border-l-2 border-slate-700/80 pl-3 text-xs italic leading-relaxed text-slate-400">
+                    <RichEntityText
+                      text={entity.text}
+                      db={db}
+                      excludeRef={activeRef}
+                      preferredRefs={referencedEntries}
+                      onNavigate={(r) => setActiveRef(r)}
+                    />
+                  </div>
+                )}
 
               {referencedEntries.length > 0 && (
                 <div>

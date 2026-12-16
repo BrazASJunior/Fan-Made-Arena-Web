@@ -1,8 +1,8 @@
-import { BookOpen, Cpu, Database, Globe2, Sparkles, Swords, Users } from 'lucide-react';
+import { BookOpen, Cpu, Database, Globe2, Scale, Sparkles, Swords, Users } from 'lucide-react';
 import { useDatabase } from '../../context/DatabaseContext';
 import { resolveAssetUrl } from '../../utils/assets';
 
-export type AppScreen = 'home' | 'select' | 'battle' | 'database' | 'forge' | 'encyclopedia';
+export type AppScreen = 'home' | 'select' | 'battle' | 'database' | 'forge' | 'balancing' | 'encyclopedia';
 
 interface HomeScreenProps {
   onNavigate: (screen: AppScreen, modeHint?: 'ai' | 'hotseat' | 'online') => void;
@@ -92,63 +92,78 @@ export function HomeScreen({ onNavigate, onOpenDbSettings }: HomeScreenProps) {
         </div>
 
         {/* Forge & Tools Row */}
-        <div className="mt-5 grid w-full gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="mt-5 grid w-full gap-4 sm:grid-cols-2 lg:grid-cols-5">
           <button
             onClick={() => onNavigate('database')}
-            className="flex items-center gap-4 rounded-2xl border border-indigo-500/40 bg-indigo-950/25 p-4 text-left transition hover:border-indigo-400 hover:bg-indigo-950/40"
+            className="flex items-center gap-3.5 rounded-2xl border border-indigo-500/40 bg-indigo-950/25 p-4 text-left transition hover:border-indigo-400 hover:bg-indigo-950/40"
           >
-            <div className="rounded-xl bg-indigo-500/20 p-3 text-indigo-300">
-              <Database className="h-6 w-6" />
+            <div className="rounded-xl bg-indigo-500/20 p-2.5 text-indigo-300">
+              <Database className="h-5 w-5" />
             </div>
             <div>
               <div className="text-sm font-bold text-white">Database Viewer</div>
               <div className="text-xs text-slate-400">
-                Browse Heroes, Skills &amp; Element Cards
+                Browse Heroes, Skills &amp; Cards
               </div>
             </div>
           </button>
 
           <button
             onClick={() => onNavigate('forge')}
-            className="flex items-center gap-4 rounded-2xl border border-emerald-500/40 bg-emerald-950/25 p-4 text-left transition hover:border-emerald-400 hover:bg-emerald-950/40"
+            className="flex items-center gap-3.5 rounded-2xl border border-emerald-500/40 bg-emerald-950/25 p-4 text-left transition hover:border-emerald-400 hover:bg-emerald-950/40"
           >
-            <div className="rounded-xl bg-emerald-500/20 p-3 text-emerald-300">
-              <Sparkles className="h-6 w-6" />
+            <div className="rounded-xl bg-emerald-500/20 p-2.5 text-emerald-300">
+              <Sparkles className="h-5 w-5" />
             </div>
             <div>
-              <div className="text-sm font-bold text-white">Character & Content Forge</div>
+              <div className="text-sm font-bold text-white">Character Forge</div>
               <div className="text-xs text-slate-400">
-                Create Heroes, Skills, Triggers & Elements
+                Create Heroes, Skills &amp; Triggers
+              </div>
+            </div>
+          </button>
+
+          <button
+            onClick={() => onNavigate('balancing')}
+            className="flex items-center gap-3.5 rounded-2xl border border-amber-500/40 bg-amber-950/20 p-4 text-left transition hover:border-amber-400 hover:bg-amber-950/35"
+          >
+            <div className="rounded-xl bg-amber-500/20 p-2.5 text-amber-300">
+              <Scale className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="text-sm font-bold text-white">Balancing Center</div>
+              <div className="text-xs text-slate-400">
+                Tune Presets &amp; Balance Weights
               </div>
             </div>
           </button>
 
           <button
             onClick={() => onNavigate('encyclopedia')}
-            className="flex items-center gap-4 rounded-2xl border border-slate-700 bg-slate-900/80 p-4 text-left transition hover:border-slate-500"
+            className="flex items-center gap-3.5 rounded-2xl border border-slate-700 bg-slate-900/80 p-4 text-left transition hover:border-slate-500"
           >
-            <div className="rounded-xl bg-slate-800 p-3 text-amber-300">
-              <BookOpen className="h-6 w-6" />
+            <div className="rounded-xl bg-slate-800 p-2.5 text-amber-300">
+              <BookOpen className="h-5 w-5" />
             </div>
             <div>
-              <div className="text-sm font-bold text-white">Mechanics Encyclopedia</div>
+              <div className="text-sm font-bold text-white">Encyclopedia</div>
               <div className="text-xs text-slate-400">
-                20 Denials, 20 Protections & 16 Forces
+                Denials, Protections &amp; Forces
               </div>
             </div>
           </button>
 
           <button
             onClick={onOpenDbSettings}
-            className="flex items-center gap-4 rounded-2xl border border-slate-700 bg-slate-900/80 p-4 text-left transition hover:border-slate-500"
+            className="flex items-center gap-3.5 rounded-2xl border border-slate-700 bg-slate-900/80 p-4 text-left transition hover:border-slate-500"
           >
-            <div className="rounded-xl bg-slate-800 p-3 text-sky-300">
-              <Database className="h-6 w-6" />
+            <div className="rounded-xl bg-slate-800 p-2.5 text-sky-300">
+              <Database className="h-5 w-5" />
             </div>
             <div>
-              <div className="text-sm font-bold text-white">Database & Sync</div>
+              <div className="text-sm font-bold text-white">Database &amp; Sync</div>
               <div className="text-xs text-slate-400">
-                Connect Grist Tables or Supabase
+                Connect Grist or Supabase
               </div>
             </div>
           </button>

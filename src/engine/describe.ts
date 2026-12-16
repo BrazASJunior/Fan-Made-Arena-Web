@@ -1,18 +1,35 @@
 import type {
+  ActionClass,
   ActionDefinition,
+  ActionStyle,
+  ActionType,
+  DynamicElementSelector,
   EffectDefinition,
+  ElementChanger,
   ElementDef,
   GameDatabase,
   SkillDef,
+  TargetResolver,
   TraitDef,
   TriggerCondition,
+  TriggerEvent,
   TriggerReaction,
   TriggerRule,
   ValueFormula,
 } from '../types/game';
-import { elementVerb } from './taxonomy';
+import {
+  evaluateActionBalance,
+  evaluateEffectBalance,
+  type BalanceReport,
+} from './balance';
+import { getBalanceConfig } from './balanceConfig';
+import { TRIGGER_EVENT_SEMANTICS, elementVerb } from './taxonomy';
 
-function lookupEntityName(db: GameDatabase, type: EffectDefinition['type'], entityId?: string): string {
+function lookupEntityName(
+  db: GameDatabase,
+  type: EffectDefinition['type'],
+  entityId?: string
+): string {
   if (!entityId) return '(None)';
   if (type === 'Buff') return db.buffs.find((b) => b.id === entityId)?.name ?? entityId;
   if (type === 'Barrier') return db.barriers.find((b) => b.id === entityId)?.name ?? entityId;
@@ -22,12 +39,155 @@ function lookupEntityName(db: GameDatabase, type: EffectDefinition['type'], enti
   return entityId;
 }
 
-export function describeFormula(formula: ValueFormula, db?: GameDatabase): string {
+function capitalizeFirst(s: string): string {
+  if (!s) return s;
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+function lowercaseFirst(s: string): string {
+  if (!s) return s;
+  return s.charAt(0).toLowerCase() + s.slice(1);
+}
+
+/**
+ * Returns the nearest speed adverb configured for `priority` in `db.balanceConfig.presets.priority`.
+ */
+export function getPriorityAdverb(priority: number, db?: GameDatabase): string {
+  const tiers = [...getBalanceConfig(db).presets.priority.tiers].sort(
+    (a, b) => a.value - b.value
+  );
+  if (tiers.length === 0) return '';
+
+  let chosen = tiers[0];
+  for (let i = 0; i < tiers.length - 1; i++) {
+    const mid = (tiers[i].value + tiers[i + 1].value) / 2;
+    if (priority < mid) {
+      chosen = tiers[i];
+      break;
+    }
+    chosen = tiers[i + 1];
+  }
+  return (chosen.adverb ?? '').trim();
+}
+
+export function formatTargetPhrase(target: TargetResolver | 'Holder'): string {
+  switch (target) {
+    case 'Holder':
+      return 'the holder';
+    case 'Aim':
+      return 'the target';
+    case 'Self':
+    case 'Caster':
+      return 'self';
+    case 'Random':
+      return 'a random combatant';
+    case 'RandomAlly':
+      return 'a random ally';
+    case 'RandomFoe':
+      return 'a random enemy';
+    case 'All':
+      return 'everyone';
+    case 'AllAllies':
+      return 'all allies';
+    case 'AllFoes':
+      return 'all enemies';
+    case 'RandomHero':
+      return 'a random hero';
+    case 'RandomAlliedHero':
+      return 'a random allied hero';
+    case 'RandomEnemyHero':
+      return 'a random enemy hero';
+    case 'AllHeroes':
+      return 'all heroes';
+    case 'AllAlliedHeroes':
+      return 'all allied heroes';
+    case 'AllEnemyHeroes':
+      return 'all enemy heroes';
+    case 'RandomMinion':
+      return 'a random minion';
+    case 'RandomAlliedMinion':
+      return 'a random allied minion';
+    case 'RandomEnemyMinion':
+      return 'a random enemy minion';
+    case 'AllMinions':
+      return 'all minions';
+    case 'AllAlliedMinions':
+      return 'all allied minions';
+    case 'AllEnemyMinions':
+      return 'all enemy minions';
+    case 'TriggerCaster':
+      return 'the triggering caster';
+    case 'TriggerTarget':
+      return 'the triggering target';
+    case 'StoredTarget':
+      return 'the stored target';
+  }
+}
+
+export function formatForEachSingular(target?: TargetResolver): string | null {
+  switch (target) {
+    case 'AllAlliedHeroes':
+      return 'allied hero';
+    case 'AllEnemyHeroes':
+      return 'enemy hero';
+    case 'AllHeroes':
+      return 'hero';
+    case 'AllAllies':
+      return 'ally';
+    case 'AllFoes':
+      return 'enemy';
+    case 'AllAlliedMinions':
+      return 'allied minion';
+    case 'AllEnemyMinions':
+      return 'enemy minion';
+    case 'AllMinions':
+      return 'minion';
+    case 'All':
+      return 'combatant';
+    default:
+      return null;
+  }
+}
+
+function resolveCrossedTarget(
+  actionTarget: TargetResolver | undefined,
+  effectTarget: TargetResolver
+): {
+  effectiveTarget: TargetResolver;
+  targetPhrase: string;
+  forEachSuffix: string;
+} {
+  if (effectTarget === 'Aim') {
+    const resolved = actionTarget ?? 'Aim';
+    return {
+      effectiveTarget: resolved,
+      targetPhrase: formatTargetPhrase(resolved),
+      forEachSuffix: '',
+    };
+  }
+
+  const singular = formatForEachSingular(actionTarget);
+  return {
+    effectiveTarget: effectTarget,
+    targetPhrase: formatTargetPhrase(effectTarget),
+    forEachSuffix: singular ? `, for each ${singular}` : '',
+  };
+}
+
+export function describeFormula(
+  formula: ValueFormula,
+  db?: GameDatabase,
+  options?: { triggerReference?: boolean; triggerEvent?: TriggerEvent; useShortPronoun?: boolean }
+): string {
   if (formula.mode === 'flat') return `${formula.value}`;
   const sourceLabel = (() => {
     switch (formula.source) {
       case 'TriggerIntensity':
-        return 'trigger value';
+        if (options?.useShortPronoun) return 'it';
+        if (options?.triggerEvent) {
+          return `the ${TRIGGER_EVENT_SEMANTICS[options.triggerEvent].valueLabel}`;
+        }
+        return options?.triggerReference ? 'that' : 'trigger value';
       case 'ElementCharges':
         return 'element stacks';
       case 'CasterCurrentHP':
@@ -48,25 +208,153 @@ export function describeFormula(formula: ValueFormula, db?: GameDatabase): strin
         return 'stored items count';
     }
   })();
-  const offset = formula.flatOffset ? (formula.flatOffset > 0 ? ` + ${formula.flatOffset}` : ` - ${Math.abs(formula.flatOffset)}`) : '';
+  const offset = formula.flatOffset
+    ? formula.flatOffset > 0
+      ? ` + ${formula.flatOffset}`
+      : ` - ${Math.abs(formula.flatOffset)}`
+    : '';
   const stacks = formula.scaleByElementCharges ? ' × stacks' : '';
   return `${formula.percent}% of ${sourceLabel}${offset}${stacks}`;
+}
+
+interface DynamicSelectorMeta {
+  kind: 'random' | 'superlative' | 'stored';
+  adj: string;
+  scope: 'target' | 'caster' | 'database';
+}
+
+const DYNAMIC_SELECTOR_META: Record<
+  Exclude<DynamicElementSelector, 'Static'>,
+  DynamicSelectorMeta
+> = {
+  RandomOnTarget: { kind: 'random', adj: 'a random', scope: 'target' },
+  NewestOnTarget: { kind: 'superlative', adj: 'the newest', scope: 'target' },
+  OldestOnTarget: { kind: 'superlative', adj: 'the oldest', scope: 'target' },
+  StrongestOnTarget: { kind: 'superlative', adj: 'the strongest', scope: 'target' },
+  WeakestOnTarget: { kind: 'superlative', adj: 'the weakest', scope: 'target' },
+  LongestOnTarget: { kind: 'superlative', adj: 'the longest-lasting', scope: 'target' },
+  ShortestOnTarget: { kind: 'superlative', adj: 'the shortest-lasting', scope: 'target' },
+  StoredInTarget: { kind: 'stored', adj: 'the stored', scope: 'target' },
+  RandomOnCaster: { kind: 'random', adj: 'a random', scope: 'caster' },
+  NewestOnCaster: { kind: 'superlative', adj: 'the newest', scope: 'caster' },
+  OldestOnCaster: { kind: 'superlative', adj: 'the oldest', scope: 'caster' },
+  StrongestOnCaster: { kind: 'superlative', adj: 'the strongest', scope: 'caster' },
+  WeakestOnCaster: { kind: 'superlative', adj: 'the weakest', scope: 'caster' },
+  LongestOnCaster: { kind: 'superlative', adj: 'the longest-lasting', scope: 'caster' },
+  ShortestOnCaster: { kind: 'superlative', adj: 'the shortest-lasting', scope: 'caster' },
+  StoredInCaster: { kind: 'stored', adj: 'the stored', scope: 'caster' },
+  RandomOnDatabase: { kind: 'random', adj: 'a random', scope: 'database' },
+};
+
+function formatDynamicElementEffect(
+  fx: EffectDefinition,
+  op: ElementChanger,
+  verb: string,
+  amount: string,
+  effectiveTarget: TargetResolver,
+  targetPhrase: string,
+  forEachSuffix: string,
+  dur: string
+): string {
+  const selectorKey = fx.elementSelector as Exclude<DynamicElementSelector, 'Static'>;
+  const meta = DYNAMIC_SELECTOR_META[selectorKey];
+  const typeWord = fx.type.toLowerCase();
+  const qty =
+    amount === '1'
+      ? ''
+      : fx.type === 'Minion'
+      ? `${amount}x `
+      : `${amount} stacks of `;
+  const nounPhrase = `${qty}${meta.adj} ${typeWord}`;
+  const isRemoval = op === 'Remove' || op === 'Steal';
+  const prep = isRemoval ? 'from' : 'on';
+
+  if (meta.scope === 'target') {
+    if (isRemoval) {
+      return `${verb} ${nounPhrase} from ${targetPhrase}${forEachSuffix}${dur}`;
+    }
+    if (meta.kind === 'random') {
+      return `${verb} ${nounPhrase} (of those on ${targetPhrase})${forEachSuffix}${dur}`;
+    }
+    return `${verb} ${nounPhrase} on ${targetPhrase}${forEachSuffix}${dur}`;
+  }
+
+  if (meta.scope === 'caster') {
+    if (effectiveTarget === 'Self' || effectiveTarget === 'Caster') {
+      if (isRemoval) {
+        return `${verb} ${nounPhrase} from self${forEachSuffix}${dur}`;
+      }
+      if (meta.kind === 'random') {
+        return `${verb} ${nounPhrase} (of those on self)${forEachSuffix}${dur}`;
+      }
+      return `${verb} ${nounPhrase} on self${forEachSuffix}${dur}`;
+    }
+    return `${verb} ${nounPhrase} from self ${prep} ${targetPhrase}${forEachSuffix}${dur}`;
+  }
+
+  // scope === 'database'
+  if (fx.type === 'Minion' && op === 'Add' && effectiveTarget === 'Aim') {
+    return `${verb} ${nounPhrase}${dur}`;
+  }
+  return `${verb} ${nounPhrase} ${prep} ${targetPhrase}${forEachSuffix}${dur}`;
+}
+
+export interface DescribeEffectOptions {
+  actionTarget?: TargetResolver;
+  lowercase?: boolean;
+  includeChancePrefix?: boolean;
+  elementContext?: ElementDef;
+  triggerEvent?: TriggerEvent;
+  useShortPronoun?: boolean;
+  hasOwnerPerspective?: boolean;
+}
+
+function resolveTriggerTargetPhrase(
+  target: TargetResolver | 'Holder',
+  triggerEvent: TriggerEvent,
+  hasOwnerPerspective: boolean
+): string {
+  const sem = TRIGGER_EVENT_SEMANTICS[triggerEvent];
+  if (hasOwnerPerspective) {
+    if (target === 'Self' || target === 'Holder') return 'yourself';
+    if (!sem.passive && target === 'TriggerCaster') return 'yourself';
+    if (sem.passive && target === 'TriggerTarget') return 'yourself';
+  }
+  if (target === 'TriggerCaster') return sem.casterLabel;
+  if (target === 'TriggerTarget') return sem.targetLabel;
+  return formatTargetPhrase(target);
 }
 
 export function describeEffect(
   fx: EffectDefinition,
   db: GameDatabase,
-  formulaOverride?: ValueFormula
+  formulaOverride?: ValueFormula,
+  options?: DescribeEffectOptions
 ): string {
-  const amount = formulaOverride ? describeFormula(formulaOverride, db) : `${fx.intensity}`;
+  const amount = formulaOverride
+    ? describeFormula(formulaOverride, db, {
+        triggerEvent: options?.triggerEvent,
+        useShortPronoun: options?.useShortPronoun,
+        triggerReference: Boolean(options?.triggerEvent),
+      })
+    : `${fx.intensity}`;
+  const isScaledFormula = formulaOverride?.mode === 'scaled';
   const timing =
     fx.classification === 'Periodic'
-      ? 'each turn'
+      ? 'every turn'
       : fx.classification === 'Modifier'
       ? '(while active)'
       : '';
   const acc = fx.accuracy < 100 ? ` [${fx.accuracy}% accuracy]` : '';
-  const targetStr = fx.target === 'Self' ? 'self' : fx.target === 'Aim' ? 'target' : fx.target;
+
+  const crossed = resolveCrossedTarget(options?.actionTarget, fx.target);
+  const effectiveTarget = crossed.effectiveTarget;
+  const forEachSuffix = crossed.forEachSuffix;
+  const hasOwnerPerspective =
+    options?.hasOwnerPerspective ?? options?.elementContext?.category !== 'Field';
+  const targetPhrase = options?.triggerEvent
+    ? resolveTriggerTargetPhrase(fx.target, options.triggerEvent, hasOwnerPerspective)
+    : crossed.targetPhrase;
 
   const forceStr = fx.secondaryForce
     ? `${fx.force ?? 'Slashing'}+${fx.secondaryForce}`
@@ -75,10 +363,10 @@ export function describeEffect(
   let core = '';
   switch (fx.type) {
     case 'Damage':
-      core = `Deal ${amount} ${forceStr} damage to ${targetStr}`;
+      core = `deal ${amount} ${forceStr} damage to ${targetPhrase}${forEachSuffix}`;
       break;
     case 'Heal':
-      core = `Heal ${targetStr} for ${amount} (${forceStr})`;
+      core = `heal ${targetPhrase} for ${amount} (${forceStr})${forEachSuffix}`;
       break;
     case 'Buff':
     case 'Barrier':
@@ -86,94 +374,513 @@ export function describeEffect(
     case 'Field':
     case 'Minion': {
       const op = fx.operation ?? 'Add';
-      const verb = elementVerb(fx.type, op);
-      const selector = fx.elementSelector && fx.elementSelector !== 'Static'
-        ? `[${fx.elementSelector}] ${fx.type.toLowerCase()}`
-        : lookupEntityName(db, fx.type, fx.entityId);
-      const charges = fx.type === 'Minion' ? '' : `${amount}x `;
-      const dur = fx.durationInTurns && fx.durationInTurns > 0 ? ` for +${fx.durationInTurns}t` : '';
-      const prep = op === 'Remove' || op === 'Steal' ? 'from' : 'on';
-      core = `${verb.charAt(0).toUpperCase() + verb.slice(1)} ${charges}${selector} ${prep} ${targetStr}${dur}`;
+      const verb = elementVerb(fx.type, op).toLowerCase();
+      const dur =
+        fx.durationInTurns && fx.durationInTurns > 0 ? ` for +${fx.durationInTurns}t` : '';
+
+      if (fx.elementSelector && fx.elementSelector !== 'Static') {
+        core = formatDynamicElementEffect(
+          fx,
+          op,
+          verb,
+          amount,
+          effectiveTarget,
+          targetPhrase,
+          forEachSuffix,
+          dur
+        );
+      } else {
+        const selector = lookupEntityName(db, fx.type, fx.entityId);
+        const charges = isScaledFormula ? `${amount} as ` : `${amount}x `;
+        if (fx.type === 'Minion' && op === 'Add') {
+          if (effectiveTarget === 'Aim' || (fx.target === 'Aim' && options?.actionTarget === 'Aim')) {
+            core = `${verb} ${charges}${selector}${dur}`;
+          } else {
+            core = `${verb} ${charges}${selector} aimed at ${targetPhrase}${forEachSuffix}${dur}`;
+          }
+        } else {
+          const prep = op === 'Remove' || op === 'Steal' ? 'from' : 'on';
+          core = `${verb} ${charges}${selector} ${prep} ${targetPhrase}${forEachSuffix}${dur}`;
+        }
+      }
       break;
     }
-    case 'Denial':
-      core = `${fx.operation ?? 'Add'} ${fx.denial ?? 'Stun'} (${amount}t) on ${targetStr}`;
+    case 'Denial': {
+      const op = fx.operation ?? 'Add';
+      const prep = op === 'Remove' || op === 'Steal' ? 'from' : 'to';
+      core = `${op.toLowerCase()} ${fx.denial ?? 'Stun'} (${amount}t) ${prep} ${targetPhrase}${forEachSuffix}`;
       break;
-    case 'Protection':
-      core = `${fx.operation ?? 'Add'} ${fx.protection ?? 'Dodge'} (${amount}t) on ${targetStr}`;
+    }
+    case 'Protection': {
+      const op = fx.operation ?? 'Add';
+      const prep = op === 'Remove' || op === 'Steal' ? 'from' : 'to';
+      core = `${op.toLowerCase()} ${fx.protection ?? 'Dodge'} (${amount}t) ${prep} ${targetPhrase}${forEachSuffix}`;
       break;
+    }
     case 'Bonus':
     case 'Power':
     case 'Resistance':
     case 'Vulnerability':
-      core = `${fx.operation ?? 'Add'} ${amount} ${forceStr} ${fx.type} on ${targetStr}`;
+      core = `${(fx.operation ?? 'Add').toLowerCase()} ${amount} ${forceStr} ${fx.type} on ${targetPhrase}${forEachSuffix}`;
       break;
     case 'Status':
-      core = `${fx.operation ?? 'Add'} ${amount} ${(fx.statusKey ?? 'Maximum_Life').replace('_', ' ')} on ${targetStr}`;
+      core = `${(fx.operation ?? 'Add').toLowerCase()} ${amount} ${(
+        fx.statusKey ?? 'Maximum_Life'
+      ).replace('_', ' ')} on ${targetPhrase}${forEachSuffix}`;
       break;
     default:
-      core = `${fx.type} (${amount}) on ${targetStr}`;
+      core = `${fx.type} (${amount}) on ${targetPhrase}${forEachSuffix}`;
   }
 
-  return `${core}${timing ? ' ' + timing : ''}${acc}`.trim();
+  let body = `${core}${timing ? ' ' + timing : ''}`;
+
+  if (options?.elementContext && fx.classification === 'Periodic') {
+    const el = options.elementContext;
+    if (el.permanent) {
+      body += ', for the rest of the battle';
+    } else if (el.duration > 0) {
+      body += ` for ${el.duration} turn${el.duration === 1 ? '' : 's'}`;
+    }
+  }
+
+  if (options?.includeChancePrefix && fx.absoluteChance && fx.chance < 100) {
+    body = `${fx.chance}% chance to ${body}`;
+  }
+
+  const full = `${body}${acc}`.trim();
+  return options?.lowercase ? full : capitalizeFirst(full);
 }
 
 export function describeCondition(cond: TriggerCondition, db: GameDatabase): string {
   let val = String(cond.value);
-  if (cond.property === 'TargetHasBuff' || cond.property === 'HolderHasBuff' || cond.property === 'EffectElementId') {
-    val = db.buffs.find((b) => b.id === val)?.name ?? val;
+  if (
+    cond.property === 'TargetHasBuff' ||
+    cond.property === 'HolderHasBuff' ||
+    cond.property === 'EffectElementId'
+  ) {
+    val =
+      [...db.buffs, ...db.barriers, ...db.items, ...db.fields].find((b) => b.id === val)?.name ??
+      val;
   }
-  return `${cond.property} ${cond.operator} ${val}`;
+
+  const eqVerb = cond.operator === '!=' ? 'is not' : 'is';
+  switch (cond.property) {
+    case 'EffectStatusKey':
+      return `status ${eqVerb} ${val.replace('_', ' ')}`;
+    case 'EffectIntensity':
+      return `amount ${cond.operator} ${val}`;
+    case 'TargetHasBuff':
+      return cond.operator === '!=' ? `target lacks ${val}` : `target has ${val}`;
+    case 'HolderHasBuff':
+      return cond.operator === '!=' ? `holder lacks ${val}` : `holder has ${val}`;
+    case 'EffectElementId':
+      return `element ${eqVerb} ${val}`;
+    case 'ElementCharges':
+      return `stacks ${cond.operator} ${val}`;
+    case 'EffectForce':
+      return `force ${eqVerb} ${val}`;
+    case 'EffectType':
+      return `effect ${eqVerb} ${val}`;
+    case 'EffectDenial':
+      return `denial ${eqVerb} ${val}`;
+    case 'EffectProtection':
+      return `protection ${eqVerb} ${val}`;
+    case 'EffectOperation':
+      return `operation ${eqVerb} ${val}`;
+    case 'EffectClass':
+      return `timing ${eqVerb} ${val}`;
+    case 'ActionClass':
+    case 'ActionType':
+    case 'ActionStyle':
+    case 'ActionAct':
+      return `${cond.property.replace('Action', 'action ').toLowerCase()} ${eqVerb} ${val}`;
+    case 'TargetIsSelf':
+      return val === 'false' ? 'target is not self' : 'targeting self';
+    case 'CasterIsAlly':
+      return val === 'false' ? 'caster is an enemy' : 'caster is an ally';
+    default:
+      return `${cond.property} ${cond.operator} ${val}`;
+  }
 }
 
-export function describeReaction(reaction: TriggerReaction, db: GameDatabase): string {
+export function describeReaction(
+  reaction: TriggerReaction,
+  db: GameDatabase,
+  triggerEvent?: TriggerEvent,
+  options?: { lowercase?: boolean; useShortPronoun?: boolean; hasOwnerPerspective?: boolean }
+): string {
+  const hasOwnerPerspective = options?.hasOwnerPerspective ?? true;
+  const formatTarget = (t: TargetResolver | 'Holder'): string => {
+    if (triggerEvent) {
+      return resolveTriggerTargetPhrase(t, triggerEvent, hasOwnerPerspective);
+    }
+    return formatTargetPhrase(t);
+  };
+
+  let out = '';
   switch (reaction.kind) {
     case 'dispatchEffect':
-      return describeEffect(reaction.effect, db, reaction.intensityFormula);
+      return describeEffect(reaction.effect, db, reaction.intensityFormula, {
+        includeChancePrefix: true,
+        triggerEvent,
+        lowercase: options?.lowercase,
+        useShortPronoun: options?.useShortPronoun,
+        hasOwnerPerspective,
+      });
     case 'modifyEventIntensity':
-      return `${reaction.operation === 'multiplyPercent' ? 'Scale' : reaction.operation === 'add' ? 'Add' : 'Set'} event intensity by ${describeFormula(reaction.formula, db)}`;
+      out = `${
+        reaction.operation === 'multiplyPercent'
+          ? 'scale'
+          : reaction.operation === 'add'
+          ? 'add'
+          : 'set'
+      } event intensity by ${describeFormula(reaction.formula, db, {
+        triggerEvent,
+        useShortPronoun: options?.useShortPronoun,
+        triggerReference: Boolean(triggerEvent),
+      })}`;
+      break;
     case 'cancelEvent':
-      return `Cancel triggering event${reaction.reason ? ` (${reaction.reason})` : ''}`;
+      out = `cancel triggering event${reaction.reason ? ` (${reaction.reason})` : ''}`;
+      break;
     case 'redirectEvent':
-      return `Redirect target to ${reaction.newTarget}`;
+      out = `redirect target to ${formatTarget(reaction.newTarget)}`;
+      break;
     case 'ignoreProtection':
-      return `Ignore ${reaction.protection} protection`;
+      out = `ignore ${reaction.protection} protection`;
+      break;
     case 'generateAction':
-      return `Queue extra action [${reaction.action.name}] on ${reaction.aimTarget}`;
+      out = `queue extra action [${reaction.action.name}] on ${formatTarget(reaction.aimTarget)}`;
+      break;
     case 'storageOp':
-      return `${reaction.op === 'add' ? 'Store' : 'Remove'} ${reaction.source} in element storage`;
+      out = `${reaction.op === 'add' ? 'store' : 'remove'} ${reaction.source} in element storage`;
+      break;
     case 'setCharges':
-      return `${reaction.operation === 'add' ? 'Add' : 'Set'} element stacks to ${describeFormula(reaction.formula, db)}`;
+      out = `${reaction.operation === 'add' ? 'add' : 'set'} element stacks to ${describeFormula(
+        reaction.formula,
+        db,
+        {
+          triggerEvent,
+          useShortPronoun: options?.useShortPronoun,
+          triggerReference: Boolean(triggerEvent),
+        }
+      )}`;
+      break;
   }
+
+  return options?.lowercase ? out : capitalizeFirst(out);
 }
 
-export function describeTriggerRule(rule: TriggerRule, db: GameDatabase): string {
-  const conds =
+export function describeTriggerRule(
+  rule: TriggerRule,
+  db: GameDatabase,
+  options?: { isField?: boolean }
+): string {
+  const semantics = TRIGGER_EVENT_SEMANTICS[rule.event];
+  const whenPart = semantics?.whenClause ?? `When ${rule.event}`;
+  const condPart =
     rule.conditions.length > 0
-      ? ` IF ${rule.conditions.map((c) => describeCondition(c, db)).join(' AND ')}`
+      ? ` (if ${rule.conditions.map((c) => describeCondition(c, db)).join(' and ')})`
       : '';
-  const reacts = rule.reactions.map((r) => describeReaction(r, db)).join('; ');
-  return `WHEN ${rule.event}${conds} → ${reacts || '(No reaction)'}`;
+  const hasOwnerPerspective = !options?.isField;
+  const reacts = rule.reactions
+    .map((r, idx) =>
+      describeReaction(r, db, rule.event, {
+        lowercase: true,
+        useShortPronoun: idx === 0 && rule.conditions.length === 0,
+        hasOwnerPerspective,
+      })
+    )
+    .join(', and ');
+  return `${whenPart}${condPart}, ${reacts || '(no reaction)'}`;
+}
+
+function canFactorOrPool(effects: EffectDefinition[]): boolean {
+  if (effects.length < 2) return false;
+  const first = effects[0];
+  const isElementType =
+    first.type === 'Buff' ||
+    first.type === 'Barrier' ||
+    first.type === 'Item' ||
+    first.type === 'Field' ||
+    first.type === 'Minion';
+  if (!isElementType) return false;
+
+  const op = first.operation ?? 'Add';
+  return effects.every(
+    (e) =>
+      e.type === first.type &&
+      (e.operation ?? 'Add') === op &&
+      e.target === first.target &&
+      e.accuracy === 100 &&
+      e.classification === first.classification &&
+      (!e.elementSelector || e.elementSelector === 'Static') &&
+      !e.durationInTurns
+  );
+}
+
+/**
+ * Generates a natural-language sentence describing an Action, crossing action/effect targets,
+ * normalizing weighted OR pools into percentages, and prefixing priority speed adverbs.
+ */
+export function describeActionFluid(
+  action: ActionDefinition,
+  db: GameDatabase,
+  options?: { includePriorityAdverb?: boolean }
+): string {
+  if (action.effects.length === 0) {
+    return 'Does nothing.';
+  }
+
+  const orEffects = action.effects.filter((e) => !e.absoluteChance);
+  const andEffects = action.effects.filter((e) => e.absoluteChance);
+  const poolTotal = orEffects.reduce((s, e) => s + Math.max(0, e.chance), 0);
+
+  const clauses: string[] = [];
+
+  if (orEffects.length === 1) {
+    const e = orEffects[0];
+    const clause = describeEffect(e, db, undefined, {
+      actionTarget: action.target,
+      lowercase: true,
+    });
+    const pct = poolTotal > 0 ? Math.round((e.chance / poolTotal) * 100) : e.chance;
+    clauses.push(pct < 100 ? `${pct}% chance to ${clause}` : clause);
+  } else if (orEffects.length >= 2) {
+    if (canFactorOrPool(orEffects)) {
+      const first = orEffects[0];
+      const op = first.operation ?? 'Add';
+      const verb = elementVerb(first.type, op).toLowerCase();
+      const { effectiveTarget, targetPhrase, forEachSuffix } = resolveCrossedTarget(
+        action.target,
+        first.target
+      );
+      const itemsText = orEffects
+        .map((e) => {
+          const name = lookupEntityName(db, e.type, e.entityId);
+          const pct = poolTotal > 0 ? Math.round((e.chance / poolTotal) * 100) : 0;
+          return `${e.intensity}x ${name} (${pct}%)`;
+        })
+        .join(' or ');
+
+      if (first.type === 'Minion' && op === 'Add') {
+        if (effectiveTarget === 'Aim') {
+          clauses.push(`${verb} ${itemsText}`);
+        } else {
+          clauses.push(`${verb} ${itemsText} aimed at ${targetPhrase}${forEachSuffix}`);
+        }
+      } else {
+        const prep = op === 'Remove' || op === 'Steal' ? 'from' : 'on';
+        clauses.push(`${verb} ${itemsText} ${prep} ${targetPhrase}${forEachSuffix}`);
+      }
+    } else {
+      const branches = orEffects.map((e) => {
+        const pct = poolTotal > 0 ? Math.round((e.chance / poolTotal) * 100) : 0;
+        const clause = describeEffect(e, db, undefined, {
+          actionTarget: action.target,
+          lowercase: true,
+        });
+        return `${clause} (${pct}%)`;
+      });
+      clauses.push(branches.join(' or '));
+    }
+  }
+
+  for (const e of andEffects) {
+    clauses.push(
+      describeEffect(e, db, undefined, {
+        actionTarget: action.target,
+        lowercase: true,
+        includeChancePrefix: true,
+      })
+    );
+  }
+
+  const combined =
+    clauses.length === 2
+      ? `${clauses[0]}, and ${clauses[1]}`
+      : clauses.join('; ');
+
+  const adverb =
+    options?.includePriorityAdverb === true
+      ? getPriorityAdverb(action.priority, db)
+      : '';
+
+  const sentence = adverb ? `${adverb} ${lowercaseFirst(combined)}` : capitalizeFirst(combined);
+  return sentence.endsWith('.') ? sentence : `${sentence}.`;
 }
 
 export function describeAction(action: ActionDefinition, db: GameDatabase): string {
-  const head = `[${action.name}] (${action.actionType} ${action.actionStyle} ${action.actionClass}, Priority ${action.priority})`;
-  const body = action.effects.map((e) => `• ${describeEffect(e, db)}`).join('\n');
-  return body ? `${head}\n${body}` : head;
+  return describeActionFluid(action, db);
 }
 
 export function describeElement(el: ElementDef, db: GameDatabase): string {
   const parts: string[] = [];
+  let hasPeriodicTimingAttached = false;
+
   for (const fx of el.effects) {
-    parts.push(describeEffect(fx, db));
+    if (fx.classification === 'Periodic') hasPeriodicTimingAttached = true;
+    parts.push(
+      describeEffect(fx, db, undefined, {
+        includeChancePrefix: true,
+        elementContext: el,
+      })
+    );
   }
+
   for (const rule of el.triggers) {
-    parts.push(describeTriggerRule(rule, db));
+    parts.push(describeTriggerRule(rule, db, { isField: el.category === 'Field' }));
   }
-  if (parts.length === 0) return el.text || 'No active effects.';
-  return parts.join('. ') + '.';
+
+  if (parts.length === 0) {
+    if (el.text) parts.push(el.text.replace(/\.+$/, ''));
+  }
+
+  if (!hasPeriodicTimingAttached) {
+    if (el.permanent) {
+      parts.push('Lasts for the rest of the battle');
+    } else if (el.duration > 0) {
+      parts.push(`Lasts ${el.duration} turn${el.duration === 1 ? '' : 's'}`);
+    }
+  }
+
+  if (el.unique) {
+    parts.push('Only one of these can be active at a time');
+  }
+
+  if (parts.length === 0) return 'No active effects.';
+  return parts.map((p) => p.replace(/\.+$/, '')).join('. ') + '.';
+}
+
+export interface DescribedEffectNode {
+  effect: EffectDefinition;
+  summary: string;
+  chanceMode: 'AND' | 'OR';
+  sharePct: number;
+  effectiveTargetLabel: string;
+  balance: BalanceReport;
+}
+
+export interface DescribedActionNode {
+  action: ActionDefinition;
+  classificationLabel: string;
+  priority: number;
+  adverb: string;
+  decisionLabel?: string;
+  fluidSummary: string;
+  effects: DescribedEffectNode[];
+  balance: BalanceReport;
+}
+
+export interface SkillDescriptionModel {
+  sharedClassification?: {
+    actionType: ActionType;
+    actionStyle: ActionStyle;
+    actionClass: ActionClass;
+    label: string;
+  };
+  sharedPriority?: {
+    priority: number;
+    adverb: string;
+  };
+  summaryText: string;
+  actions: DescribedActionNode[];
+}
+
+export function buildSkillDescriptionModel(
+  item: SkillDef | TraitDef,
+  db: GameDatabase,
+  isSkill = 'decisionBounds' in item
+): SkillDescriptionModel {
+  const actions = item.actions;
+  if (actions.length === 0) {
+    return {
+      summaryText: item.text || 'No active actions.',
+      actions: [],
+    };
+  }
+
+  const first = actions[0];
+  const allSameClass = actions.every(
+    (a) =>
+      a.actionType === first.actionType &&
+      a.actionStyle === first.actionStyle &&
+      a.actionClass === first.actionClass
+  );
+  const sharedClassification = allSameClass
+    ? {
+        actionType: first.actionType,
+        actionStyle: first.actionStyle,
+        actionClass: first.actionClass,
+        label: `${first.actionType} · ${first.actionStyle} · ${first.actionClass}`,
+      }
+    : undefined;
+
+  const allSamePriority = actions.every((a) => a.priority === first.priority);
+  const sharedPriority = allSamePriority
+    ? { priority: first.priority, adverb: getPriorityAdverb(first.priority, db) }
+    : undefined;
+
+  const describedActions: DescribedActionNode[] = actions.map((act) => {
+    const orTotal = act.effects
+      .filter((e) => !e.absoluteChance)
+      .reduce((s, e) => s + Math.max(0, e.chance), 0);
+
+    const effects: DescribedEffectNode[] = act.effects.map((fx) => {
+      const sharePct = fx.absoluteChance
+        ? fx.chance
+        : orTotal > 0
+        ? Math.round((fx.chance / orTotal) * 100)
+        : 0;
+      const crossed = resolveCrossedTarget(act.target, fx.target);
+      return {
+        effect: fx,
+        summary: describeEffect(fx, db, undefined, {
+          actionTarget: act.target,
+          includeChancePrefix: true,
+        }),
+        chanceMode: fx.absoluteChance ? 'AND' : 'OR',
+        sharePct,
+        effectiveTargetLabel: `${crossed.targetPhrase}${crossed.forEachSuffix}`,
+        balance: evaluateEffectBalance(fx, db, fx.absoluteChance ? undefined : orTotal),
+      };
+    });
+
+    const decisionLabel =
+      isSkill && act.decisionBound > 0
+        ? (item as SkillDef).decisionLabels?.[act.decisionBound - 1] ??
+          `Choice #${act.decisionBound}`
+        : act.decisionBound < 0
+        ? `Choice > ${-act.decisionBound}`
+        : undefined;
+
+    return {
+      action: act,
+      classificationLabel: `${act.actionType} · ${act.actionStyle} · ${act.actionClass}`,
+      priority: act.priority,
+      adverb: getPriorityAdverb(act.priority, db),
+      decisionLabel,
+      fluidSummary: describeActionFluid(act, db),
+      effects,
+      balance: evaluateActionBalance(act, db, isSkill),
+    };
+  });
+
+  // Build concise, fluid overall summary text
+  const summaryLines = describedActions.map((da) => {
+    const classTag = !sharedClassification ? `[${da.classificationLabel}] ` : '';
+    const choiceTag = da.decisionLabel ? `${da.decisionLabel}: ` : '';
+    return `${choiceTag}${classTag}${da.fluidSummary}`;
+  });
+
+  return {
+    sharedClassification,
+    sharedPriority,
+    summaryText: summaryLines.join('\n'),
+    actions: describedActions,
+  };
 }
 
 export function describeSkillOrTrait(item: SkillDef | TraitDef, db: GameDatabase): string {
-  return item.actions.map((a) => describeAction(a, db)).join('\n\n');
+  return buildSkillDescriptionModel(item, db).summaryText;
 }

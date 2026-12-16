@@ -1,8 +1,7 @@
 import { useState } from 'react';
-import { Plus, Save, Wand2 } from 'lucide-react';
+import { Plus, Save } from 'lucide-react';
 import { evaluateElementBalance } from '../../engine/balance';
-import { describeElement } from '../../engine/describe';
-import { DURATION_PRESETS } from '../../engine/presets';
+import { getPresetsFromDb } from '../../engine/presets';
 import type { ElementDef, EntityCollection, GameDatabase } from '../../types/game';
 import { resolveAssetUrl } from '../../utils/assets';
 import { BalanceMeter } from './BalanceMeter';
@@ -31,7 +30,6 @@ export function ElementEditor({
   const [tab, setTab] = useState<'effects' | 'triggers'>(
     element.triggers.length > 0 && element.effects.length === 0 ? 'triggers' : 'effects'
   );
-  const autoDesc = describeElement(element, db);
   const balanceReport = evaluateElementBalance(element, db);
 
   return (
@@ -72,22 +70,15 @@ export function ElementEditor({
               />
             </div>
             <div className="sm:col-span-2">
-              <div className="mb-1 flex items-center justify-between">
-                <label className="text-xs font-medium text-slate-400">Tooltip Description</label>
-                <button
-                  type="button"
-                  onClick={() => onChange({ ...element, text: autoDesc })}
-                  className="flex items-center gap-1 text-[11px] font-medium text-amber-300 hover:text-amber-200"
-                >
-                  <Wand2 className="h-3 w-3" />
-                  Auto-generate from Mechanics
-                </button>
-              </div>
+              <label className="mb-1 block text-xs font-medium text-slate-400">
+                Flavor Text <span className="text-slate-500">(Optional)</span>
+              </label>
               <textarea
                 rows={2}
                 value={element.text}
+                placeholder="Optional lore or flavor quote (rules text is auto-generated)..."
                 onChange={(e) => onChange({ ...element, text: e.target.value })}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200"
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs italic text-slate-300 placeholder:not-italic placeholder:text-slate-600"
               />
             </div>
           </div>
@@ -110,7 +101,7 @@ export function ElementEditor({
               tooltip="Turns before this Element expires (unless Permanent is checked). Buffs & Barriers are normally temporary; Items are normally Permanent."
               disabled={element.permanent}
               value={element.permanent ? 0 : element.duration}
-              presets={DURATION_PRESETS}
+              presets={getPresetsFromDb(db).duration}
               onChange={(nextVal) => onChange({ ...element, duration: nextVal })}
             />
           </div>

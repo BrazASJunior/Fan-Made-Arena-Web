@@ -272,12 +272,13 @@ export function EntityLink({
               </div>
             </div>
 
-            {/* Description */}
-            {entity.text && (
-              <p className="mt-2.5 line-clamp-4 whitespace-pre-line text-xs leading-relaxed text-slate-200">
-                {entity.text}
-              </p>
-            )}
+            {/* Hero / Universe Bio */}
+            {entity.text &&
+              (entityRef.collection === 'heroes' || entityRef.collection === 'universes') && (
+                <p className="mt-2.5 line-clamp-4 whitespace-pre-line text-xs leading-relaxed text-slate-200">
+                  {entity.text}
+                </p>
+              )}
 
             {/* Mechanics Preview */}
             {cardDetails.mechanics && (
@@ -291,6 +292,15 @@ export function EntityLink({
                 </pre>
               </div>
             )}
+
+            {/* Discreet Flavor Text */}
+            {entity.text &&
+              entityRef.collection !== 'heroes' &&
+              entityRef.collection !== 'universes' && (
+                <p className="mt-2 line-clamp-3 border-l-2 border-slate-700/80 pl-2 whitespace-pre-line text-[11px] italic leading-relaxed text-slate-400">
+                  {entity.text}
+                </p>
+              )}
 
             {/* Linked entities mini-chips */}
             {cardDetails.linked.length > 0 && (

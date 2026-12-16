@@ -1,7 +1,11 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { createSeedDatabase } from '../data/seedDatabase';
-import type { EntityCollection, FMThingBase, GameDatabase } from '../types/game';
+import { getBalanceConfig, normalizeBalanceConfig } from '../engine/balanceConfig';
+import type { BalanceConfig, EntityCollection, FMThingBase, GameDatabase } from '../types/game';
 import { ALL_COLLECTIONS, type DatabaseAdapter, type SupabaseConfig } from './types';
+
+const BALANCE_CONFIG_ROW_ID = '__balance_config__';
+const SETTINGS_COLLECTION = 'settings';
 
 export const SUPABASE_SCHEMA_SQL = `-- Run this in your Supabase SQL Editor
 create table if not exists public.fma_entities (
@@ -57,6 +61,7 @@ export function createSupabaseAdapter(config: SupabaseConfig): DatabaseAdapter {
       const seed = createSeedDatabase();
       const result: GameDatabase = {
         version: seed.version,
+        balanceConfig: seed.balanceConfig,
         universes: [],
         heroes: [],
         traits: [],
@@ -69,6 +74,10 @@ export function createSupabaseAdapter(config: SupabaseConfig): DatabaseAdapter {
       };
 
       for (const row of data ?? []) {
+        if (row.collection === SETTINGS_COLLECTION && row.id === BALANCE_CONFIG_ROW_ID && row.payload) {
+          result.balanceConfig = normalizeBalanceConfig(row.payload as Partial<BalanceConfig>);
+          continue;
+        }
         const col = row.collection as EntityCollection;
         if (ALL_COLLECTIONS.includes(col) && row.payload) {
           (result[col] as FMThingBase[]).push(row.payload as FMThingBase);
@@ -91,7 +100,7 @@ export function createSupabaseAdapter(config: SupabaseConfig): DatabaseAdapter {
         id: string;
         collection: string;
         name: string;
-        payload: FMThingBase;
+        payload: FMThingBase | BalanceConfig;
         updated_at: string;
       }> = [];
 
@@ -106,6 +115,14 @@ export function createSupabaseAdapter(config: SupabaseConfig): DatabaseAdapter {
           });
         }
       }
+
+      rows.push({
+        id: BALANCE_CONFIG_ROW_ID,
+        collection: SETTINGS_COLLECTION,
+        name: 'Balance Config',
+        payload: getBalanceConfig(db),
+        updated_at: now,
+      });
 
       if (rows.length > 0) {
         const { error } = await client.from('fma_entities').upsert(rows, { onConflict: 'id' });
@@ -133,6 +150,23 @@ export function createSupabaseAdapter(config: SupabaseConfig): DatabaseAdapter {
     async deleteEntity(_collection: EntityCollection, id: string) {
       const client = makeClient(config);
       const { error } = await client.from('fma_entities').delete().eq('id', id);
+      if (error) throw new Error(error.message);
+    },
+
+    async saveBalanceConfig(cfg: BalanceConfig) {
+      const client = makeClient(config);
+      const now = new Date().toISOString();
+      const normalized = normalizeBalanceConfig(cfg);
+      const { error } = await client.from('fma_entities').upsert(
+        {
+          id: BALANCE_CONFIG_ROW_ID,
+          collection: SETTINGS_COLLECTION,
+          name: 'Balance Config',
+          payload: normalized,
+          updated_at: now,
+        },
+        { onConflict: 'id' }
+      );
       if (error) throw new Error(error.message);
     },
   };

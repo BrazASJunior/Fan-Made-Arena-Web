@@ -1,5 +1,6 @@
 import { createSeedDatabase } from '../data/seedDatabase';
-import type { EntityCollection, FMThingBase, GameDatabase } from '../types/game';
+import { normalizeBalanceConfig } from '../engine/balanceConfig';
+import type { BalanceConfig, EntityCollection, FMThingBase, GameDatabase } from '../types/game';
 import type { DatabaseAdapter, DbConfig } from './types';
 
 const DB_STORAGE_KEY = 'fma_web_database_v1';
@@ -47,7 +48,10 @@ export function readLocalDatabase(): GameDatabase {
     if (raw) {
       const parsed = JSON.parse(raw) as GameDatabase;
       if (parsed && Array.isArray(parsed.heroes) && parsed.heroes.length > 0) {
-        return parsed;
+        return {
+          ...parsed,
+          balanceConfig: normalizeBalanceConfig(parsed.balanceConfig),
+        };
       }
     }
   } catch {
@@ -89,6 +93,11 @@ export function createLocalAdapter(): DatabaseAdapter {
       (db[collection] as FMThingBase[]) = (db[collection] as FMThingBase[]).filter(
         (item) => item.id !== id
       );
+      writeLocalDatabase(db);
+    },
+    async saveBalanceConfig(cfg: BalanceConfig) {
+      const db = readLocalDatabase();
+      db.balanceConfig = normalizeBalanceConfig(cfg);
       writeLocalDatabase(db);
     },
     async testConnection() {

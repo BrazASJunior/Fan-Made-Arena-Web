@@ -22,7 +22,6 @@ import {
   describeAction,
   describeEffect,
   describeElement,
-  describeSkillOrTrait,
   describeTriggerRule,
 } from '../../engine/describe';
 import {
@@ -49,6 +48,7 @@ import type {
 import { resolveAssetUrl } from '../../utils/assets';
 import { EntityLink } from '../common/EntityLink';
 import { RichEntityText } from '../common/RichEntityText';
+import { SkillMechanicsView } from '../common/SkillMechanicsView';
 import { BalanceMeter } from '../creator/BalanceMeter';
 
 interface DatabaseViewerProps {
@@ -562,24 +562,26 @@ export function DatabaseViewer({
                 <BalanceMeter title={`${selectedMeta.singular} Balance`} report={balanceReport} />
               )}
 
-              {/* Description / Lore */}
-              {selectedEntity.text && (
-                <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
-                  <div className="mb-1.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-400">
-                    <BookOpen className="h-3.5 w-3.5" />
-                    Overview & Lore
+              {/* Hero / Universe Overview & Lore */}
+              {selectedEntity.text &&
+                (selectedRef.collection === 'heroes' ||
+                  selectedRef.collection === 'universes') && (
+                  <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+                    <div className="mb-1.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-400">
+                      <BookOpen className="h-3.5 w-3.5" />
+                      Overview & Lore
+                    </div>
+                    <div className="text-sm leading-relaxed text-slate-200">
+                      <RichEntityText
+                        text={selectedEntity.text}
+                        db={db}
+                        excludeRef={selectedRef}
+                        preferredRefs={outgoingRefs}
+                        onNavigate={navigateTo}
+                      />
+                    </div>
                   </div>
-                  <div className="text-sm leading-relaxed text-slate-200">
-                    <RichEntityText
-                      text={selectedEntity.text}
-                      db={db}
-                      excludeRef={selectedRef}
-                      preferredRefs={outgoingRefs}
-                      onNavigate={navigateTo}
-                    />
-                  </div>
-                </div>
-              )}
+                )}
 
               {/* HERO KIT BREAKDOWN */}
               {selectedRef.collection === 'heroes' && (() => {
@@ -629,7 +631,6 @@ export function DatabaseViewer({
                           | undefined;
                         if (!ability) return null;
                         const refs = collectEntityReferences(ability, slot.ref.collection, db);
-                        const mechanics = describeSkillOrTrait(ability, db);
                         return (
                           <div
                             key={slot.badge}
@@ -671,8 +672,18 @@ export function DatabaseViewer({
                               />
                             </div>
 
+                            <div className="mt-2.5">
+                              <SkillMechanicsView
+                                item={ability}
+                                collection={slot.ref.collection as 'skills' | 'traits'}
+                                db={db}
+                                onNavigate={navigateTo}
+                                compact
+                              />
+                            </div>
+
                             {ability.text && (
-                              <div className="mt-2.5 text-xs leading-relaxed text-slate-300">
+                              <div className="mt-2 border-l-2 border-slate-700/70 pl-2.5 text-[11px] italic leading-relaxed text-slate-400">
                                 <RichEntityText
                                   text={ability.text}
                                   db={db}
@@ -680,33 +691,6 @@ export function DatabaseViewer({
                                   preferredRefs={refs}
                                   onNavigate={navigateTo}
                                 />
-                              </div>
-                            )}
-
-                            <div className="mt-2.5 rounded-lg border border-indigo-500/25 bg-indigo-950/20 p-3 text-xs leading-relaxed text-indigo-100">
-                              <RichEntityText
-                                text={mechanics}
-                                db={db}
-                                excludeRef={slot.ref}
-                                preferredRefs={refs}
-                                onNavigate={navigateTo}
-                              />
-                            </div>
-
-                            {refs.length > 0 && (
-                              <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                                  Linked Elements:
-                                </span>
-                                {refs.map((r) => (
-                                  <EntityLink
-                                    key={`${r.collection}:${r.id}`}
-                                    entityRef={r}
-                                    db={db}
-                                    variant="pill"
-                                    onNavigate={navigateTo}
-                                  />
-                                ))}
                               </div>
                             )}
                           </div>
@@ -720,32 +704,12 @@ export function DatabaseViewer({
               {/* SKILL / TRAIT MECHANICS */}
               {(selectedRef.collection === 'skills' || selectedRef.collection === 'traits') && (
                 <div className="space-y-4">
-                  <div className="rounded-xl border border-indigo-500/30 bg-indigo-950/25 p-4">
-                    <h4 className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-indigo-300">
-                      <Sparkles className="h-3.5 w-3.5" />
-                      Programmatic Rules Summary
-                    </h4>
-                    <div className="text-xs leading-relaxed text-indigo-100">
-                      <RichEntityText
-                        text={describeSkillOrTrait(selectedEntity as SkillDef | TraitDef, db)}
-                        db={db}
-                        excludeRef={selectedRef}
-                        preferredRefs={outgoingRefs}
-                        onNavigate={navigateTo}
-                      />
-                    </div>
-                  </div>
-
-                  {(selectedEntity as SkillDef | TraitDef).actions.length > 0 && (
-                    <div className="space-y-2.5">
-                      <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                        Actions ({(selectedEntity as SkillDef | TraitDef).actions.length})
-                      </h4>
-                      {(selectedEntity as SkillDef | TraitDef).actions.map((act, idx) =>
-                        renderActionDetail(act, idx, selectedRef)
-                      )}
-                    </div>
-                  )}
+                  <SkillMechanicsView
+                    item={selectedEntity as SkillDef | TraitDef}
+                    collection={selectedRef.collection}
+                    db={db}
+                    onNavigate={navigateTo}
+                  />
 
                   {selectedRef.collection === 'traits' &&
                     renderTriggersList((selectedEntity as TraitDef).triggers ?? [], selectedRef)}
@@ -811,6 +775,21 @@ export function DatabaseViewer({
                   {renderActionDetail((selectedEntity as MinionDef).action, 0, selectedRef)}
                 </div>
               )}
+
+              {/* Discreet Flavor Text for Skill / Trait / Element / Minion */}
+              {selectedEntity.text &&
+                selectedRef.collection !== 'heroes' &&
+                selectedRef.collection !== 'universes' && (
+                  <div className="border-l-2 border-slate-700/80 pl-3 text-xs italic leading-relaxed text-slate-400">
+                    <RichEntityText
+                      text={selectedEntity.text}
+                      db={db}
+                      excludeRef={selectedRef}
+                      preferredRefs={outgoingRefs}
+                      onNavigate={navigateTo}
+                    />
+                  </div>
+                )}
 
               {/* OUTGOING REFERENCES + INCOMING BACKLINKS */}
               <div className="grid grid-cols-1 gap-4 border-t border-slate-800 pt-4 md:grid-cols-2">

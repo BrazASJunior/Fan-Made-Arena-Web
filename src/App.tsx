@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { BookOpen, Database, Home, Layers, Sparkles, Swords } from 'lucide-react';
+import { BookOpen, Database, Home, Layers, Scale, Sparkles, Swords } from 'lucide-react';
+import { BalancingCenter } from './components/balance/BalancingCenter';
 import { BattleScreen } from './components/battle/BattleScreen';
 import { CreatorWorkshop } from './components/creator/CreatorWorkshop';
 import { DatabaseViewer } from './components/database/DatabaseViewer';
@@ -74,6 +75,7 @@ export function App() {
                   ['select', 'Play', Swords],
                   ['database', 'Database', Layers],
                   ['forge', 'Character Forge', Sparkles],
+                  ['balancing', 'Balancing', Scale],
                   ['encyclopedia', 'Encyclopedia', BookOpen],
                 ] as const
               ).map(([key, label, Icon]) => {
@@ -147,6 +149,12 @@ export function App() {
           initialTarget={forgeTargetRef}
           onOpenInDatabase={handleOpenInDatabase}
           onTestHeroInArena={handleTestHeroInArena}
+        />
+      )}
+      {screen === 'balancing' && (
+        <BalancingCenter
+          onOpenInDatabase={handleOpenInDatabase}
+          onEditInForge={handleOpenInForge}
         />
       )}
       {screen === 'encyclopedia' && <EncyclopediaScreen />}

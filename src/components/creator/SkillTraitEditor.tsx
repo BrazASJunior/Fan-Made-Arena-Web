@@ -1,6 +1,5 @@
-import { Plus, Save, Wand2 } from 'lucide-react';
+import { Plus, Save } from 'lucide-react';
 import { evaluateSkillBalance, evaluateTraitBalance } from '../../engine/balance';
-import { describeSkillOrTrait } from '../../engine/describe';
 import type {
   ActionDefinition,
   EntityCollection,
@@ -9,6 +8,7 @@ import type {
   TraitDef,
 } from '../../types/game';
 import { resolveAssetUrl } from '../../utils/assets';
+import { SkillMechanicsView } from '../common/SkillMechanicsView';
 import { ActionCardEditor, createBlankEffect } from './ActionCardEditor';
 import { BalanceMeter } from './BalanceMeter';
 
@@ -49,7 +49,6 @@ export function SkillTraitEditor({
 }: SkillTraitEditorProps) {
   const isSkill = mode === 'skill';
   const skill = isSkill ? (entity as SkillDef) : null;
-  const generatedSummary = describeSkillOrTrait(entity, db);
   const balanceReport = isSkill
     ? evaluateSkillBalance(entity as SkillDef, db)
     : evaluateTraitBalance(entity as TraitDef, db);
@@ -92,22 +91,15 @@ export function SkillTraitEditor({
               />
             </div>
             <div className="sm:col-span-2">
-              <div className="mb-1 flex items-center justify-between">
-                <label className="text-xs font-medium text-slate-400">Player Tooltip Description</label>
-                <button
-                  type="button"
-                  onClick={() => onChange({ ...entity, text: generatedSummary })}
-                  className="flex items-center gap-1 text-[11px] font-medium text-amber-300 hover:text-amber-200"
-                >
-                  <Wand2 className="h-3 w-3" />
-                  Auto-fill from Actions
-                </button>
-              </div>
+              <label className="mb-1 block text-xs font-medium text-slate-400">
+                Flavor Text <span className="text-slate-500">(Optional)</span>
+              </label>
               <textarea
                 rows={2}
                 value={entity.text}
+                placeholder="Optional lore or flavor quote (combat mechanics are auto-generated)..."
                 onChange={(e) => onChange({ ...entity, text: e.target.value })}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200"
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs italic text-slate-300 placeholder:not-italic placeholder:text-slate-600"
               />
             </div>
           </div>
@@ -123,10 +115,16 @@ export function SkillTraitEditor({
         </div>
 
         {/* Skill / Trait Power Balance Meter */}
-        <div className="mt-4 border-t border-slate-800 pt-4">
+        <div className="mt-4 space-y-3 border-t border-slate-800 pt-4">
           <BalanceMeter
-            title={isSkill ? 'Skill Power Balance (vs 60-pt Turn Baseline)' : 'Trait Power Balance (vs 40-pt Passive Baseline)'}
+            title={isSkill ? 'Skill Power Balance' : 'Trait Power Balance'}
             report={balanceReport}
+          />
+          <SkillMechanicsView
+            item={entity}
+            collection={isSkill ? 'skills' : 'traits'}
+            db={db}
+            compact
           />
         </div>
 

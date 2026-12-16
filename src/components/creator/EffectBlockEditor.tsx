@@ -2,19 +2,7 @@ import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { RichEntityText } from '../common/RichEntityText';
 import { evaluateEffectBalance } from '../../engine/balance';
 import { describeEffect } from '../../engine/describe';
-import {
-  ACCURACY_PRESETS,
-  BARRIER_CHARGES_PRESETS,
-  CHANCE_PRESETS,
-  CONTROL_TURNS_PRESETS,
-  DAMAGE_HEAL_PRESETS,
-  DURATION_PRESETS,
-  ELEMENT_STACKS_PRESETS,
-  FORCE_BONUS_PRESETS,
-  FORCE_POWER_PRESETS,
-  STATUS_LIFE_PRESETS,
-  STATUS_SPEED_PRESETS,
-} from '../../engine/presets';
+import { getPresetsFromDb } from '../../engine/presets';
 import {
   ALL_DENIALS,
   ALL_FORCES,
@@ -63,19 +51,20 @@ function getCategory(type: EffectType): CategoryGroup {
   return 'force';
 }
 
-function getIntensityPresets(effect: EffectDefinition) {
-  if (effect.type === 'Damage' || effect.type === 'Heal') return DAMAGE_HEAL_PRESETS;
-  if (effect.type === 'Barrier') return BARRIER_CHARGES_PRESETS;
+function getIntensityPresets(effect: EffectDefinition, db: GameDatabase) {
+  const p = getPresetsFromDb(db);
+  if (effect.type === 'Damage' || effect.type === 'Heal') return p.damageHeal;
+  if (effect.type === 'Barrier') return p.barrierCharges;
   if (effect.type === 'Buff' || effect.type === 'Item' || effect.type === 'Field' || effect.type === 'Minion') {
-    return ELEMENT_STACKS_PRESETS;
+    return p.elementStacks;
   }
-  if (effect.type === 'Denial' || effect.type === 'Protection') return CONTROL_TURNS_PRESETS;
-  if (effect.type === 'Power' || effect.type === 'Vulnerability') return FORCE_POWER_PRESETS;
-  if (effect.type === 'Bonus' || effect.type === 'Resistance') return FORCE_BONUS_PRESETS;
+  if (effect.type === 'Denial' || effect.type === 'Protection') return p.controlTurns;
+  if (effect.type === 'Power' || effect.type === 'Vulnerability') return p.forcePower;
+  if (effect.type === 'Bonus' || effect.type === 'Resistance') return p.forceBonus;
   if (effect.type === 'Status') {
-    return effect.statusKey === 'Speed' ? STATUS_SPEED_PRESETS : STATUS_LIFE_PRESETS;
+    return effect.statusKey === 'Speed' ? p.statusSpeed : p.statusLife;
   }
-  return DAMAGE_HEAL_PRESETS;
+  return p.damageHeal;
 }
 
 export function EffectBlockEditor({
@@ -92,7 +81,7 @@ export function EffectBlockEditor({
 }: EffectBlockEditorProps) {
   const category = getCategory(effect.type);
   const operationOptions = getOperationOptionsForEffectType(effect.type);
-  const intensityPresets = getIntensityPresets(effect);
+  const intensityPresets = getIntensityPresets(effect, db);
   const effectBalance = evaluateEffectBalance(effect, db);
 
   const switchCategory = (cat: CategoryGroup) => {
@@ -555,7 +544,7 @@ export function EffectBlockEditor({
                 label="Extra Duration (turns)"
                 tooltip="Extra turns added on top of the Element's base Duration when applied by this effect (e.g. Metamorphosis sets +4 turns on Demonic Form)."
                 value={effect.durationInTurns ?? 0}
-                presets={DURATION_PRESETS}
+                presets={getPresetsFromDb(db).duration}
                 onChange={(nextVal) => onChange({ ...effect, durationInTurns: nextVal })}
               />
             )}
@@ -588,7 +577,7 @@ export function EffectBlockEditor({
           label="Accuracy (%)"
           tooltip="Rolled when this effect actually executes in the priority queue. If the 0–99 roll is >= Accuracy, the effect visibly Misses in combat."
           value={effect.accuracy}
-          presets={ACCURACY_PRESETS}
+          presets={getPresetsFromDb(db).accuracy}
           onChange={(nextVal) => onChange({ ...effect, accuracy: nextVal })}
         />
 
@@ -599,7 +588,7 @@ export function EffectBlockEditor({
               label={effect.absoluteChance ? 'Include Chance (%)' : 'Random Pool Weight'}
               tooltip="Rolled when the Action is cast (before execution) to decide whether this effect is included. In Independent % mode, each effect rolls its own 0–100% chance. In Weighted Pool mode, all pooled effects share ONE dice roll so exactly one outcome is picked proportionally to its weight (e.g. 25% Healthy Larva vs 75% Failed Larva)."
               value={effect.chance}
-              presets={CHANCE_PRESETS}
+              presets={getPresetsFromDb(db).chance}
               onChange={(nextVal) => onChange({ ...effect, chance: nextVal })}
             />
             <select

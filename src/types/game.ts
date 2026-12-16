@@ -2,6 +2,9 @@
 // Faithfully preserves every mechanic from the Unity Legacy engine (Game.cs, ActionStructure.cs, BattleManager.cs)
 // while replacing numeric MetaFx/ConditionFx/TriggerFx bytecode with declarative TriggerRules & ValueFormulas.
 
+import type { BalanceConfig } from '../engine/balanceConfig';
+export type { BalanceConfig } from '../engine/balanceConfig';
+
 export type ActionClass = 'Attack' | 'Technique' | 'Ability';
 
 export type ActionType =
@@ -486,6 +489,7 @@ export interface HeroDef extends FMThingBase {
 
 export interface GameDatabase {
   version: number;
+  balanceConfig?: BalanceConfig;
   universes: UniverseDef[];
   heroes: HeroDef[];
   traits: TraitDef[];

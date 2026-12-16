@@ -1,11 +1,12 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { createSeedDatabase } from '../data/seedDatabase';
+import { createDefaultBalanceConfig, normalizeBalanceConfig } from '../engine/balanceConfig';
 import { mergeBundleIntoDatabase, type HeroBundle } from '../db/bundle';
 import { createGristAdapter, initializeGristSchema } from '../db/gristAdapter';
 import { createLocalAdapter, loadDbConfig, readLocalDatabase, saveDbConfig, writeLocalDatabase } from '../db/localAdapter';
 import { createSupabaseAdapter } from '../db/supabaseAdapter';
 import type { DatabaseAdapter, DbConfig, SyncStatus } from '../db/types';
-import type { EntityCollection, FMThingBase, GameDatabase } from '../types/game';
+import type { BalanceConfig, EntityCollection, FMThingBase, GameDatabase } from '../types/game';
 
 interface DatabaseContextValue {
   db: GameDatabase;
@@ -14,6 +15,8 @@ interface DatabaseContextValue {
   updateConfig: (next: DbConfig) => void;
   upsertEntity: <T extends FMThingBase>(collection: EntityCollection, entity: T) => Promise<void>;
   deleteEntity: (collection: EntityCollection, id: string) => Promise<void>;
+  updateBalanceConfig: (next: BalanceConfig) => Promise<void>;
+  resetBalanceConfig: () => Promise<void>;
   pullFromRemote: () => Promise<void>;
   pushToRemote: () => Promise<void>;
   testRemoteConnection: (cfg?: DbConfig) => Promise<{ ok: boolean; message: string }>;
@@ -190,6 +193,38 @@ export function DatabaseProvider({ children }: { children: React.ReactNode }) {
     }
   }, [adapter, config.mode]);
 
+  const updateBalanceConfig = useCallback(
+    async (nextCfg: BalanceConfig) => {
+      const normalized = normalizeBalanceConfig(nextCfg);
+      setDb((prev) => {
+        const next = { ...structuredClone(prev), balanceConfig: normalized };
+        writeLocalDatabase(next);
+        return next;
+      });
+      if (config.mode !== 'local' && adapter.saveBalanceConfig) {
+        setSyncStatus({ state: 'syncing', message: `Saving balance config to ${config.mode}...` });
+        try {
+          await adapter.saveBalanceConfig(normalized);
+          setSyncStatus({
+            state: 'ok',
+            message: `Saved balance config to ${config.mode}`,
+            lastSyncedAt: new Date().toLocaleTimeString(),
+          });
+        } catch (err) {
+          setSyncStatus({
+            state: 'error',
+            message: err instanceof Error ? err.message : 'Balance config remote save failed (saved locally)',
+          });
+        }
+      }
+    },
+    [adapter, config.mode]
+  );
+
+  const resetBalanceConfig = useCallback(async () => {
+    await updateBalanceConfig(createDefaultBalanceConfig());
+  }, [updateBalanceConfig]);
+
   const value: DatabaseContextValue = {
     db,
     config,
@@ -197,6 +232,8 @@ export function DatabaseProvider({ children }: { children: React.ReactNode }) {
     updateConfig,
     upsertEntity,
     deleteEntity,
+    updateBalanceConfig,
+    resetBalanceConfig,
     pullFromRemote,
     pushToRemote,
     testRemoteConnection,

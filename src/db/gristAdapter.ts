@@ -1,6 +1,10 @@
 import { createSeedDatabase } from '../data/seedDatabase';
-import type { EntityCollection, FMThingBase, GameDatabase } from '../types/game';
+import { getBalanceConfig, normalizeBalanceConfig } from '../engine/balanceConfig';
+import type { BalanceConfig, EntityCollection, FMThingBase, GameDatabase } from '../types/game';
 import { ALL_COLLECTIONS, type DatabaseAdapter, type GristConfig } from './types';
+
+const SETTINGS_TABLE = 'FMA_Settings';
+const BALANCE_CONFIG_ENTITY_ID = '__balance_config__';
 
 const TABLE_NAMES: Record<EntityCollection, string> = {
   universes: 'FMA_Universes',
@@ -54,7 +58,7 @@ export async function initializeGristSchema(config: GristConfig): Promise<void> 
   const existingJson = (await existingRes.json()) as { tables?: Array<{ id: string }> };
   const existingIds = new Set((existingJson.tables ?? []).map((t) => t.id));
 
-  const missingTables = ALL_COLLECTIONS.map((col) => TABLE_NAMES[col]).filter(
+  const missingTables = [...ALL_COLLECTIONS.map((col) => TABLE_NAMES[col]), SETTINGS_TABLE].filter(
     (tableId) => !existingIds.has(tableId)
   );
 
@@ -110,6 +114,7 @@ export function createGristAdapter(config: GristConfig): DatabaseAdapter {
       const seed = createSeedDatabase();
       const result: GameDatabase = {
         version: seed.version,
+        balanceConfig: seed.balanceConfig,
         universes: [],
         heroes: [],
         traits: [],
@@ -136,6 +141,20 @@ export function createGristAdapter(config: GristConfig): DatabaseAdapter {
           }
         }
         (result[col] as FMThingBase[]) = parsed.length > 0 ? parsed : (seed[col] as FMThingBase[]);
+      }
+
+      try {
+        const settingsRes = await gristFetch(config, `/tables/${SETTINGS_TABLE}/records`);
+        const settingsJson = (await settingsRes.json()) as { records?: GristRecord[] };
+        const cfgRow = (settingsJson.records ?? []).find(
+          (r) => r.fields.EntityId === BALANCE_CONFIG_ENTITY_ID
+        );
+        const rawCfg = cfgRow?.fields.DataJson;
+        if (typeof rawCfg === 'string' && rawCfg.trim()) {
+          result.balanceConfig = normalizeBalanceConfig(JSON.parse(rawCfg) as Partial<BalanceConfig>);
+        }
+      } catch {
+        // FMA_Settings table may not exist yet on older Grist docs; keep defaults
       }
 
       return result;
@@ -165,6 +184,26 @@ export function createGristAdapter(config: GristConfig): DatabaseAdapter {
           }),
         });
       }
+
+      await gristFetch(config, `/tables/${SETTINGS_TABLE}/records`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          records: [
+            {
+              require: { EntityId: BALANCE_CONFIG_ENTITY_ID },
+              fields: {
+                EntityId: BALANCE_CONFIG_ENTITY_ID,
+                Name: 'Balance Config',
+                Title: 'Balancing Center Parameters',
+                Text: 'Presets and raw/nested balancing formula weights',
+                Icon: '',
+                DataJson: JSON.stringify(getBalanceConfig(db)),
+                UpdatedAt: now,
+              },
+            },
+          ],
+        }),
+      });
     },
 
     async upsertEntity(collection: EntityCollection, entity: FMThingBase) {
@@ -204,6 +243,31 @@ export function createGristAdapter(config: GristConfig): DatabaseAdapter {
           body: JSON.stringify(rowIds),
         });
       }
+    },
+
+    async saveBalanceConfig(cfg: BalanceConfig) {
+      await initializeGristSchema(config);
+      const now = new Date().toISOString();
+      const normalized = normalizeBalanceConfig(cfg);
+      await gristFetch(config, `/tables/${SETTINGS_TABLE}/records`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          records: [
+            {
+              require: { EntityId: BALANCE_CONFIG_ENTITY_ID },
+              fields: {
+                EntityId: BALANCE_CONFIG_ENTITY_ID,
+                Name: 'Balance Config',
+                Title: 'Balancing Center Parameters',
+                Text: 'Presets and raw/nested balancing formula weights',
+                Icon: '',
+                DataJson: JSON.stringify(normalized),
+                UpdatedAt: now,
+              },
+            },
+          ],
+        }),
+      });
     },
   };
 }

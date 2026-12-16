@@ -1,8 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { createSeedDatabase } from '../../data/seedDatabase';
-import type { HeroDef, SkillDef } from '../../types/game';
+import type { ElementDef, HeroDef, SkillDef, TriggerRule } from '../../types/game';
 import { resolveAssetUrl } from '../../utils/assets';
-import { evaluateHeroBalance, evaluateSkillBalance, scorePriority } from '../balance';
+import {
+  estimateConditionLikelihood,
+  evaluateActionBalance,
+  evaluateElementBalance,
+  evaluateHeroBalance,
+  evaluateSkillBalance,
+  evaluateTriggerRuleDetailed,
+  scoreMinLife,
+  scorePriority,
+  scoreStartingLifePct,
+} from '../balance';
+import { createDefaultBalanceConfig } from '../balanceConfig';
 import { getOperationOptionsForEffectType } from '../taxonomy';
 
 describe('Asset URL resolution, Element Glossary & Balancing System', () => {
@@ -136,5 +147,230 @@ describe('Asset URL resolution, Element Glossary & Balancing System', () => {
     };
     const buffedScore = evaluateHeroBalance(buffedHero, db).score;
     expect(buffedScore).toBeGreaterThan(baseScore);
+  });
+
+  it('weights OR pools by normalized chance while summing AND effects', () => {
+    const db = createSeedDatabase();
+    const orAction = evaluateActionBalance(
+      {
+        id: 'act_or',
+        name: 'OR Choice',
+        icon: './assets/images/Empty.png',
+        priority: 100,
+        actionClass: 'Attack',
+        actionType: 'Armed',
+        actionStyle: 'Melee',
+        caster: 'Self',
+        target: 'Aim',
+        decisionBound: 0,
+        effects: [
+          {
+            id: 'f1',
+            type: 'Damage',
+            classification: 'Instant',
+            order: 0,
+            absolutePriority: false,
+            priority: 0,
+            absoluteChance: false,
+            chance: 25,
+            accuracy: 100,
+            caster: 'Caster',
+            target: 'Aim',
+            decisionBound: 0,
+            intensity: 40,
+            force: 'Slashing',
+          },
+          {
+            id: 'f2',
+            type: 'Damage',
+            classification: 'Instant',
+            order: 1,
+            absolutePriority: false,
+            priority: 0,
+            absoluteChance: false,
+            chance: 75,
+            accuracy: 100,
+            caster: 'Caster',
+            target: 'Aim',
+            decisionBound: 0,
+            intensity: 20,
+            force: 'Slashing',
+          },
+        ],
+      },
+      db,
+      true
+    );
+    // Expected damage = 0.25*40 + 0.75*20 = 25 -> 25 * 3.0 = 75
+    expect(orAction.score).toBe(75);
+  });
+
+  it('scales periodic effects by turn duration and gives higher weight to permanent elements', () => {
+    const db = createSeedDatabase();
+    const makeDot = (duration: number, permanent: boolean): ElementDef => ({
+      id: `buff_dot_${duration}_${permanent}`,
+      category: 'Buff',
+      name: 'Test DoT',
+      title: '',
+      text: '',
+      icon: './assets/images/Empty.png',
+      links: [],
+      duration,
+      stackable: false,
+      permanent,
+      unique: false,
+      effects: [
+        {
+          id: 'fx_dot',
+          type: 'Damage',
+          classification: 'Periodic',
+          order: 0,
+          absolutePriority: false,
+          priority: 0,
+          absoluteChance: true,
+          chance: 100,
+          accuracy: 100,
+          caster: 'Caster',
+          target: 'Aim',
+          decisionBound: 0,
+          intensity: 10,
+          force: 'Fire',
+        },
+      ],
+      triggers: [],
+    });
+
+    const shortDot = evaluateElementBalance(makeDot(2, false), db).score;
+    const longDot = evaluateElementBalance(makeDot(5, false), db).score;
+    const permDot = evaluateElementBalance(makeDot(0, true), db).score;
+
+    expect(longDot).toBeGreaterThan(shortDot);
+    expect(permDot).toBeGreaterThan(longDot);
+  });
+
+  it('estimates trigger condition likelihood from database prevalence', () => {
+    const db = createSeedDatabase();
+    const rareCond = estimateConditionLikelihood(
+      { id: 'c_rare', property: 'TargetHasBuff', operator: '==', value: 'buff_nonexistent_freeze', refEntityId: 'buff_nonexistent_freeze' },
+      db
+    );
+    const commonCond = estimateConditionLikelihood(
+      { id: 'c_common', property: 'TargetHasBuff', operator: '==', value: 'buff_biomass_gathering', refEntityId: 'buff_biomass_gathering' },
+      db
+    );
+    expect(commonCond.probability).toBeGreaterThan(rareCond.probability);
+
+    const makeConditionalRule = (buffId: string): TriggerRule => ({
+      id: 'r1',
+      event: 'Acting',
+      conditions: [{ id: 'c1', property: 'TargetHasBuff', operator: '==', value: buffId, refEntityId: buffId }],
+      reactions: [
+        {
+          kind: 'dispatchEffect',
+          effect: {
+            id: 'fx_r',
+            type: 'Damage',
+            classification: 'Instant',
+            order: 0,
+            absolutePriority: false,
+            priority: 0,
+            absoluteChance: true,
+            chance: 100,
+            accuracy: 100,
+            caster: 'Caster',
+            target: 'TriggerTarget',
+            decisionBound: 0,
+            intensity: 20,
+            force: 'Frost',
+          },
+        },
+      ],
+    });
+
+    const rareScore = evaluateTriggerRuleDetailed(makeConditionalRule('buff_nonexistent_freeze'), db).score;
+    const commonScore = evaluateTriggerRuleDetailed(makeConditionalRule('buff_biomass_gathering'), db).score;
+    expect(commonScore).toBeGreaterThan(rareScore);
+  });
+
+  it('respects custom database balanceConfig weights and priority anchors', () => {
+    const db = createSeedDatabase();
+    const custom = createDefaultBalanceConfig();
+    custom.raw.damagePerPoint = 5.0;
+    custom.presets.priority.tiers[3].balancePoints = 60;
+    db.balanceConfig = custom;
+
+    expect(scorePriority(200, db.balanceConfig)).toBe(60);
+    const actRes = evaluateActionBalance(
+      {
+        id: 'act_custom',
+        name: 'Heavy Slash',
+        icon: './assets/images/Empty.png',
+        priority: 200,
+        actionClass: 'Attack',
+        actionType: 'Armed',
+        actionStyle: 'Melee',
+        caster: 'Self',
+        target: 'Aim',
+        decisionBound: 0,
+        effects: [
+          {
+            id: 'fx_c',
+            type: 'Damage',
+            classification: 'Instant',
+            order: 0,
+            absolutePriority: false,
+            priority: 0,
+            absoluteChance: true,
+            chance: 100,
+            accuracy: 100,
+            caster: 'Caster',
+            target: 'Aim',
+            decisionBound: 0,
+            intensity: 10,
+            force: 'Slashing',
+          },
+        ],
+      },
+      db,
+      true
+    );
+    // 10 * 5.0 + 60 = 110
+    expect(actRes.score).toBe(110);
+  });
+
+  it('scores Starting Life (%) and Minimum Life / Death Threshold anchors on Heroes', () => {
+    expect(scoreStartingLifePct(100)).toBe(0);
+    expect(scoreStartingLifePct(80)).toBe(-18);
+    expect(scoreStartingLifePct(50)).toBe(-45);
+    expect(scoreStartingLifePct(25)).toBe(-70);
+    expect(scoreStartingLifePct(5)).toBe(-95);
+
+    expect(scoreMinLife(50)).toBe(-65);
+    expect(scoreMinLife(10)).toBe(-15);
+    expect(scoreMinLife(0)).toBe(0);
+    expect(scoreMinLife(-25)).toBe(35);
+    expect(scoreMinLife(-100)).toBe(120);
+
+    const db = createSeedDatabase();
+    const baseHero: HeroDef = structuredClone(db.heroes[0]);
+    const baseScore = evaluateHeroBalance(baseHero, db).score;
+
+    const woundedStartHero: HeroDef = {
+      ...baseHero,
+      stats: { ...baseHero.stats, currentLife: Math.round(baseHero.stats.maximumLife * 0.5) },
+    };
+    expect(evaluateHeroBalance(woundedStartHero, db).score).toBe(baseScore - 45);
+
+    const undyingHero: HeroDef = {
+      ...baseHero,
+      stats: { ...baseHero.stats, minimumLife: -25 },
+    };
+    expect(evaluateHeroBalance(undyingHero, db).score).toBe(baseScore + 35);
+
+    const fragileHero: HeroDef = {
+      ...baseHero,
+      stats: { ...baseHero.stats, minimumLife: 10 },
+    };
+    expect(evaluateHeroBalance(fragileHero, db).score).toBe(baseScore - 15);
   });
 });

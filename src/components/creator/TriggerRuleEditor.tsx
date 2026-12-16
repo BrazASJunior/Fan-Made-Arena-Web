@@ -1,7 +1,7 @@
 import { Plus, Sparkles, Trash2, Zap } from 'lucide-react';
 import { RichEntityText } from '../common/RichEntityText';
 import { describeTriggerRule } from '../../engine/describe';
-import { ALL_PROTECTIONS, TRIGGER_GROUPS } from '../../engine/taxonomy';
+import { ALL_PROTECTIONS, TRIGGER_EVENT_SEMANTICS, TRIGGER_GROUPS } from '../../engine/taxonomy';
 import type {
   ConditionOperator,
   ConditionProperty,
@@ -281,6 +281,32 @@ export function TriggerRuleEditor({
                   </optgroup>
                 ))}
               </select>
+
+              {(() => {
+                const evMeta = TRIGGER_EVENT_SEMANTICS[rule.event];
+                if (!evMeta) return null;
+                return (
+                  <div className="mt-2 flex flex-wrap gap-2 rounded-lg border border-amber-500/20 bg-amber-950/15 px-2.5 py-1.5 text-[11px] text-slate-300">
+                    <span>
+                      <strong className="text-amber-300">Trigger Caster:</strong> {evMeta.casterLabel}
+                      {rule.event !== 'ActionGenerating' && !evMeta.passive && (
+                        <span className="ml-1 text-emerald-300/90">(holder / yourself)</span>
+                      )}
+                    </span>
+                    <span className="text-slate-600">·</span>
+                    <span>
+                      <strong className="text-amber-300">Trigger Target:</strong> {evMeta.targetLabel}
+                      {rule.event !== 'ActionGenerating' && evMeta.passive && (
+                        <span className="ml-1 text-emerald-300/90">(holder / yourself)</span>
+                      )}
+                    </span>
+                    <span className="text-slate-600">·</span>
+                    <span>
+                      <strong className="text-amber-300">Trigger Value:</strong> {evMeta.valueLabel}
+                    </span>
+                  </div>
+                );
+              })()}
             </div>
 
             {/* IF CONDITIONS */}

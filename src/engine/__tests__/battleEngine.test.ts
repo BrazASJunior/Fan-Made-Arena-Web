@@ -54,7 +54,7 @@ describe('Fan-Made Arena Combat & Trigger Engine', () => {
     const remainingHpAfterT1 = abathurT1.status.Current_Life;
 
     // Turn 2: Abathur uses Q (Sequence Extraction: 10 Piercing dmg + Steal Random Buff) on Testiel.
-    // Dealing 10 damage triggers Biomass Gathering (+1 Biomass on Testiel), and Sequence Extraction immediately steals it onto Abathur!
+    // Dealing 10 damage triggers Biomass Gathering (+1 Biomass directly on Abathur as TriggerCaster).
     const t2 = submitTurn(
       t1,
       [

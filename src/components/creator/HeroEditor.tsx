@@ -1,12 +1,11 @@
 import { Edit3, Play, Plus, Save } from 'lucide-react';
 import { evaluateHeroBalance, evaluateSkillBalance, evaluateTraitBalance } from '../../engine/balance';
-import { describeSkillOrTrait } from '../../engine/describe';
 import { collectEntityReferences } from '../../engine/entityLinks';
-import { HERO_HP_PRESETS, HERO_SPEED_PRESETS, STATUS_LIFE_PRESETS } from '../../engine/presets';
+import { buildStartingLifePresetsForMaxHp, getPresetsFromDb } from '../../engine/presets';
 import type { EntityCollection, EntityRef, GameDatabase, HeroDef, SkillDef, TraitDef } from '../../types/game';
 import { resolveAssetUrl } from '../../utils/assets';
-import { EntityLink } from '../common/EntityLink';
 import { RichEntityText } from '../common/RichEntityText';
+import { SkillMechanicsView } from '../common/SkillMechanicsView';
 import { BalanceMeter } from './BalanceMeter';
 import { QuickNumberInput } from './QuickNumberInput';
 
@@ -49,6 +48,7 @@ export function HeroEditor({
     { key: 'rSkillId', badge: 'R', label: 'Alternative Skill (R)', collection: 'skills' },
   ];
 
+  const presets = getPresetsFromDb(db);
   const heroBalance = evaluateHeroBalance(hero, db);
 
   return (
@@ -150,28 +150,28 @@ export function HeroEditor({
             label="Max Life"
             tooltip="Hero's maximum health points (100 is standard baseline)."
             value={hero.stats.maximumLife}
-            presets={HERO_HP_PRESETS}
+            presets={presets.heroHp}
             onChange={(v) => onChange({ ...hero, stats: { ...hero.stats, maximumLife: v } })}
           />
           <QuickNumberInput
             label="Starting Life"
-            tooltip="Health points at battle start (usually equals Max Life)."
+            tooltip="Health points at battle start as % of Max HP (5/25/50/80/100%, where 100% is 0 bal and lower starts grant negative balance points)."
             value={hero.stats.currentLife}
-            presets={HERO_HP_PRESETS}
+            presets={buildStartingLifePresetsForMaxHp(hero.stats.maximumLife, presets.heroStartingLifePct)}
             onChange={(v) => onChange({ ...hero, stats: { ...hero.stats, currentLife: v } })}
           />
           <QuickNumberInput
             label="Death Threshold"
-            tooltip="HP at which the Hero dies (0 by default; negative lets a hero survive past 0 HP)."
+            tooltip="HP at which the Hero dies (50/10/0/-25/-100; negative thresholds let a hero survive past 0 HP)."
             value={hero.stats.minimumLife}
-            presets={STATUS_LIFE_PRESETS}
+            presets={presets.heroMinLife}
             onChange={(v) => onChange({ ...hero, stats: { ...hero.stats, minimumLife: v } })}
           />
           <QuickNumberInput
             label="Base Speed"
             tooltip="Multiplies every Action's priority by (Speed + 10). 0 is standard baseline."
             value={hero.stats.speed}
-            presets={HERO_SPEED_PRESETS}
+            presets={presets.heroSpeed}
             onChange={(v) => onChange({ ...hero, stats: { ...hero.stats, speed: v } })}
           />
         </div>
@@ -191,7 +191,6 @@ export function HeroEditor({
             const pool = slot.collection === 'traits' ? db.traits : db.skills;
             const currentId = hero[slot.key];
             const item = pool.find((x) => x.id === currentId);
-            const mechanics = item ? describeSkillOrTrait(item, db) : '';
             const itemRef: EntityRef | undefined = item
               ? { collection: slot.collection, id: item.id }
               : undefined;
@@ -271,47 +270,30 @@ export function HeroEditor({
                       ))}
                     </select>
                   </div>
-
-                  {item?.text && (
-                    <p className="mt-2.5 text-xs text-slate-300">
-                      <RichEntityText
-                        text={item.text}
-                        db={db}
-                        excludeRef={itemRef}
-                        preferredRefs={linkedRefs}
-                        onNavigate={onOpenInDatabase}
-                      />
-                    </p>
-                  )}
                 </div>
 
-                {mechanics && (
-                  <div className="mt-2.5 max-h-32 overflow-y-auto rounded-lg border border-slate-800 bg-slate-950/70 p-2 font-sans text-[11px] leading-relaxed text-slate-300">
+                {item && (
+                  <div className="mt-2.5">
+                    <SkillMechanicsView
+                      item={item}
+                      collection={slot.collection}
+                      db={db}
+                      onNavigate={onOpenInDatabase}
+                      compact
+                    />
+                  </div>
+                )}
+
+                {item?.text && (
+                  <p className="mt-2 border-l-2 border-slate-700/70 pl-2.5 text-[11px] italic leading-relaxed text-slate-400">
                     <RichEntityText
-                      text={mechanics}
+                      text={item.text}
                       db={db}
                       excludeRef={itemRef}
                       preferredRefs={linkedRefs}
                       onNavigate={onOpenInDatabase}
                     />
-                  </div>
-                )}
-
-                {linkedRefs.length > 0 && (
-                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-slate-800/70 pt-2">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                      Linked Elements:
-                    </span>
-                    {linkedRefs.map((ref) => (
-                      <EntityLink
-                        key={`${ref.collection}:${ref.id}`}
-                        entityRef={ref}
-                        db={db}
-                        variant="pill"
-                        onNavigate={onOpenInDatabase}
-                      />
-                    ))}
-                  </div>
+                  </p>
                 )}
               </div>
             );

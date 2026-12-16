@@ -1,3 +1,4 @@
+import { normalizeBalanceConfig } from '../engine/balanceConfig';
 import type {
   ActionDefinition,
   EffectDefinition,
@@ -135,6 +136,9 @@ export function mergeBundleIntoDatabase(
         list.push(structuredClone(item));
       }
     }
+  }
+  if ('balanceConfig' in bundle && bundle.balanceConfig) {
+    next.balanceConfig = normalizeBalanceConfig(bundle.balanceConfig);
   }
   return next;
 }
