@@ -183,6 +183,8 @@ export type DynamicElementSelector =
   | 'LongestOnCaster'
   | 'ShortestOnCaster'
   | 'StoredInCaster'
+  | 'StoredInCasterByDecision'
+  | 'StoredInTargetByDecision'
   | 'RandomOnDatabase';
 
 export type TriggerEvent =
@@ -437,6 +439,7 @@ export interface EffectDefinition {
   // Priority & Chance
   absolutePriority: boolean;
   priority: number;
+  priorityFormula?: ValueFormula; // Optional dynamic formula for effect priority
   absoluteChance: boolean;
   chance: number; // Weight if !absoluteChance, or % chance to include in action if absoluteChance
   accuracy: number; // 0-100 roll when executing the effect
@@ -469,6 +472,7 @@ export interface EffectDefinition {
   elementSelector?: DynamicElementSelector;
   entityId?: string; // ID in corresponding Database collection
   durationInTurns?: number; // Extra duration added on top of Base.duration (or override)
+  durationFormula?: ValueFormula; // Optional dynamic formula for extra duration turns
 }
 
 export interface ActionDefinition {
@@ -476,6 +480,7 @@ export interface ActionDefinition {
   name: string;
   icon: string;
   priority: number;
+  priorityFormula?: ValueFormula; // Optional dynamic formula for action base priority
   actionClass: ActionClass;
   actionType: ActionType;
   actionStyle: ActionStyle;
@@ -537,9 +542,31 @@ export interface MinionDef extends FMThingBase {
   action: ActionDefinition;
 }
 
+export type SkillDecisionMode = 'none' | 'choices' | 'number' | 'stored';
+
+export interface SkillDecisionOption {
+  value: number;
+  label: string;
+  icon?: string;
+  description?: string;
+}
+
+export interface SkillDecisionConfig {
+  mode: SkillDecisionMode;
+  prompt?: string;
+  options?: SkillDecisionOption[];
+  minExpr?: string;
+  maxExpr?: string;
+  step?: number;
+  defaultValue?: number;
+  storageElementId?: string;
+  storageOwner?: 'Caster' | 'Target';
+}
+
 export interface SkillDef extends FMThingBase {
   decisionBounds: number; // 0 = no choices, >0 = fixed choices, <0 = dynamic
   decisionLabels?: string[];
+  decisionConfig?: SkillDecisionConfig;
   actions: ActionDefinition[];
 }
 
@@ -652,6 +679,7 @@ export interface TriggerContextSnapshot {
   targetId?: string;
   priority?: number;
   accuracy?: number;
+  decision?: number;
 }
 
 export interface QueuedAction {
@@ -667,6 +695,7 @@ export interface QueuedAction {
   targetId: string;
   priority: number;
   act?: 'Q' | 'W' | 'E' | 'R';
+  decision?: number;
   denied: boolean;
   failReason?: string;
   ignoredProtections: Array<Protection | 'All'>;
@@ -686,6 +715,7 @@ export interface QueuedEffect {
   actionType?: ActionType;
   actionStyle?: ActionStyle;
   actionAct?: 'Q' | 'W' | 'E' | 'R';
+  decision?: number;
   effect: EffectDefinition;
   casterId: string;
   targetId: string;

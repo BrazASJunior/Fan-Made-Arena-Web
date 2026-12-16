@@ -1,9 +1,13 @@
-import { Plus, Save } from 'lucide-react';
+import { Plus, Save, Trash2 } from 'lucide-react';
 import { evaluateSkillBalance, evaluateTraitBalance } from '../../engine/balance';
+import { getEffectiveDecisionConfig } from '../../engine/decisions';
 import type {
   ActionDefinition,
   EntityCollection,
   GameDatabase,
+  SkillDecisionConfig,
+  SkillDecisionMode,
+  SkillDecisionOption,
   SkillDef,
   TraitDef,
 } from '../../types/game';
@@ -49,9 +53,21 @@ export function SkillTraitEditor({
 }: SkillTraitEditorProps) {
   const isSkill = mode === 'skill';
   const skill = isSkill ? (entity as SkillDef) : null;
+  const decCfg = skill ? getEffectiveDecisionConfig(skill) : { mode: 'none' as const };
   const balanceReport = isSkill
     ? evaluateSkillBalance(entity as SkillDef, db)
     : evaluateTraitBalance(entity as TraitDef, db);
+
+  const updateDecisionConfig = (nextCfg: SkillDecisionConfig) => {
+    if (!skill) return;
+    const opts = nextCfg.options ?? [];
+    onChange({
+      ...skill,
+      decisionConfig: nextCfg,
+      decisionBounds: nextCfg.mode === 'choices' ? opts.length : 0,
+      decisionLabels: nextCfg.mode === 'choices' ? opts.map((o) => o.label) : [],
+    });
+  };
 
   return (
     <div className="space-y-5">
@@ -128,55 +144,301 @@ export function SkillTraitEditor({
           />
         </div>
 
-        {/* Multi-Choice Decisions (Skills only) */}
+        {/* Decisions 2.0 (Skills only) */}
         {skill && (
-          <div className="mt-4 border-t border-slate-800 pt-4">
-            <div className="flex flex-wrap items-center gap-4">
+          <div className="mt-4 space-y-3 border-t border-slate-800 pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-400">
-                  Player Decision Choices (0 = Direct Cast, 2-5 = Pick Sub-Mode in Battle)
-                </label>
-                <select
-                  value={skill.decisionBounds}
-                  onChange={(e) => {
-                    const count = Number(e.target.value);
-                    const labels = Array.from({ length: Math.max(0, count) }, (_, i) =>
-                      skill.decisionLabels?.[i] ?? `Choice ${i + 1}`
-                    );
-                    onChange({ ...skill, decisionBounds: count, decisionLabels: labels });
-                  }}
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
-                >
-                  <option value={0}>0 — No Choices (Single Cast)</option>
-                  <option value={2}>2 Choices</option>
-                  <option value={3}>3 Choices</option>
-                  <option value={4}>4 Choices</option>
-                  <option value={5}>5 Choices</option>
-                </select>
+                <div className="text-xs font-bold text-slate-200">Skill Decisions 2.0</div>
+                <p className="text-[11px] text-slate-400">
+                  Let players customize this skill on the fly — branch Actions/Effects, slide a number, or pick a stored Buff/Trait.
+                </p>
               </div>
-
-              {skill.decisionBounds > 0 && (
-                <div className="flex flex-1 flex-wrap gap-2">
-                  {Array.from({ length: skill.decisionBounds }, (_, i) => (
-                    <input
-                      key={i}
-                      type="text"
-                      value={skill.decisionLabels?.[i] ?? `Choice ${i + 1}`}
-                      onChange={(e) => {
-                        const labels = Array.from(
-                          { length: skill.decisionBounds },
-                          (_, idx) => skill.decisionLabels?.[idx] ?? `Choice ${idx + 1}`
-                        );
-                        labels[i] = e.target.value;
-                        onChange({ ...skill, decisionLabels: labels });
-                      }}
-                      placeholder={`Choice #${i + 1}`}
-                      className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-amber-200"
-                    />
-                  ))}
-                </div>
-              )}
+              <div className="flex flex-wrap rounded-xl border border-slate-700 bg-slate-950 p-0.5 text-[11px]">
+                {(
+                  [
+                    ['none', 'None (Direct)'],
+                    ['choices', 'Named Choices'],
+                    ['number', 'Numeric Slider'],
+                    ['stored', 'Stored Picker'],
+                  ] as Array<[SkillDecisionMode, string]>
+                ).map(([m, label]) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => {
+                      if (m === decCfg.mode) return;
+                      if (m === 'none') {
+                        updateDecisionConfig({ mode: 'none' });
+                      } else if (m === 'choices') {
+                        const existingOpts = decCfg.options?.length
+                          ? decCfg.options
+                          : [
+                              { value: 1, label: 'Option 1' },
+                              { value: 2, label: 'Option 2' },
+                            ];
+                        updateDecisionConfig({
+                          ...decCfg,
+                          mode: 'choices',
+                          options: existingOpts,
+                        });
+                      } else if (m === 'number') {
+                        updateDecisionConfig({
+                          mode: 'number',
+                          prompt: decCfg.prompt || 'Choose Intensity Level',
+                          minExpr: decCfg.minExpr || '1',
+                          maxExpr: decCfg.maxExpr || '5',
+                          step: decCfg.step ?? 1,
+                          defaultValue: decCfg.defaultValue ?? 1,
+                        });
+                      } else {
+                        const firstContainer =
+                          db.buffs[0]?.id ?? db.barriers[0]?.id ?? db.items[0]?.id ?? '';
+                        updateDecisionConfig({
+                          mode: 'stored',
+                          prompt: decCfg.prompt || 'Pick Stored Element',
+                          storageElementId: decCfg.storageElementId || firstContainer,
+                          storageOwner: decCfg.storageOwner || 'Caster',
+                        });
+                      }
+                    }}
+                    className={`rounded-lg px-2.5 py-1 font-semibold transition ${
+                      decCfg.mode === m
+                        ? 'bg-indigo-500 text-white'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             </div>
+
+            {decCfg.mode !== 'none' && (
+              <div className="space-y-3 rounded-xl border border-indigo-500/30 bg-slate-950/60 p-3">
+                <div>
+                  <label className="mb-1 block text-[11px] text-slate-400">
+                    Decision Prompt (shown in Battle UI)
+                  </label>
+                  <input
+                    type="text"
+                    value={decCfg.prompt ?? ''}
+                    onChange={(e) => updateDecisionConfig({ ...decCfg, prompt: e.target.value })}
+                    placeholder="e.g. Choose mutation or power level..."
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                  />
+                </div>
+
+                {decCfg.mode === 'choices' && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-semibold text-indigo-300">
+                        Choice Options ({decCfg.options?.length ?? 0})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const cur = decCfg.options ?? [];
+                          const nextVal = cur.length > 0 ? Math.max(...cur.map((o) => o.value)) + 1 : 1;
+                          const nextOpts: SkillDecisionOption[] = [
+                            ...cur,
+                            { value: nextVal, label: `Choice ${nextVal}` },
+                          ];
+                          updateDecisionConfig({ ...decCfg, options: nextOpts });
+                        }}
+                        className="flex items-center gap-1 rounded-lg bg-indigo-500/20 px-2.5 py-1 text-[11px] font-semibold text-indigo-200 hover:bg-indigo-500/30"
+                      >
+                        <Plus className="h-3 w-3" />
+                        Add Choice
+                      </button>
+                    </div>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {(decCfg.options ?? []).map((opt, oIdx) => (
+                        <div
+                          key={oIdx}
+                          className="flex items-start gap-2 rounded-lg border border-slate-800 bg-slate-900/90 p-2"
+                        >
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onPickIcon(opt.icon || skill.icon, (icon) => {
+                                const copy = [...(decCfg.options ?? [])];
+                                copy[oIdx] = { ...opt, icon };
+                                updateDecisionConfig({ ...decCfg, options: copy });
+                              })
+                            }
+                            title="Pick option icon"
+                            className="h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-slate-700 hover:border-amber-400"
+                          >
+                            <img
+                              src={resolveAssetUrl(opt.icon || skill.icon)}
+                              alt={opt.label}
+                              className="h-full w-full object-cover"
+                            />
+                          </button>
+                          <div className="flex-1 space-y-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-indigo-300">
+                                #{opt.value}
+                              </span>
+                              <input
+                                type="text"
+                                value={opt.label}
+                                onChange={(e) => {
+                                  const copy = [...(decCfg.options ?? [])];
+                                  copy[oIdx] = { ...opt, label: e.target.value };
+                                  updateDecisionConfig({ ...decCfg, options: copy });
+                                }}
+                                placeholder={`Choice #${opt.value}`}
+                                className="flex-1 rounded border border-slate-700 bg-slate-950 px-2 py-0.5 text-xs font-medium text-amber-200"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const copy = (decCfg.options ?? [])
+                                    .filter((_, i) => i !== oIdx)
+                                    .map((o, i) => ({ ...o, value: i + 1 }));
+                                  updateDecisionConfig({ ...decCfg, options: copy });
+                                }}
+                                className="text-rose-400 hover:text-rose-300"
+                                title="Remove option"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                            <input
+                              type="text"
+                              value={opt.description ?? ''}
+                              onChange={(e) => {
+                                const copy = [...(decCfg.options ?? [])];
+                                copy[oIdx] = { ...opt, description: e.target.value };
+                                updateDecisionConfig({ ...decCfg, options: copy });
+                              }}
+                              placeholder="Tooltip / option note (optional)"
+                              className="w-full rounded border border-slate-800 bg-slate-950/70 px-2 py-0.5 text-[11px] text-slate-300"
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {decCfg.mode === 'number' && (
+                  <div className="space-y-2">
+                    <div className="grid gap-2.5 sm:grid-cols-4">
+                      <div>
+                        <label className="mb-1 block text-[11px] text-slate-400">
+                          Min Formula
+                        </label>
+                        <input
+                          type="text"
+                          value={decCfg.minExpr ?? '1'}
+                          onChange={(e) =>
+                            updateDecisionConfig({ ...decCfg, minExpr: e.target.value })
+                          }
+                          placeholder="1"
+                          className="w-full rounded-lg border border-fuchsia-500/40 bg-slate-900 px-2.5 py-1 font-mono text-xs text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] text-slate-400">
+                          Max Formula
+                        </label>
+                        <input
+                          type="text"
+                          value={decCfg.maxExpr ?? '5'}
+                          onChange={(e) =>
+                            updateDecisionConfig({ ...decCfg, maxExpr: e.target.value })
+                          }
+                          placeholder="e.g. buffStacks(caster, 'buff_biomass')"
+                          className="w-full rounded-lg border border-fuchsia-500/40 bg-slate-900 px-2.5 py-1 font-mono text-xs text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] text-slate-400">Step</label>
+                        <input
+                          type="number"
+                          min={1}
+                          value={decCfg.step ?? 1}
+                          onChange={(e) =>
+                            updateDecisionConfig({
+                              ...decCfg,
+                              step: Math.max(1, Number(e.target.value) || 1),
+                            })
+                          }
+                          className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] text-slate-400">Default</label>
+                        <input
+                          type="number"
+                          value={decCfg.defaultValue ?? 1}
+                          onChange={(e) =>
+                            updateDecisionConfig({
+                              ...decCfg,
+                              defaultValue: Number(e.target.value) || 0,
+                            })
+                          }
+                          className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-white"
+                        />
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-fuchsia-300">
+                      Use <code className="rounded bg-slate-900 px-1 py-0.5">decision</code> inside any Effect Intensity, Extra Duration, or Priority Math Formula!
+                    </p>
+                  </div>
+                )}
+
+                {decCfg.mode === 'stored' && (
+                  <div className="space-y-2">
+                    <div className="grid gap-2.5 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-[11px] text-slate-400">
+                          Read Stored Entries From Element
+                        </label>
+                        <select
+                          value={decCfg.storageElementId ?? ''}
+                          onChange={(e) =>
+                            updateDecisionConfig({ ...decCfg, storageElementId: e.target.value })
+                          }
+                          className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                        >
+                          <option value="">-- Any Container Element --</option>
+                          {[...db.buffs, ...db.barriers, ...db.items, ...db.fields].map((el) => (
+                            <option key={el.id} value={el.id}>
+                              [{el.category}] {el.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] text-slate-400">
+                          Container Owner
+                        </label>
+                        <select
+                          value={decCfg.storageOwner ?? 'Caster'}
+                          onChange={(e) =>
+                            updateDecisionConfig({
+                              ...decCfg,
+                              storageOwner: e.target.value as 'Caster' | 'Target',
+                            })
+                          }
+                          className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                        >
+                          <option value="Caster">Caster</option>
+                          <option value="Target">Selected Aim Target</option>
+                        </select>
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-indigo-300">
+                      Pair with Element Selection Mode: <strong>Stored in Caster/Target (by Decision #)</strong> on any Buff/Element Effect!
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -217,6 +479,7 @@ export function SkillTraitEditor({
               db={db}
               decisionBounds={skill?.decisionBounds ?? 0}
               decisionLabels={skill?.decisionLabels}
+              decisionConfig={isSkill ? decCfg : undefined}
               onChange={(nextAct) => {
                 const copy = [...entity.actions];
                 copy[idx] = nextAct;

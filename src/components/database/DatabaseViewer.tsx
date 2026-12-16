@@ -33,6 +33,7 @@ import {
   resolveEntity,
 } from '../../engine/entityLinks';
 import { SKILL_SLOT_META } from '../../engine/taxonomy';
+import { getEffectiveDecisionConfig } from '../../engine/decisions';
 import type {
   ActionDefinition,
   ElementDef,
@@ -538,22 +539,59 @@ export function DatabaseViewer({
                     </div>
                   )}
 
-                  {selectedRef.collection === 'skills' &&
-                    (selectedEntity as SkillDef).decisionBounds > 0 && (
-                      <div className="mt-2.5 flex flex-wrap gap-2 text-xs">
-                        <span className="rounded-lg bg-amber-500/15 px-2.5 py-1 font-semibold text-amber-300">
-                          {(selectedEntity as SkillDef).decisionBounds} Player Decisions
-                        </span>
-                        {(selectedEntity as SkillDef).decisionLabels?.map((dl, i) => (
-                          <span
-                            key={i}
-                            className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-slate-300"
-                          >
-                            #{i + 1}: {dl}
+                  {selectedRef.collection === 'skills' && (() => {
+                    const decCfg = getEffectiveDecisionConfig(selectedEntity as SkillDef);
+                    if (decCfg.mode === 'none') return null;
+                    if (decCfg.mode === 'choices') {
+                      const opts = decCfg.options ?? [];
+                      return (
+                        <div className="mt-2.5 flex flex-wrap gap-2 text-xs">
+                          <span className="rounded-lg bg-amber-500/15 px-2.5 py-1 font-semibold text-amber-300">
+                            {opts.length} Player Decisions
                           </span>
-                        ))}
+                          {opts.map((opt) => (
+                            <span
+                              key={opt.value}
+                              title={opt.description || opt.label}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-slate-300"
+                            >
+                              {opt.icon && (
+                                <img
+                                  src={resolveAssetUrl(opt.icon)}
+                                  alt={opt.label}
+                                  className="h-4 w-4 rounded object-cover"
+                                />
+                              )}
+                              <span>
+                                #{opt.value}: {opt.label}
+                              </span>
+                            </span>
+                          ))}
+                        </div>
+                      );
+                    }
+                    if (decCfg.mode === 'number') {
+                      return (
+                        <div className="mt-2.5 flex flex-wrap gap-2 text-xs">
+                          <span className="rounded-lg bg-indigo-500/15 px-2.5 py-1 font-semibold text-indigo-300">
+                            Numeric Decision ({decCfg.minExpr ?? '1'}..{decCfg.maxExpr ?? '5'})
+                          </span>
+                        </div>
+                      );
+                    }
+                    const containerName = decCfg.storageElementId
+                      ? [...db.buffs, ...db.barriers, ...db.items, ...db.fields].find(
+                          (x) => x.id === decCfg.storageElementId
+                        )?.name ?? decCfg.storageElementId
+                      : 'Any Stored Element';
+                    return (
+                      <div className="mt-2.5 flex flex-wrap gap-2 text-xs">
+                        <span className="rounded-lg bg-fuchsia-500/15 px-2.5 py-1 font-semibold text-fuchsia-300">
+                          Stored Picker ({containerName})
+                        </span>
                       </div>
-                    )}
+                    );
+                  })()}
                 </div>
               </div>
 

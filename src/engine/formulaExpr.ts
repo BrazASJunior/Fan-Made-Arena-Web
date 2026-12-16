@@ -10,6 +10,7 @@ export interface FormulaEvalContext {
   triggerIntensity: number;
   triggerPriority?: number;
   triggerAccuracy?: number;
+  decision?: number;
   triggerCaster?: BattleCharacter;
   triggerTarget?: BattleCharacter;
   holder?: BattleCharacter;
@@ -342,6 +343,7 @@ function resolveIdentifier(name: string, ctx: FormulaEvalContext): number {
   if (norm === 'trigger.intensity' || norm === 'triggerintensity') return ctx.triggerIntensity;
   if (norm === 'trigger.priority') return ctx.triggerPriority ?? 0;
   if (norm === 'trigger.accuracy') return ctx.triggerAccuracy ?? 100;
+  if (norm === 'decision' || norm === 'choice') return ctx.decision ?? 0;
   if (norm === 'element.stacks' || norm === 'element.charges') return ctx.element?.charges ?? 0;
   if (norm === 'element.duration') return ctx.element?.duration ?? 0;
   if (norm === 'stored.count') return ctx.element?.storage.length ?? 0;
@@ -616,8 +618,9 @@ export const FORMULA_TOKEN_GROUPS: Array<{
   tokens: Array<{ label: string; insert: string; hint: string }>;
 }> = [
   {
-    group: 'Trigger',
+    group: 'Decision & Trigger',
     tokens: [
+      { label: 'decision', insert: 'decision', hint: 'Chosen skill decision number or option index (1..N)' },
       { label: 'trigger.intensity', insert: 'trigger.intensity', hint: 'Trigger event amount (damage/heal/stacks)' },
       { label: 'trigger.priority', insert: 'trigger.priority', hint: 'Triggering action/effect priority' },
       { label: 'trigger.accuracy', insert: 'trigger.accuracy', hint: 'Triggering effect accuracy %' },

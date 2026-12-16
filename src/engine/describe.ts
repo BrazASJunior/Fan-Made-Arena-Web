@@ -25,6 +25,7 @@ import {
   type BalanceReport,
 } from './balance';
 import { getBalanceConfig } from './balanceConfig';
+import { getDecisionOptionLabel } from './decisions';
 import { TRIGGER_EVENT_SEMANTICS, elementVerb } from './taxonomy';
 
 function lookupEntityName(
@@ -257,6 +258,7 @@ const DYNAMIC_SELECTOR_META: Record<
   LongestOnTarget: { kind: 'superlative', adj: 'the longest-lasting', scope: 'target' },
   ShortestOnTarget: { kind: 'superlative', adj: 'the shortest-lasting', scope: 'target' },
   StoredInTarget: { kind: 'stored', adj: 'the stored', scope: 'target' },
+  StoredInTargetByDecision: { kind: 'stored', adj: 'the chosen stored', scope: 'target' },
   RandomOnCaster: { kind: 'random', adj: 'a random', scope: 'caster' },
   NewestOnCaster: { kind: 'superlative', adj: 'the newest', scope: 'caster' },
   OldestOnCaster: { kind: 'superlative', adj: 'the oldest', scope: 'caster' },
@@ -265,6 +267,7 @@ const DYNAMIC_SELECTOR_META: Record<
   LongestOnCaster: { kind: 'superlative', adj: 'the longest-lasting', scope: 'caster' },
   ShortestOnCaster: { kind: 'superlative', adj: 'the shortest-lasting', scope: 'caster' },
   StoredInCaster: { kind: 'stored', adj: 'the stored', scope: 'caster' },
+  StoredInCasterByDecision: { kind: 'stored', adj: 'the chosen stored', scope: 'caster' },
   RandomOnDatabase: { kind: 'random', adj: 'a random', scope: 'database' },
 };
 
@@ -402,8 +405,11 @@ export function describeEffect(
     case 'Minion': {
       const op = fx.operation ?? 'Add';
       const verb = elementVerb(fx.type, op).toLowerCase();
-      const dur =
-        fx.durationInTurns && fx.durationInTurns > 0 ? ` for +${fx.durationInTurns}t` : '';
+      const dur = fx.durationFormula
+        ? ` for +${describeFormula(fx.durationFormula, db, { triggerEvent: options?.triggerEvent })}t`
+        : fx.durationInTurns && fx.durationInTurns > 0
+        ? ` for +${fx.durationInTurns}t`
+        : '';
 
       const boundEntity = options?.dynamicBindings?.entityId;
       if (boundEntity) {
@@ -772,7 +778,9 @@ function canFactorOrPool(effects: EffectDefinition[]): boolean {
       e.classification === first.classification &&
       (!e.elementSelector || e.elementSelector === 'Static') &&
       !e.intensityFormula &&
-      !e.durationInTurns
+      !e.durationFormula &&
+      !e.durationInTurns &&
+      e.decisionBound === 0
   );
 }
 
@@ -783,11 +791,19 @@ function canFactorOrPool(effects: EffectDefinition[]): boolean {
 export function describeActionFluid(
   action: ActionDefinition,
   db: GameDatabase,
-  options?: { includePriorityAdverb?: boolean }
+  options?: { includePriorityAdverb?: boolean; skillContext?: SkillDef }
 ): string {
   if (action.effects.length === 0) {
     return 'Does nothing.';
   }
+
+  const formatDecisionTag = (e: EffectDefinition): string => {
+    if (!options?.skillContext || e.decisionBound === 0) return '';
+    if (e.decisionBound > 0) {
+      return `[${getDecisionOptionLabel(options.skillContext, e.decisionBound)}] `;
+    }
+    return `[Decision > ${-e.decisionBound}] `;
+  };
 
   const orEffects = action.effects.filter((e) => !e.absoluteChance);
   const andEffects = action.effects.filter((e) => e.absoluteChance);
@@ -802,7 +818,7 @@ export function describeActionFluid(
       lowercase: true,
     });
     const pct = poolTotal > 0 ? Math.round((e.chance / poolTotal) * 100) : e.chance;
-    clauses.push(pct < 100 ? `${pct}% chance to ${clause}` : clause);
+    clauses.push(`${formatDecisionTag(e)}${pct < 100 ? `${pct}% chance to ${clause}` : clause}`);
   } else if (orEffects.length >= 2) {
     if (canFactorOrPool(orEffects)) {
       const first = orEffects[0];
@@ -837,7 +853,7 @@ export function describeActionFluid(
           actionTarget: action.target,
           lowercase: true,
         });
-        return `${clause} (${pct}%)`;
+        return `${formatDecisionTag(e)}${clause} (${pct}%)`;
       });
       clauses.push(branches.join(' or '));
     }
@@ -845,11 +861,11 @@ export function describeActionFluid(
 
   for (const e of andEffects) {
     clauses.push(
-      describeEffect(e, db, undefined, {
+      `${formatDecisionTag(e)}${describeEffect(e, db, undefined, {
         actionTarget: action.target,
         lowercase: true,
         includeChancePrefix: true,
-      })
+      })}`
     );
   }
 
@@ -990,12 +1006,18 @@ export function buildSkillDescriptionModel(
         ? Math.round((fx.chance / orTotal) * 100)
         : 0;
       const crossed = resolveCrossedTarget(act.target, fx.target);
+      const decPrefix =
+        isSkill && fx.decisionBound > 0
+          ? `[${getDecisionOptionLabel(item as SkillDef, fx.decisionBound)}] `
+          : isSkill && fx.decisionBound < 0
+          ? `[Decision > ${-fx.decisionBound}] `
+          : '';
       return {
         effect: fx,
-        summary: describeEffect(fx, db, undefined, {
+        summary: `${decPrefix}${describeEffect(fx, db, undefined, {
           actionTarget: act.target,
           includeChancePrefix: true,
-        }),
+        })}`,
         chanceMode: fx.absoluteChance ? 'AND' : 'OR',
         sharePct,
         effectiveTargetLabel: `${crossed.targetPhrase}${crossed.forEachSuffix}`,
@@ -1005,8 +1027,7 @@ export function buildSkillDescriptionModel(
 
     const decisionLabel =
       isSkill && act.decisionBound > 0
-        ? (item as SkillDef).decisionLabels?.[act.decisionBound - 1] ??
-          `Choice #${act.decisionBound}`
+        ? getDecisionOptionLabel(item as SkillDef, act.decisionBound)
         : act.decisionBound < 0
         ? `Choice > ${-act.decisionBound}`
         : undefined;
@@ -1017,7 +1038,9 @@ export function buildSkillDescriptionModel(
       priority: act.priority,
       adverb: getPriorityAdverb(act.priority, db),
       decisionLabel,
-      fluidSummary: describeActionFluid(act, db),
+      fluidSummary: describeActionFluid(act, db, {
+        skillContext: isSkill ? (item as SkillDef) : undefined,
+      }),
       effects,
       balance: evaluateActionBalance(act, db, isSkill),
     };

@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { generateAiOrders } from '../../engine/ai';
 import { createBattleState, submitTurn } from '../../engine/battleEngine';
+import { clampDecisionForSkill, resolveRuntimeDecisionChoices } from '../../engine/decisions';
 import { describeSkillOrTrait } from '../../engine/describe';
 import { ALL_DENIALS, ALL_PROTECTIONS, SKILL_SLOT_META } from '../../engine/taxonomy';
 import type {
@@ -288,6 +289,13 @@ export function BattleScreen({ config, onExit }: BattleScreenProps) {
           : c.heroKit.qSkillId
         : undefined;
     const activeSkill = activeSkillId ? db.skills.find((s) => s.id === activeSkillId) : undefined;
+    const resolvedDecision =
+      isControlled && activeSkill
+        ? resolveRuntimeDecisionChoices(battleState, c, aimChar ?? c, activeSkill, db)
+        : null;
+    const currentDecision = resolvedDecision
+      ? clampDecisionForSkill(ord?.decision ?? resolvedDecision.defaultDecision, resolvedDecision)
+      : 0;
 
     const totalBarrier = c.barriers.reduce((acc, b) => acc + b.charges, 0);
     const activeDenials = ALL_DENIALS.filter((d) => c.denial[d] > 0);
@@ -448,6 +456,10 @@ export function BattleScreen({ config, onExit }: BattleScreenProps) {
                       }
                       onClick={() => {
                         playSfx('minor');
+                        const nextDec = sk
+                          ? resolveRuntimeDecisionChoices(battleState, c, aimChar ?? c, sk, db)
+                              .defaultDecision
+                          : 0;
                         setDraftOrders((prev) => ({
                           ...prev,
                           [c.instanceId]: {
@@ -455,10 +467,10 @@ export function BattleScreen({ config, onExit }: BattleScreenProps) {
                               characterInstanceId: c.instanceId,
                               aimId: c.aimId,
                               act: actKey,
-                              decision: 1,
+                              decision: nextDec,
                             }),
                             act: actKey,
-                            decision: sk && sk.decisionBounds > 0 ? 1 : 0,
+                            decision: nextDec,
                           },
                         }));
                       }}
@@ -483,42 +495,185 @@ export function BattleScreen({ config, onExit }: BattleScreenProps) {
               </div>
             )}
 
-            {/* Selected Skill Summary + Decision + Aim */}
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-              {activeSkill && activeSkill.decisionBounds > 0 && (
-                <select
-                  value={ord?.decision ?? 1}
-                  onChange={(e) =>
-                    setDraftOrders((prev) => ({
-                      ...prev,
-                      [c.instanceId]: {
-                        ...prev[c.instanceId],
-                        decision: Number(e.target.value),
-                      },
-                    }))
-                  }
-                  className="rounded-lg border border-indigo-500/50 bg-indigo-950/40 px-2 py-1 text-[11px] font-semibold text-indigo-200"
-                >
-                  {Array.from({ length: activeSkill.decisionBounds }, (_, i) => i + 1).map((d) => (
-                    <option key={d} value={d}>
-                      #{d} {activeSkill.decisionLabels?.[d - 1] ?? `Option ${d}`}
-                    </option>
-                  ))}
-                </select>
+            {/* Selected Skill Summary + Decision 2.0 + Aim */}
+            <div className="space-y-2 text-[11px]">
+              {resolvedDecision && resolvedDecision.mode !== 'none' && (
+                <div className="space-y-1.5 rounded-xl border border-indigo-500/35 bg-indigo-950/30 p-2">
+                  {resolvedDecision.prompt && (
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-indigo-300">
+                      {resolvedDecision.prompt}
+                    </div>
+                  )}
+
+                  {resolvedDecision.mode === 'choices' && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {resolvedDecision.options.map((opt) => {
+                        const isPicked = currentDecision === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            title={opt.description || opt.label}
+                            onClick={() => {
+                              playSfx('minor');
+                              setDraftOrders((prev) => ({
+                                ...prev,
+                                [c.instanceId]: {
+                                  ...(prev[c.instanceId] ?? {
+                                    characterInstanceId: c.instanceId,
+                                    aimId: c.aimId,
+                                    act: ord?.act ?? 'Q',
+                                    decision: opt.value,
+                                  }),
+                                  decision: opt.value,
+                                },
+                              }));
+                            }}
+                            className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
+                              isPicked
+                                ? 'border-amber-400 bg-amber-500/25 text-amber-200'
+                                : 'border-slate-700 bg-slate-900/90 text-slate-300 hover:border-indigo-400'
+                            }`}
+                          >
+                            {opt.icon && (
+                              <img
+                                src={resolveAssetUrl(opt.icon)}
+                                alt={opt.label}
+                                className="h-4 w-4 rounded object-cover"
+                              />
+                            )}
+                            <span>
+                              #{opt.value} {opt.label}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {resolvedDecision.mode === 'number' && (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDraftOrders((prev) => ({
+                            ...prev,
+                            [c.instanceId]: {
+                              ...prev[c.instanceId],
+                              decision: Math.max(
+                                resolvedDecision.min,
+                                currentDecision - resolvedDecision.step
+                              ),
+                            },
+                          }))
+                        }
+                        className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 font-bold text-slate-200 hover:border-amber-400"
+                      >
+                        -
+                      </button>
+                      <input
+                        type="range"
+                        min={resolvedDecision.min}
+                        max={resolvedDecision.max}
+                        step={resolvedDecision.step}
+                        value={currentDecision}
+                        onChange={(e) =>
+                          setDraftOrders((prev) => ({
+                            ...prev,
+                            [c.instanceId]: {
+                              ...prev[c.instanceId],
+                              decision: Number(e.target.value),
+                            },
+                          }))
+                        }
+                        className="flex-1 accent-indigo-400"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDraftOrders((prev) => ({
+                            ...prev,
+                            [c.instanceId]: {
+                              ...prev[c.instanceId],
+                              decision: Math.min(
+                                resolvedDecision.max,
+                                currentDecision + resolvedDecision.step
+                              ),
+                            },
+                          }))
+                        }
+                        className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 font-bold text-slate-200 hover:border-amber-400"
+                      >
+                        +
+                      </button>
+                      <span className="min-w-[46px] text-right font-mono font-bold text-amber-200">
+                        {currentDecision}/{resolvedDecision.max}
+                      </span>
+                    </div>
+                  )}
+
+                  {resolvedDecision.mode === 'stored' &&
+                    (resolvedDecision.options.length === 0 ? (
+                      <div className="text-[11px] italic text-slate-400">
+                        No stored elements available yet.
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5">
+                        {resolvedDecision.options.map((opt) => {
+                          const isPicked = currentDecision === opt.value;
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              title={opt.description || opt.label}
+                              onClick={() => {
+                                playSfx('minor');
+                                setDraftOrders((prev) => ({
+                                  ...prev,
+                                  [c.instanceId]: {
+                                    ...prev[c.instanceId],
+                                    decision: opt.value,
+                                  },
+                                }));
+                              }}
+                              className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
+                                isPicked
+                                  ? 'border-amber-400 bg-amber-500/25 text-amber-200'
+                                  : 'border-slate-700 bg-slate-900/90 text-slate-300 hover:border-indigo-400'
+                              }`}
+                            >
+                              {opt.icon && (
+                                <img
+                                  src={resolveAssetUrl(opt.icon)}
+                                  alt={opt.label}
+                                  className="h-4 w-4 rounded object-cover"
+                                />
+                              )}
+                              <span>
+                                #{opt.value} {opt.label}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ))}
+                </div>
               )}
 
-              <button
-                type="button"
-                onClick={() => setAimingForId(aimingForId === c.instanceId ? null : c.instanceId)}
-                className={`ml-auto flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-semibold transition ${
-                  aimingForId === c.instanceId
-                    ? 'border-amber-400 bg-amber-500 text-slate-950'
-                    : 'border-slate-700 bg-slate-950 text-slate-200 hover:border-amber-400'
-                }`}
-              >
-                <Crosshair className="h-3.5 w-3.5" />
-                <span>Aim: {aimChar?.name ?? 'Select'}</span>
-              </button>
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setAimingForId(aimingForId === c.instanceId ? null : c.instanceId)}
+                  className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-semibold transition ${
+                    aimingForId === c.instanceId
+                      ? 'border-amber-400 bg-amber-500 text-slate-950'
+                      : 'border-slate-700 bg-slate-950 text-slate-200 hover:border-amber-400'
+                  }`}
+                >
+                  <Crosshair className="h-3.5 w-3.5" />
+                  <span>Aim: {aimChar?.name ?? 'Select'}</span>
+                </button>
+              </div>
             </div>
           </div>
         )}

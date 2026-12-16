@@ -5,6 +5,7 @@ import type {
   PlayerOrder,
   SkillDef,
 } from '../types/game';
+import { resolveRuntimeDecisionChoices } from './decisions';
 
 function isHarmfulSkill(skill: SkillDef): boolean {
   for (const act of skill.actions) {
@@ -97,10 +98,21 @@ export function generateAiOrders(
       aim = isSupportSkill(skill) ? lowestAlly : ch;
     }
 
-    const decision =
-      skill && skill.decisionBounds > 0
-        ? ((state.turn + ch.age) % skill.decisionBounds) + 1
-        : 0;
+    let decision = 0;
+    if (skill) {
+      const resolved = resolveRuntimeDecisionChoices(state, ch, aim, skill, db);
+      if (resolved.mode === 'choices' && resolved.options.length > 0) {
+        decision = resolved.options[(state.turn + ch.age) % resolved.options.length].value;
+      } else if (resolved.mode === 'number') {
+        const raw = isSupportSkill(skill) ? resolved.min : resolved.max;
+        const clamped = Math.max(resolved.min, Math.min(resolved.max, raw));
+        decision =
+          resolved.min + Math.round((clamped - resolved.min) / resolved.step) * resolved.step;
+        decision = Math.max(resolved.min, Math.min(resolved.max, decision));
+      } else if (resolved.mode === 'stored' && resolved.options.length > 0) {
+        decision = resolved.options[(state.turn + ch.age) % resolved.options.length].value;
+      }
+    }
 
     orders.push({
       characterInstanceId: ch.instanceId,

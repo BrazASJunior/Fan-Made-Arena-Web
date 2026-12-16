@@ -274,6 +274,7 @@ export const DYNAMIC_SELECTORS: Array<{ value: DynamicElementSelector; label: st
   { value: 'LongestOnTarget', label: 'Longest Duration on Target' },
   { value: 'ShortestOnTarget', label: 'Shortest Duration on Target' },
   { value: 'StoredInTarget', label: 'Stored in Target' },
+  { value: 'StoredInTargetByDecision', label: 'Stored in Target (by Decision #)' },
   { value: 'RandomOnCaster', label: 'Random on Caster' },
   { value: 'NewestOnCaster', label: 'Newest on Caster' },
   { value: 'OldestOnCaster', label: 'Oldest on Caster' },
@@ -282,6 +283,7 @@ export const DYNAMIC_SELECTORS: Array<{ value: DynamicElementSelector; label: st
   { value: 'LongestOnCaster', label: 'Longest Duration on Caster' },
   { value: 'ShortestOnCaster', label: 'Shortest Duration on Caster' },
   { value: 'StoredInCaster', label: 'Stored in Caster' },
+  { value: 'StoredInCasterByDecision', label: 'Stored in Caster (by Decision #)' },
 ];
 
 export const TRIGGER_GROUPS: Array<{

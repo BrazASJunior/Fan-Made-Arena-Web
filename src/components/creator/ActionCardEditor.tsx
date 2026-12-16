@@ -12,18 +12,21 @@ import type {
   EffectDefinition,
   EntityCollection,
   GameDatabase,
+  SkillDecisionConfig,
   TargetResolver,
 } from '../../types/game';
 import { resolveAssetUrl } from '../../utils/assets';
 import { BalanceMeter } from './BalanceMeter';
 import { EffectBlockEditor } from './EffectBlockEditor';
 import { FieldLabel, QuickNumberInput } from './QuickNumberInput';
+import { ValueFormulaEditor } from './ValueFormulaEditor';
 
 interface ActionCardEditorProps {
   action: ActionDefinition;
   db: GameDatabase;
   decisionBounds?: number;
   decisionLabels?: string[];
+  decisionConfig?: SkillDecisionConfig;
   onChange: (next: ActionDefinition) => void;
   onDelete?: () => void;
   onPickIcon?: () => void;
@@ -54,6 +57,7 @@ export function ActionCardEditor({
   db,
   decisionBounds = 0,
   decisionLabels,
+  decisionConfig,
   onChange,
   onDelete,
   onPickIcon,
@@ -211,13 +215,54 @@ export function ActionCardEditor({
 
       {/* Execution & Targeting Settings */}
       <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <QuickNumberInput
-          label="Base Priority (Speed)"
-          tooltip="Determines turn order: Final Priority = floor(Base Priority × (Character Speed + 10) × 0.9–1.1). Tier anchors & adverbs come from the Balancing Center."
-          value={action.priority}
-          presets={presets.priority}
-          onChange={(nextVal) => onChange({ ...action, priority: nextVal })}
-        />
+        {action.priorityFormula ? (
+          <div className="space-y-1.5 sm:col-span-2 lg:col-span-4">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold text-fuchsia-300">
+                Formula-Driven Base Priority
+              </span>
+              <button
+                type="button"
+                onClick={() => onChange({ ...action, priorityFormula: undefined })}
+                className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] text-slate-300 hover:bg-slate-800"
+              >
+                Switch to Flat Number
+              </button>
+            </div>
+            <ValueFormulaEditor
+              value={action.priorityFormula}
+              db={db}
+              label="Base Priority Formula"
+              onChange={(f) => onChange({ ...action, priorityFormula: f })}
+            />
+          </div>
+        ) : (
+          <div className="space-y-1">
+            <QuickNumberInput
+              label="Base Priority (Speed)"
+              tooltip="Determines turn order: Final Priority = floor(Base Priority × (Character Speed + 10) × 0.9–1.1). Tier anchors & adverbs come from the Balancing Center."
+              value={action.priority}
+              presets={presets.priority}
+              onChange={(nextVal) => onChange({ ...action, priority: nextVal })}
+            />
+            <button
+              type="button"
+              onClick={() =>
+                onChange({
+                  ...action,
+                  priorityFormula: {
+                    mode: 'expr',
+                    expression: `${action.priority || 100} + decision * 25`,
+                  },
+                })
+              }
+              className="w-full rounded-lg border border-fuchsia-500/35 bg-fuchsia-500/10 px-2 py-1 text-[10px] font-semibold text-fuchsia-300 hover:bg-fuchsia-500/20"
+              title="Use a Math Formula for Base Priority (e.g. 100 + decision * 50)"
+            >
+              fx Priority Formula
+            </button>
+          </div>
+        )}
         <div>
           <div className="mb-1">
             <FieldLabel
@@ -269,11 +314,26 @@ export function ActionCardEditor({
             className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
           >
             <option value={0}>Always Runs (No Choice Needed)</option>
-            {Array.from({ length: Math.max(0, decisionBounds) }, (_, i) => i + 1).map((d) => (
-              <option key={d} value={d}>
-                Choice #{d} {decisionLabels?.[d - 1] ? `(${decisionLabels[d - 1]})` : ''}
-              </option>
-            ))}
+            {decisionConfig?.mode === 'choices'
+              ? (decisionConfig.options ?? []).map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    Choice #{opt.value} ({opt.label})
+                  </option>
+                ))
+              : decisionBounds > 0
+              ? Array.from({ length: decisionBounds }, (_, i) => i + 1).map((d) => (
+                  <option key={d} value={d}>
+                    Choice #{d} {decisionLabels?.[d - 1] ? `(${decisionLabels[d - 1]})` : ''}
+                  </option>
+                ))
+              : [1, 2, 3, 4, 5].map((d) => (
+                  <option key={d} value={d}>
+                    When Decision == #{d}
+                  </option>
+                ))}
+            {(decisionConfig?.mode === 'number' || decisionConfig?.mode === 'stored') && (
+              <option value={-1}>When Decision &gt; 1</option>
+            )}
           </select>
         </div>
       </div>
@@ -332,6 +392,7 @@ export function ActionCardEditor({
               total={action.effects.length}
               db={db}
               contextMode="action"
+              decisionConfig={decisionConfig}
               onChange={(nextFx) => {
                 const copy = [...action.effects];
                 copy[idx] = nextFx;

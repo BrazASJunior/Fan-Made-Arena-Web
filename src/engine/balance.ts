@@ -19,6 +19,7 @@ import {
   type PresetTier,
 } from './balanceConfig';
 import { expandForce } from './taxonomy';
+import { getEffectiveDecisionConfig } from './decisions';
 
 export type BalanceLayer = 'raw' | 'nested' | 'character';
 
@@ -810,23 +811,38 @@ export function evaluateSkillBalance(skill: SkillDef, db: GameDatabase): Balance
   }
 
   let actionsSum = 0;
-  if (skill.decisionBounds > 0) {
+  const decCfg = getEffectiveDecisionConfig(skill);
+  if (decCfg.mode === 'choices' && (decCfg.options?.length ?? 0) > 0) {
+    const opts = decCfg.options ?? [];
     const perChoice: number[] = [];
-    for (let d = 1; d <= skill.decisionBounds; d++) {
-      const matching = skill.actions.filter((a) => a.decisionBound === 0 || a.decisionBound === d);
-      const choicePts = matching.reduce((acc, a) => acc + evaluateActionBalance(a, db, true).score, 0);
+    for (const opt of opts) {
+      const d = opt.value;
+      const matching = skill.actions.filter(
+        (a) => a.decisionBound === 0 || (a.decisionBound > 0 ? a.decisionBound === d : d > -a.decisionBound)
+      );
+      const choicePts = matching.reduce((acc, a) => {
+        const filteredAct: ActionDefinition = {
+          ...a,
+          effects: a.effects.filter(
+            (fx) =>
+              fx.decisionBound === 0 ||
+              (fx.decisionBound > 0 ? fx.decisionBound === d : d > -fx.decisionBound)
+          ),
+        };
+        return acc + evaluateActionBalance(filteredAct, db, true).score;
+      }, 0);
       perChoice.push(choicePts);
     }
     const avgChoice = perChoice.reduce((a, b) => a + b, 0) / Math.max(1, perChoice.length);
-    const versatility = (skill.decisionBounds - 1) * n.decisionVersatilityBonus;
+    const versatility = Math.max(0, opts.length - 1) * n.decisionVersatilityBonus;
     actionsSum = roundScore(avgChoice + versatility);
     breakdown.push({
-      label: `Avg Decision Action Value (${skill.decisionBounds} choices)`,
+      label: `Avg Decision Action Value (${opts.length} choices)`,
       points: roundScore(avgChoice),
     });
     breakdown.push({ label: 'Decision Versatility', points: versatility });
     nodes.push({
-      label: `Decision Choices (${skill.decisionBounds})`,
+      label: `Decision Choices (${opts.length})`,
       points: actionsSum,
       layer: 'nested',
     });
@@ -840,6 +856,20 @@ export function evaluateSkillBalance(skill: SkillDef, db: GameDatabase): Balance
         points: res.score,
         layer: 'nested',
         children: res.nodes,
+      });
+    }
+    if (decCfg.mode === 'number') {
+      actionsSum = roundScore(actionsSum + n.decisionVersatilityBonus);
+      breakdown.push({
+        label: 'Numeric Decision Scaling',
+        points: n.decisionVersatilityBonus,
+      });
+    } else if (decCfg.mode === 'stored') {
+      const storedBonus = roundScore(n.decisionVersatilityBonus * 1.2);
+      actionsSum = roundScore(actionsSum + storedBonus);
+      breakdown.push({
+        label: 'Stored Element Decision Picker',
+        points: storedBonus,
       });
     }
   }

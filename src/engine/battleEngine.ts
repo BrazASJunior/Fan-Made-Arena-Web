@@ -31,6 +31,7 @@ import type {
   TriggerEvent,
   ValueFormula,
 } from '../types/game';
+import { clampDecisionForSkill, resolveRuntimeDecisionChoices } from './decisions';
 import { evaluateExpression } from './formulaExpr';
 import { createRng, type SeededRng } from './rng';
 import {
@@ -215,7 +216,8 @@ function resolveDynamicElementDefId(
   staticId: string | undefined,
   category: ElementCategory,
   caster: BattleCharacter,
-  target: BattleCharacter
+  target: BattleCharacter,
+  decision?: number
 ): string | undefined {
   if (!selector || selector === 'Static') return staticId;
 
@@ -226,6 +228,29 @@ function resolveDynamicElementDefId(
   }
 
   const holder = selector.includes('Caster') ? caster : target;
+  if (selector === 'StoredInTargetByDecision' || selector === 'StoredInCasterByDecision') {
+    const allOwned = [...holder.buffs, ...holder.barriers, ...holder.items];
+    const host =
+      (staticId ? allOwned.find((e) => e.defId === staticId) : undefined) ??
+      (staticId ? state.activeFields.find((f) => f.defId === staticId) : undefined) ??
+      getElementList(state, holder, category)[0] ??
+      allOwned[0];
+    if (!host || host.storage.length === 0) return undefined;
+    const idx = Math.max(0, Math.min(host.storage.length - 1, (decision ?? 1) - 1));
+    return host.storage[idx]?.value;
+  }
+
+  if (selector === 'StoredInTarget' || selector === 'StoredInCaster') {
+    const list = getElementList(state, holder, category);
+    const allOwned = [...holder.buffs, ...holder.barriers, ...holder.items];
+    const host =
+      (staticId ? allOwned.find((e) => e.defId === staticId) : undefined) ??
+      (staticId ? state.activeFields.find((f) => f.defId === staticId) : undefined) ??
+      list[0] ??
+      allOwned[0];
+    return host?.storage[0]?.value;
+  }
+
   const list = getElementList(state, holder, category);
   if (list.length === 0) return undefined;
 
@@ -251,11 +276,6 @@ function resolveDynamicElementDefId(
     case 'ShortestOnTarget':
     case 'ShortestOnCaster':
       return [...list].sort((a, b) => a.duration - b.duration)[0].defId;
-    case 'StoredInTarget':
-    case 'StoredInCaster': {
-      const host = staticId ? list.find((e) => e.defId === staticId) : list[0];
-      return host?.storage[0]?.value;
-    }
     default:
       return staticId;
   }
@@ -296,7 +316,13 @@ function buildActionQueueItems(
 
       const actInstId = nextId(state, 'act');
       const speedMult = Math.max(1, fxCaster.status.Speed + 10);
-      const priority = Math.floor(actionDef.priority * speedMult * rng.rangeFloat(0.9, 1.1));
+      const baseActionPriority = actionDef.priorityFormula
+        ? evaluateFormula(state, actionDef.priorityFormula, undefined, 0, fxCaster, fxTarget, {
+            holderOverride: fxCaster,
+            decision,
+          })
+        : actionDef.priority;
+      const priority = Math.floor(baseActionPriority * speedMult * rng.rangeFloat(0.9, 1.1));
 
       const queuedEffects: QueuedEffect[] = [];
       for (const fxBase of eligible) {
@@ -316,6 +342,12 @@ function buildActionQueueItems(
 
         for (const c of fxCasters) {
           for (const t of fxTargets) {
+            const fxPriorityVal = fxBase.priorityFormula
+              ? evaluateFormula(state, fxBase.priorityFormula, undefined, 0, c, t, {
+                  holderOverride: c,
+                  decision,
+                })
+              : fxBase.priority;
             queuedEffects.push({
               instanceId: nextId(state, 'fx'),
               sourceName: actionDef.name || sourceName,
@@ -326,10 +358,11 @@ function buildActionQueueItems(
               actionType: actionDef.actionType,
               actionStyle: actionDef.actionStyle,
               actionAct: act,
+              decision,
               effect: fxBase,
               casterId: c.instanceId,
               targetId: t.instanceId,
-              priority: fxBase.absolutePriority ? fxBase.priority : priority + fxBase.priority,
+              priority: fxBase.absolutePriority ? fxPriorityVal : priority + fxPriorityVal,
               intensity: fxBase.intensity,
               failed: false,
               triggerChain: meta?.triggerChain,
@@ -352,6 +385,7 @@ function buildActionQueueItems(
         targetId: fxTarget.instanceId,
         priority,
         act,
+        decision,
         denied: false,
         ignoredProtections: [],
         effects: queuedEffects,
@@ -371,7 +405,12 @@ function evaluateFormula(
   triggerIntensity: number,
   triggerCaster?: BattleCharacter,
   triggerTarget?: BattleCharacter,
-  extra?: { triggerPriority?: number; triggerAccuracy?: number; holderOverride?: BattleCharacter }
+  extra?: {
+    triggerPriority?: number;
+    triggerAccuracy?: number;
+    holderOverride?: BattleCharacter;
+    decision?: number;
+  }
 ): number {
   if (formula.mode === 'flat') return formula.value;
 
@@ -384,6 +423,7 @@ function evaluateFormula(
       triggerIntensity,
       triggerPriority: extra?.triggerPriority,
       triggerAccuracy: extra?.triggerAccuracy,
+      decision: extra?.decision,
       triggerCaster,
       triggerTarget,
       holder,
@@ -624,27 +664,46 @@ function findElementInstanceById(
 }
 
 function evaluateEffectDefinitionFormula(state: BattleState, ev: QueuedEffect): void {
-  if (!ev.effect.intensityFormula || ev.intensityFrozen || ev.isFadingReversal) return;
+  if (ev.intensityFrozen || ev.isFadingReversal) return;
+  if (!ev.effect.intensityFormula && !ev.effect.durationFormula) return;
   const el = findElementInstanceById(state, ev.sourceElementInstanceId);
   const caster = state.characters[ev.casterId];
   const target = state.characters[ev.targetId];
   const snap = ev.triggerContextSnapshot;
   const trigCaster = (snap?.casterId ? state.characters[snap.casterId] : undefined) ?? caster;
   const trigTarget = (snap?.targetId ? state.characters[snap.targetId] : undefined) ?? target;
-  const computed = evaluateFormula(
-    state,
-    ev.effect.intensityFormula,
-    el,
-    snap?.intensity ?? 0,
-    trigCaster,
-    trigTarget,
-    {
-      triggerPriority: snap?.priority ?? ev.priority,
-      triggerAccuracy: snap?.accuracy ?? ev.effect.accuracy,
-      holderOverride: caster,
-    }
-  );
-  ev.intensity = computed;
+  const extra = {
+    triggerPriority: snap?.priority ?? ev.priority,
+    triggerAccuracy: snap?.accuracy ?? ev.effect.accuracy,
+    holderOverride: caster,
+    decision: ev.decision ?? snap?.decision,
+  };
+  if (ev.effect.intensityFormula) {
+    ev.intensity = evaluateFormula(
+      state,
+      ev.effect.intensityFormula,
+      el,
+      snap?.intensity ?? 0,
+      trigCaster,
+      trigTarget,
+      extra
+    );
+  }
+  if (ev.effect.durationFormula) {
+    const computedDur = Math.max(
+      0,
+      evaluateFormula(
+        state,
+        ev.effect.durationFormula,
+        el,
+        snap?.intensity ?? 0,
+        trigCaster,
+        trigTarget,
+        extra
+      )
+    );
+    ev.effect = { ...ev.effect, durationInTurns: computedDur };
+  }
   ev.intensityFrozen = true;
 }
 
@@ -854,7 +913,11 @@ function fireTriggers(tc: TurnContext, ctx: TriggerContext) {
                     ctx.intensity,
                     trigCaster,
                     trigTarget,
-                    { triggerPriority: trigPrio, triggerAccuracy: trigAcc }
+                    {
+                      triggerPriority: trigPrio,
+                      triggerAccuracy: trigAcc,
+                      decision: ctx.triggeringEffect?.decision ?? ctx.triggeringAction?.decision,
+                    }
                   )
                 : fxDef.intensity * el.charges;
 
@@ -1173,6 +1236,7 @@ function fireTriggers(tc: TurnContext, ctx: TriggerContext) {
                       targetId: ctx.targetId,
                       priority: ctx.triggeringEffect?.priority ?? ctx.triggeringAction?.priority,
                       accuracy: ctx.triggeringEffect?.effect.accuracy,
+                      decision: ctx.triggeringEffect?.decision ?? ctx.triggeringAction?.decision,
                     },
                   }
                 );
@@ -1779,6 +1843,7 @@ function resolveNextAction(tc: TurnContext) {
       actionType: act.actionType,
       actionStyle: act.actionStyle,
       actionAct: act.act,
+      decision: act.decision,
       effect: {
         id: 'fx_action_fail',
         type: 'Action',
@@ -1813,6 +1878,7 @@ function resolveNextAction(tc: TurnContext) {
       actionType: act.actionType,
       actionStyle: act.actionStyle,
       actionAct: act.act,
+      decision: act.decision,
       effect: {
         id: 'fx_action_ok',
         type: 'Action',
@@ -1837,6 +1903,9 @@ function resolveNextAction(tc: TurnContext) {
     });
 
     for (const child of act.effects) {
+      if (child.decision === undefined && act.decision !== undefined) {
+        child.decision = act.decision;
+      }
       if (!child.triggerChain && act.triggerChain) {
         child.triggerChain = act.triggerChain;
       }
@@ -1923,12 +1992,12 @@ function resolveNextEffect(tc: TurnContext) {
     return;
   }
 
-  const fx = ev.effect;
-  if (!target.alive && fx.type !== 'LifeState' && fx.type !== 'Variable') {
+  if (!target.alive && ev.effect.type !== 'LifeState' && ev.effect.type !== 'Variable') {
     return;
   }
 
   evaluateEffectDefinitionFormula(tc.state, ev);
+  const fx = ev.effect;
 
   switch (fx.type) {
     case 'Action': {
@@ -2231,7 +2300,8 @@ function resolveNextEffect(tc: TurnContext) {
         fx.entityId,
         category,
         caster,
-        target
+        target,
+        ev.decision ?? ev.triggerContextSnapshot?.decision
       );
       const def = findElementDef(tc.db, category, resolvedDefId);
 
@@ -2743,9 +2813,17 @@ export function submitTurn(
     if (ch.kind === 'Hero') {
       const skill = getHeroSkillForAct(ch, db);
       if (skill) {
-        const decision = skill.decisionBounds === 0 ? 0 : ch.decision || 1;
+        const resolvedDec = resolveRuntimeDecisionChoices(state, ch, aim, skill, db);
+        const decision = clampDecisionForSkill(ch.decision, resolvedDec);
+        ch.decision = decision;
         for (const actDef of skill.actions) {
-          if (actDef.decisionBound === 0 || actDef.decisionBound === decision) {
+          const matchesActDecision =
+            actDef.decisionBound === 0 ||
+            decision === 0 ||
+            (actDef.decisionBound > 0
+              ? actDef.decisionBound === decision
+              : decision > -actDef.decisionBound);
+          if (matchesActDecision) {
             tc.orderedActions.push(
               ...buildActionQueueItems(state, rng, actDef, ch, aim, decision, skill.name, skill.id, ch.act)
             );

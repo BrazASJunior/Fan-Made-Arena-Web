@@ -23,6 +23,7 @@ import type {
   Force,
   GameDatabase,
   Protection,
+  SkillDecisionConfig,
   StatusKey,
   TargetResolver,
 } from '../../types/game';
@@ -36,6 +37,7 @@ interface EffectBlockEditorProps {
   db: GameDatabase;
   contextMode: 'action' | 'element' | 'reaction';
   allowedClasses?: EffectClass[];
+  decisionConfig?: SkillDecisionConfig;
   onChange: (next: EffectDefinition) => void;
   onMove?: (dir: -1 | 1) => void;
   onDelete?: () => void;
@@ -76,6 +78,7 @@ export function EffectBlockEditor({
   db,
   contextMode,
   allowedClasses = ['Instant', 'Periodic', 'Modifier'],
+  decisionConfig,
   onChange,
   onMove,
   onDelete,
@@ -659,15 +662,83 @@ export function EffectBlockEditor({
               </div>
             )}
 
-            {effect.type !== 'Minion' && (
-              <QuickNumberInput
-                label="Extra Duration (turns)"
-                tooltip="Extra turns added on top of the Element's base Duration when applied by this effect (e.g. Metamorphosis sets +4 turns on Demonic Form)."
-                value={effect.durationInTurns ?? 0}
-                presets={getPresetsFromDb(db).duration}
-                onChange={(nextVal) => onChange({ ...effect, durationInTurns: nextVal })}
-              />
+            {(effect.elementSelector === 'StoredInCaster' ||
+              effect.elementSelector === 'StoredInTarget' ||
+              effect.elementSelector === 'StoredInCasterByDecision' ||
+              effect.elementSelector === 'StoredInTargetByDecision') && (
+              <div className="sm:col-span-2">
+                <div className="mb-1">
+                  <FieldLabel
+                    label="Storage Container Element (optional)"
+                    tooltip="Pick the specific Element whose stored entries will be read (leave blank for the first active container matching the selector)."
+                  />
+                </div>
+                <select
+                  value={effect.entityId ?? ''}
+                  onChange={(e) => onChange({ ...effect, entityId: e.target.value || undefined })}
+                  className="w-full rounded-lg border border-indigo-500/40 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                >
+                  <option value="">(First Active Container)</option>
+                  {[...db.buffs, ...db.barriers, ...db.items, ...db.fields].map((item) => (
+                    <option key={item.id} value={item.id}>
+                      [{item.category}] {item.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
             )}
+
+            {effect.type !== 'Minion' &&
+              (effect.durationFormula && contextMode !== 'reaction' ? (
+                <div className="space-y-1.5 sm:col-span-2 lg:col-span-4">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-fuchsia-300">
+                      Formula-Driven Extra Duration (turns)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onChange({ ...effect, durationFormula: undefined })}
+                      className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] text-slate-300 hover:bg-slate-800"
+                    >
+                      Switch to Flat Turns
+                    </button>
+                  </div>
+                  <ValueFormulaEditor
+                    value={effect.durationFormula}
+                    db={db}
+                    label="Extra Duration Formula"
+                    onChange={(f) => onChange({ ...effect, durationFormula: f })}
+                  />
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  <QuickNumberInput
+                    label="Extra Duration (turns)"
+                    tooltip="Extra turns added on top of the Element's base Duration when applied by this effect (e.g. Metamorphosis sets +4 turns on Demonic Form)."
+                    value={effect.durationInTurns ?? 0}
+                    presets={getPresetsFromDb(db).duration}
+                    onChange={(nextVal) => onChange({ ...effect, durationInTurns: nextVal })}
+                  />
+                  {contextMode !== 'reaction' && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onChange({
+                          ...effect,
+                          durationFormula: {
+                            mode: 'expr',
+                            expression: 'decision',
+                          },
+                        })
+                      }
+                      className="w-full rounded-lg border border-fuchsia-500/35 bg-fuchsia-500/10 px-2 py-1 text-[10px] font-semibold text-fuchsia-300 hover:bg-fuchsia-500/20"
+                      title="Use a Math Formula for Extra Duration (e.g. decision or element.stacks)"
+                    >
+                      fx Duration Formula
+                    </button>
+                  )}
+                </div>
+              ))}
           </>
         )}
 
@@ -719,6 +790,39 @@ export function EffectBlockEditor({
             >
               <option value="abs">Independent % (Roll Separately)</option>
               <option value="pool">Weighted Pool (Pick 1 From Group)</option>
+            </select>
+          </div>
+        )}
+
+        {/* Effect-Level Decision Filter (only in Action editor when Skill uses Decisions) */}
+        {contextMode === 'action' && decisionConfig && decisionConfig.mode !== 'none' && (
+          <div>
+            <div className="mb-1">
+              <FieldLabel
+                label="Decision Branch"
+                tooltip="Run this effect unconditionally (Always), or only when the player picks a specific Skill Decision."
+              />
+            </div>
+            <select
+              value={effect.decisionBound}
+              onChange={(e) => onChange({ ...effect, decisionBound: Number(e.target.value) })}
+              className="w-full rounded-lg border border-indigo-500/40 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+            >
+              <option value={0}>Always Runs (All Decisions)</option>
+              {decisionConfig.mode === 'choices'
+                ? (decisionConfig.options ?? []).map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      Only Choice #{opt.value}: {opt.label}
+                    </option>
+                  ))
+                : [1, 2, 3, 4, 5].map((d) => (
+                    <option key={d} value={d}>
+                      Only Decision == #{d}
+                    </option>
+                  ))}
+              {(decisionConfig.mode === 'number' || decisionConfig.mode === 'stored') && (
+                <option value={-1}>Only Decision &gt; 1</option>
+              )}
             </select>
           </div>
         )}
