@@ -200,6 +200,9 @@ export function estimateConditionLikelihood(
 ): { probability: number; reason: string } {
   const conf = cfg ?? getBalanceConfig(db);
   const floor = Math.max(0.05, Math.min(0.95, conf.nested.minConditionLikelihood));
+  if (cond.mode === 'expr') {
+    return { probability: 0.55, reason: 'dynamic formula comparison' };
+  }
   const allEffects = collectAllDatabaseEffects(db);
   const clampProb = (p: number) => Math.max(floor, Math.min(0.92, p));
 
@@ -340,9 +343,36 @@ export function evaluateTriggerRuleDetailed(
         const pct = react.intensityFormula.percent;
         const mult = react.intensityFormula.scaleByElementCharges ? 1.5 : 1;
         total += pct * 0.65 * mult + (react.intensityFormula.flatOffset ?? 0) * 2;
+      } else if (react.intensityFormula?.mode === 'expr') {
+        total += 26;
       } else {
         total += evaluateEffectBalance(fx, db, undefined, visited, { inElement: true }).score * 0.85;
       }
+    } else if (react.kind === 'mutateTriggering') {
+      const p = react.patch;
+      let pts = 0;
+      if (p.cancel) pts += 32;
+      if (p.type) pts += 38;
+      if (p.target) pts += 20;
+      if (p.caster) pts += 12;
+      if (p.intensityFormula) pts += 22;
+      if (p.ignoreProtection) pts += p.ignoreProtection === 'All' ? 35 : 14;
+      if (p.force || p.secondaryForce || p.operation || p.actionClass || p.accuracy !== undefined) {
+        pts += 12;
+      }
+      total += pts || 10;
+    } else if (react.kind === 'cloneTriggering') {
+      const p = react.patch;
+      let scale = 1.0;
+      if (p.intensityFormula?.mode === 'scaled' && p.intensityOperation === 'multiplyPercent') {
+        scale = Math.max(0.15, p.intensityFormula.percent / 100);
+      } else if (p.intensityFormula?.mode === 'flat' && p.intensityOperation === 'multiplyPercent') {
+        scale = Math.max(0.15, p.intensityFormula.value / 100);
+      }
+      const scope = p.target ? targetScopeMultiplier(p.target, cfg) : 1.0;
+      total += roundScore(34 * scale * scope);
+    } else if (react.kind === 'logAnnouncement') {
+      total += 0;
     } else if (react.kind === 'modifyEventIntensity') {
       total += 22;
     } else if (react.kind === 'ignoreProtection') {
@@ -357,6 +387,8 @@ export function evaluateTriggerRuleDetailed(
       total += 6;
     } else if (react.kind === 'setCharges') {
       total += 12;
+    } else if (react.kind === 'setVar') {
+      total += react.operation === 'reset' ? 0 : 12;
     }
   }
 
@@ -390,18 +422,36 @@ export function evaluateEffectBalance(
 ): BalanceReport {
   const cfg = getBalanceConfig(db);
   const w = cfg.raw;
+
+  if (fx.type === 'Variable') {
+    const pts = fx.varOperation === 'reset' ? 0 : 12;
+    return {
+      score: pts,
+      verdict: classifyVerdict(pts, cfg),
+      layer: 'raw',
+      breakdown: [{ label: `Meta Variable (${fx.varKey || 'counter'})`, points: pts }],
+    };
+  }
+
   let raw = 0;
   const op = fx.operation ?? 'Add';
+  const effIntensity = fx.intensityFormula
+    ? fx.intensityFormula.mode === 'flat'
+      ? fx.intensityFormula.value
+      : fx.intensityFormula.mode === 'scaled'
+      ? Math.max(10, Math.round(fx.intensityFormula.percent * 0.35))
+      : Math.max(15, fx.intensity || 15)
+    : fx.intensity;
 
   switch (fx.type) {
     case 'Damage': {
       const dual = fx.secondaryForce ? w.dualForceMultiplier : 1.0;
-      raw = Math.abs(fx.intensity) * w.damagePerPoint * dual;
+      raw = Math.abs(effIntensity) * w.damagePerPoint * dual;
       break;
     }
     case 'Heal': {
       const dual = fx.secondaryForce ? w.dualForceMultiplier : 1.0;
-      raw = Math.abs(fx.intensity) * w.healPerPoint * dual;
+      raw = Math.abs(effIntensity) * w.healPerPoint * dual;
       break;
     }
     case 'Denial': {
@@ -418,7 +468,7 @@ export function evaluateEffectBalance(
         : classWide
         ? w.denialClassWideMultiplier
         : 1.0;
-      raw = Math.abs(fx.intensity) * w.denialTurnWeight * mult;
+      raw = Math.abs(effIntensity) * w.denialTurnWeight * mult;
       break;
     }
     case 'Protection': {
@@ -437,24 +487,24 @@ export function evaluateEffectBalance(
         : classWide
         ? w.protectionClassWideMultiplier
         : 1.0;
-      raw = Math.abs(fx.intensity) * w.protectionTurnWeight * mult;
+      raw = Math.abs(effIntensity) * w.protectionTurnWeight * mult;
       break;
     }
     case 'Power':
     case 'Vulnerability': {
-      raw = Math.abs(fx.intensity) * w.powerVulnerabilityWeight * forceScopeFactor(fx.force, fx.secondaryForce);
+      raw = Math.abs(effIntensity) * w.powerVulnerabilityWeight * forceScopeFactor(fx.force, fx.secondaryForce);
       break;
     }
     case 'Bonus':
     case 'Resistance': {
-      raw = Math.abs(fx.intensity) * w.bonusResistanceWeight * forceScopeFactor(fx.force, fx.secondaryForce);
+      raw = Math.abs(effIntensity) * w.bonusResistanceWeight * forceScopeFactor(fx.force, fx.secondaryForce);
       break;
     }
     case 'Status': {
-      if (fx.statusKey === 'Speed') raw = Math.abs(fx.intensity) * w.statusSpeedWeight;
-      else if (fx.statusKey === 'Current_Life') raw = Math.abs(fx.intensity) * w.statusCurrentLifeWeight;
-      else if (fx.statusKey === 'Minimum_Life') raw = Math.abs(fx.intensity) * w.statusMinLifeWeight;
-      else raw = Math.abs(fx.intensity) * w.statusMaxLifeWeight;
+      if (fx.statusKey === 'Speed') raw = Math.abs(effIntensity) * w.statusSpeedWeight;
+      else if (fx.statusKey === 'Current_Life') raw = Math.abs(effIntensity) * w.statusCurrentLifeWeight;
+      else if (fx.statusKey === 'Minimum_Life') raw = Math.abs(effIntensity) * w.statusMinLifeWeight;
+      else raw = Math.abs(effIntensity) * w.statusMaxLifeWeight;
       break;
     }
     case 'Buff':
@@ -470,7 +520,7 @@ export function evaluateEffectBalance(
           ? db.items
           : db.fields;
       const el = fx.entityId ? pool.find((x) => x.id === fx.entityId) : undefined;
-      const stacks = Math.max(1, fx.intensity);
+      const stacks = Math.max(1, effIntensity);
       if (fx.type === 'Barrier') {
         const baseShield = stacks * w.barrierPerCharge;
         const extra =

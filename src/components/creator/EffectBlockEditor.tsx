@@ -27,6 +27,7 @@ import type {
   TargetResolver,
 } from '../../types/game';
 import { FieldLabel, QuickNumberInput } from './QuickNumberInput';
+import { ValueFormulaEditor } from './ValueFormulaEditor';
 
 interface EffectBlockEditorProps {
   effect: EffectDefinition;
@@ -41,13 +42,14 @@ interface EffectBlockEditorProps {
   onCreateLinkedEntity?: (collection: EntityCollection, assignToEffect: (newId: string) => void) => void;
 }
 
-type CategoryGroup = 'basic' | 'element' | 'control' | 'force' | 'status';
+type CategoryGroup = 'basic' | 'element' | 'control' | 'force' | 'status' | 'meta';
 
 function getCategory(type: EffectType): CategoryGroup {
   if (type === 'Damage' || type === 'Heal') return 'basic';
   if (type === 'Buff' || type === 'Barrier' || type === 'Item' || type === 'Field' || type === 'Minion') return 'element';
   if (type === 'Denial' || type === 'Protection') return 'control';
   if (type === 'Status') return 'status';
+  if (type === 'Variable') return 'meta';
   return 'force';
 }
 
@@ -112,6 +114,14 @@ export function EffectBlockEditor({
         force: 'Slashing',
         intensity: effect.intensity || 1,
       });
+    } else if (cat === 'meta') {
+      onChange({
+        ...effect,
+        type: 'Variable',
+        varKey: effect.varKey || 'dmg',
+        varOperation: effect.varOperation || 'reset',
+        intensity: 0,
+      });
     } else {
       onChange({
         ...effect,
@@ -165,6 +175,7 @@ export function EffectBlockEditor({
               ['control', 'Control', 'Denial / Protection'],
               ['force', 'Force', 'Power / Bonus / Resistance / Vulnerability'],
               ['status', 'Status', 'Maximum / Current / Minimum Life / Speed'],
+              ['meta', 'Meta', 'Variable (Element Counter / Memory Reset & Mutate)'],
             ] as const
           ).map(([catKey, label, tip]) => (
             <button
@@ -287,6 +298,7 @@ export function EffectBlockEditor({
               </>
             )}
             {category === 'status' && <option value="Status">Status (Life / Speed)</option>}
+            {category === 'meta' && <option value="Variable">Variable (Element Memory)</option>}
           </select>
         </div>
 
@@ -318,7 +330,7 @@ export function EffectBlockEditor({
         )}
 
         {/* Contextual Glossary Operation */}
-        {category !== 'basic' && (
+        {category !== 'basic' && category !== 'meta' && (
           <div>
             <div className="mb-1">
               <FieldLabel
@@ -340,26 +352,134 @@ export function EffectBlockEditor({
           </div>
         )}
 
-        {/* Intensity with 5-tier colored shortcut dots */}
-        <QuickNumberInput
-          label={
-            category === 'control'
-              ? 'Turns / Intensity'
-              : effect.type === 'Barrier'
-              ? 'Barrier HP / Charges'
-              : category === 'element'
-              ? 'Stacks / Charges'
-              : 'Intensity / Amount'
-          }
-          tooltip={
-            effect.type === 'Barrier'
-              ? 'Shield points added (absorbs damage before target HP). Use the 5 colored dots for standard tiers, ▲/▼ for ±10%, or (-) to invert.'
-              : 'Numeric strength, stacks, or turn count. Use the 5 colored dots for standard presets, ▲/▼ for ±10% of the active preset, or (-) to multiply by -1.'
-          }
-          value={effect.intensity}
-          presets={intensityPresets}
-          onChange={(nextVal) => onChange({ ...effect, intensity: nextVal })}
-        />
+        {/* Meta Variable Fields */}
+        {category === 'meta' && (
+          <>
+            <div>
+              <div className="mb-1">
+                <FieldLabel
+                  label="Variable Name"
+                  tooltip="Named memory slot stored inside the Element instance (e.g. dmg). Reset with a Periodic Variable effect or increment via Trigger Rules."
+                />
+              </div>
+              <input
+                type="text"
+                value={effect.varKey ?? 'dmg'}
+                onChange={(e) => onChange({ ...effect, varKey: e.target.value })}
+                placeholder="dmg"
+                className="w-full rounded-lg border border-fuchsia-500/40 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white"
+              />
+            </div>
+            <div>
+              <div className="mb-1">
+                <FieldLabel
+                  label="Variable Op"
+                  tooltip="Reset clears the variable to 0 (ideal as a Periodic effect at end of turn). Set/Add/Subtract modify it by Intensity."
+                />
+              </div>
+              <select
+                value={effect.varOperation ?? 'reset'}
+                onChange={(e) =>
+                  onChange({
+                    ...effect,
+                    varOperation: e.target.value as 'set' | 'add' | 'subtract' | 'reset',
+                  })
+                }
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+              >
+                <option value="reset">Reset to 0 (Turn End / Periodic)</option>
+                <option value="set">Set Variable</option>
+                <option value="add">Add to Variable</option>
+                <option value="subtract">Subtract from Variable</option>
+              </select>
+            </div>
+            <div className="sm:col-span-2">
+              <div className="mb-1">
+                <FieldLabel
+                  label="Target Element (optional)"
+                  tooltip="Leave on (This Element) for Periodic effects inside a Buff/Barrier/Item/Field, or pick a specific Element to modify it on the Effect Target."
+                />
+              </div>
+              <select
+                value={effect.entityId ?? ''}
+                onChange={(e) => onChange({ ...effect, entityId: e.target.value || undefined })}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+              >
+                <option value="">(This Element — Periodic / Trigger Owner)</option>
+                {[...db.buffs, ...db.barriers, ...db.items, ...db.fields].map((el) => (
+                  <option key={el.id} value={el.id}>
+                    [{el.category}] {el.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </>
+        )}
+
+        {/* Intensity with 5-tier colored shortcut dots or Dynamic Formula */}
+        {!(category === 'meta' && (effect.varOperation ?? 'reset') === 'reset') &&
+          (effect.intensityFormula && contextMode !== 'reaction' ? (
+            <div className="space-y-1.5 sm:col-span-2 lg:col-span-4">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold text-fuchsia-300">
+                  Formula-Driven Intensity (Meta)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onChange({ ...effect, intensityFormula: undefined })}
+                  className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-medium text-slate-300 hover:bg-slate-800"
+                >
+                  Switch to Flat Number
+                </button>
+              </div>
+              <ValueFormulaEditor
+                value={effect.intensityFormula}
+                db={db}
+                label="Dynamic Intensity Formula"
+                onChange={(f) => onChange({ ...effect, intensityFormula: f })}
+              />
+            </div>
+          ) : (
+            <div className="space-y-1">
+              <QuickNumberInput
+                label={
+                  category === 'control'
+                    ? 'Turns / Intensity'
+                    : effect.type === 'Barrier'
+                    ? 'Barrier HP / Charges'
+                    : category === 'element'
+                    ? 'Stacks / Charges'
+                    : 'Intensity / Amount'
+                }
+                tooltip={
+                  effect.type === 'Barrier'
+                    ? 'Shield points added (absorbs damage before target HP). Use the 5 colored dots for standard tiers, ▲/▼ for ±10%, or (-) to invert.'
+                    : 'Numeric strength, stacks, or turn count. Use the 5 colored dots for standard presets, ▲/▼ for ±10% of the active preset, or (-) to multiply by -1.'
+                }
+                value={effect.intensity}
+                presets={intensityPresets}
+                onChange={(nextVal) => onChange({ ...effect, intensity: nextVal })}
+              />
+              {contextMode !== 'reaction' && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChange({
+                      ...effect,
+                      intensityFormula: {
+                        mode: 'expr',
+                        expression: String(effect.intensity || 10),
+                      },
+                    })
+                  }
+                  className="w-full rounded-lg border border-fuchsia-500/35 bg-fuchsia-500/10 px-2 py-1 text-[10px] font-semibold text-fuchsia-300 hover:bg-fuchsia-500/20"
+                  title="Switch to a dynamic math expression (e.g. 5 * countWithBuff(...) or 0.5 * sumVar(...))"
+                >
+                  fx Use Math Formula
+                </button>
+              )}
+            </div>
+          ))}
 
         {/* Force / Dual Force */}
         {(category === 'basic' || category === 'force') && (

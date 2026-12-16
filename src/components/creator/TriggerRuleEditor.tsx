@@ -1,13 +1,25 @@
 import { Plus, Sparkles, Trash2, Zap } from 'lucide-react';
 import { RichEntityText } from '../common/RichEntityText';
 import { describeTriggerRule } from '../../engine/describe';
-import { ALL_PROTECTIONS, TRIGGER_EVENT_SEMANTICS, TRIGGER_GROUPS } from '../../engine/taxonomy';
+import {
+  ALL_FORCES,
+  ALL_PROTECTIONS,
+  TARGET_RESOLVERS,
+  TRIGGER_EVENT_SEMANTICS,
+  TRIGGER_GROUPS,
+} from '../../engine/taxonomy';
 import type {
+  ActionClass,
   ConditionOperator,
   ConditionProperty,
+  DynamicValueBinding,
+  EffectType,
   EntityCollection,
+  Force,
   GameDatabase,
+  MetaEffectPatch,
   Protection,
+  TargetResolver,
   TriggerCondition,
   TriggerEvent,
   TriggerReaction,
@@ -44,13 +56,251 @@ function makeId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 }
 
+const PATCH_EFFECT_TYPES: EffectType[] = [
+  'Damage',
+  'Heal',
+  'Buff',
+  'Barrier',
+  'Item',
+  'Field',
+  'Minion',
+  'Denial',
+  'Protection',
+  'Power',
+  'Bonus',
+  'Resistance',
+  'Vulnerability',
+  'Status',
+];
+
+function MetaPatchFields({
+  mode,
+  patch,
+  db,
+  onChange,
+}: {
+  mode: 'mutate' | 'clone';
+  patch: MetaEffectPatch;
+  db: GameDatabase;
+  onChange: (next: MetaEffectPatch) => void;
+}) {
+  return (
+    <div className="space-y-3">
+      <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+        <div>
+          <label className="mb-1 block text-[11px] text-slate-400">Override Effect Type</label>
+          <select
+            value={patch.type ?? ''}
+            onChange={(e) =>
+              onChange({
+                ...patch,
+                type: e.target.value ? (e.target.value as EffectType) : undefined,
+              })
+            }
+            className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+          >
+            <option value="">(Keep original)</option>
+            {PATCH_EFFECT_TYPES.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="mb-1 block text-[11px] text-slate-400">Override Force</label>
+          <select
+            value={patch.force ?? ''}
+            onChange={(e) =>
+              onChange({
+                ...patch,
+                force: e.target.value ? (e.target.value as Force) : undefined,
+              })
+            }
+            className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+          >
+            <option value="">(Keep original)</option>
+            {ALL_FORCES.map((f) => (
+              <option key={f} value={f}>
+                {f}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="mb-1 block text-[11px] text-slate-400">
+            {mode === 'clone' ? 'Clone Target' : 'Redirect Target'}
+          </label>
+          <select
+            value={patch.target ?? ''}
+            onChange={(e) =>
+              onChange({
+                ...patch,
+                target: e.target.value ? (e.target.value as TargetResolver) : undefined,
+              })
+            }
+            className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+          >
+            <option value="">(Keep original)</option>
+            {TARGET_RESOLVERS.map((tr) => (
+              <option key={tr.value} value={tr.value}>
+                {tr.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="mb-1 block text-[11px] text-slate-400">Override Caster</label>
+          <select
+            value={patch.caster ?? ''}
+            onChange={(e) =>
+              onChange({
+                ...patch,
+                caster: e.target.value ? (e.target.value as TargetResolver) : undefined,
+              })
+            }
+            className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+          >
+            <option value="">(Keep original)</option>
+            {TARGET_RESOLVERS.map((tr) => (
+              <option key={tr.value} value={tr.value}>
+                {tr.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      <div className="grid gap-2.5 sm:grid-cols-3">
+        <div>
+          <label className="mb-1 block text-[11px] text-slate-400">Intensity Override</label>
+          <select
+            value={patch.intensityFormula ? patch.intensityOperation ?? 'set' : ''}
+            onChange={(e) => {
+              const val = e.target.value;
+              if (!val) {
+                onChange({ ...patch, intensityFormula: undefined, intensityOperation: undefined });
+              } else {
+                onChange({
+                  ...patch,
+                  intensityOperation: val as 'add' | 'multiplyPercent' | 'set',
+                  intensityFormula: patch.intensityFormula ?? {
+                    mode: 'flat',
+                    value: val === 'multiplyPercent' ? 50 : 10,
+                  },
+                });
+              }
+            }}
+            className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+          >
+            <option value="">(Keep original)</option>
+            <option value="multiplyPercent">Scale by %</option>
+            <option value="add">Add / Subtract Formula</option>
+            <option value="set">Overwrite To Formula</option>
+          </select>
+        </div>
+
+        <div>
+          <label className="mb-1 block text-[11px] text-slate-400">Priority Offset</label>
+          <input
+            type="number"
+            value={patch.priorityDelta ?? 0}
+            onChange={(e) => {
+              const n = Number(e.target.value) || 0;
+              onChange({ ...patch, priorityDelta: n === 0 ? undefined : n });
+            }}
+            className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+          />
+        </div>
+
+        {mode === 'mutate' ? (
+          <div>
+            <label className="mb-1 block text-[11px] text-slate-400">Action Class / Cancel</label>
+            <div className="flex items-center gap-2">
+              <select
+                value={patch.actionClass ?? ''}
+                onChange={(e) =>
+                  onChange({
+                    ...patch,
+                    actionClass: e.target.value ? (e.target.value as ActionClass) : undefined,
+                  })
+                }
+                className="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-white"
+              >
+                <option value="">(Keep Class)</option>
+                <option value="Attack">Attack</option>
+                <option value="Technique">Technique</option>
+                <option value="Ability">Ability</option>
+              </select>
+              <label className="flex items-center gap-1 text-xs text-rose-300">
+                <input
+                  type="checkbox"
+                  checked={Boolean(patch.cancel)}
+                  onChange={(e) => onChange({ ...patch, cancel: e.target.checked || undefined })}
+                  className="rounded border-slate-600 bg-slate-900 text-rose-500"
+                />
+                Cancel
+              </label>
+            </div>
+          </div>
+        ) : (
+          <div>
+            <label className="mb-1 block text-[11px] text-slate-400">Accuracy % Override</label>
+            <input
+              type="number"
+              min={1}
+              max={100}
+              placeholder="(Keep)"
+              value={patch.accuracy ?? ''}
+              onChange={(e) =>
+                onChange({
+                  ...patch,
+                  accuracy: e.target.value === '' ? undefined : Number(e.target.value),
+                })
+              }
+              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+            />
+          </div>
+        )}
+      </div>
+
+      {patch.intensityFormula && (
+        <ValueFormulaEditor
+          label="Override Intensity Formula"
+          value={patch.intensityFormula}
+          db={db}
+          onChange={(f) => onChange({ ...patch, intensityFormula: f })}
+        />
+      )}
+    </div>
+  );
+}
+
 export function TriggerRuleEditor({
   triggers,
   db,
   onChange,
   onCreateLinkedEntity,
 }: TriggerRuleEditorProps) {
-  const addRecipe = (preset: 'lifesteal' | 'thorns' | 'maxhp_heal' | 'stack_on_dmg' | 'ignore_prot' | 'boost_dmg') => {
+  const addRecipe = (
+    preset:
+      | 'lifesteal'
+      | 'thorns'
+      | 'maxhp_heal'
+      | 'stack_on_dmg'
+      | 'ignore_prot'
+      | 'boost_dmg'
+      | 'reflect_50'
+      | 'fire_to_heal'
+      | 'echo_foe'
+      | 'copy_dispelled'
+      | 'missing_hp_exec'
+      | 'track_turn_dmg'
+      | 'melee_retribution'
+  ) => {
     let rule: TriggerRule;
     if (preset === 'lifesteal') {
       rule = {
@@ -148,7 +398,7 @@ export function TriggerRuleEditor({
         conditions: [],
         reactions: [{ kind: 'ignoreProtection', protection: 'Hiding' }],
       };
-    } else {
+    } else if (preset === 'boost_dmg') {
       rule = {
         id: makeId('trig'),
         label: 'Empower Incoming/Outgoing Action',
@@ -159,6 +409,144 @@ export function TriggerRuleEditor({
             kind: 'modifyEventIntensity',
             operation: 'multiplyPercent',
             formula: { mode: 'flat', value: 150 },
+          },
+        ],
+      };
+    } else if (preset === 'reflect_50') {
+      rule = {
+        id: makeId('trig'),
+        label: 'Reflect 50% Life Damage',
+        event: 'TakingLifeDamage',
+        conditions: [],
+        reactions: [
+          {
+            kind: 'cloneTriggering',
+            patch: {
+              caster: 'Self',
+              target: 'TriggerCaster',
+              intensityOperation: 'multiplyPercent',
+              intensityFormula: { mode: 'flat', value: 50 },
+            },
+          },
+        ],
+      };
+    } else if (preset === 'fire_to_heal') {
+      rule = {
+        id: makeId('trig'),
+        label: 'Absorb Fire Damage as Organic Heal',
+        event: 'TakingLifeDamage',
+        conditions: [{ id: makeId('cond'), property: 'EffectForce', operator: '==', value: 'Fire' }],
+        reactions: [
+          {
+            kind: 'mutateTriggering',
+            patch: { type: 'Heal', force: 'Organic' },
+          },
+        ],
+      };
+    } else if (preset === 'echo_foe') {
+      rule = {
+        id: makeId('trig'),
+        label: 'Echo Effect onto Another Enemy (50%)',
+        event: 'DealingLifeDamage',
+        conditions: [],
+        reactions: [
+          {
+            kind: 'cloneTriggering',
+            patch: {
+              target: 'RandomFoe',
+              intensityOperation: 'multiplyPercent',
+              intensityFormula: { mode: 'flat', value: 50 },
+            },
+          },
+        ],
+      };
+    } else if (preset === 'copy_dispelled') {
+      rule = {
+        id: makeId('trig'),
+        label: 'Copy Dispelled Buff',
+        event: 'Dispelling',
+        conditions: [],
+        reactions: [
+          {
+            kind: 'dispatchEffect',
+            dynamicBindings: { entityId: 'FromLastModified' },
+            effect: {
+              ...createBlankEffect(0),
+              type: 'Buff',
+              operation: 'Add',
+              elementSelector: 'Static',
+              caster: 'Self',
+              target: 'Self',
+              intensity: 1,
+            },
+          },
+        ],
+      };
+    } else if (preset === 'missing_hp_exec') {
+      rule = {
+        id: makeId('trig'),
+        label: 'Missing HP Execute Scaling',
+        event: 'DealingLifeDamage',
+        conditions: [],
+        reactions: [
+          {
+            kind: 'mutateTriggering',
+            patch: {
+              intensityOperation: 'add',
+              intensityFormula: { mode: 'expr', expression: 'floor(target.missingHp * 0.25)' },
+            },
+          },
+        ],
+      };
+    } else if (preset === 'track_turn_dmg') {
+      rule = {
+        id: makeId('trig'),
+        label: 'Track Damage Dealt This Turn (Add Periodic Meta Variable Reset)',
+        event: 'DealingLifeDamage',
+        conditions: [],
+        reactions: [
+          {
+            kind: 'setVar',
+            varKey: 'dmg',
+            operation: 'add',
+            formula: { mode: 'expr', expression: 'trigger.intensity' },
+          },
+        ],
+      };
+    } else {
+      rule = {
+        id: makeId('trig'),
+        label: 'Melee Retribution Counter-Attack',
+        event: 'BeingTargeted',
+        conditions: [
+          { id: makeId('cond'), property: 'ActionClass', operator: '==', value: 'Attack' },
+          { id: makeId('cond'), property: 'ActionStyle', operator: '==', value: 'Melee' },
+        ],
+        reactions: [
+          {
+            kind: 'generateAction',
+            casterTarget: 'Holder',
+            aimTarget: 'TriggerCaster',
+            action: {
+              id: makeId('act'),
+              name: 'Melee Retribution',
+              icon: './assets/images/Empty.png',
+              priority: 200,
+              actionClass: 'Attack',
+              actionType: 'Armed',
+              actionStyle: 'Melee',
+              caster: 'Self',
+              target: 'Aim',
+              decisionBound: 0,
+              effects: [
+                {
+                  ...createBlankEffect(0),
+                  type: 'Damage',
+                  force: 'Slashing',
+                  intensity: 10,
+                },
+              ],
+            },
           },
         ],
       };
@@ -211,6 +599,13 @@ export function TriggerRuleEditor({
             ['stack_on_dmg', '+ Stack Buff on Damage'],
             ['ignore_prot', '+ Ignore Protection'],
             ['boost_dmg', '+ Empower Action (+50%)'],
+            ['reflect_50', '+ Reflect Damage (50%)'],
+            ['fire_to_heal', '+ Convert Fire -> Heal'],
+            ['echo_foe', '+ Echo onto Random Foe'],
+            ['copy_dispelled', '+ Copy Dispelled Buff'],
+            ['missing_hp_exec', '+ Missing HP Execute'],
+            ['track_turn_dmg', '+ Track Turn Damage (Var)'],
+            ['melee_retribution', '+ Melee Retribution Action'],
           ].map(([key, label]) => (
             <button
               key={key}
@@ -340,57 +735,151 @@ export function TriggerRuleEditor({
                 <div className="space-y-2">
                   {rule.conditions.map((cond, cIdx) => (
                     <div key={cond.id} className="flex flex-wrap items-center gap-2">
-                      <select
-                        value={cond.property}
-                        onChange={(e) => {
-                          const copy = [...triggers];
-                          const conds = [...rule.conditions];
-                          conds[cIdx] = { ...cond, property: e.target.value as ConditionProperty };
-                          copy[rIdx] = { ...rule, conditions: conds };
-                          onChange(copy);
-                        }}
-                        className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white"
-                      >
-                        {CONDITION_PROPERTIES.map((cp) => (
-                          <option key={cp.value} value={cp.value}>
-                            {cp.label}
-                          </option>
-                        ))}
-                      </select>
-                      <select
-                        value={cond.operator}
-                        onChange={(e) => {
-                          const copy = [...triggers];
-                          const conds = [...rule.conditions];
-                          conds[cIdx] = { ...cond, operator: e.target.value as ConditionOperator };
-                          copy[rIdx] = { ...rule, conditions: conds };
-                          onChange(copy);
-                        }}
-                        className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white"
-                      >
-                        <option value="==">==</option>
-                        <option value="!=">!=</option>
-                        <option value=">">&gt;</option>
-                        <option value=">=">&gt;=</option>
-                        <option value="<">&lt;</option>
-                        <option value="<=">&lt;=</option>
-                      </select>
-                      <input
-                        type="text"
-                        value={String(cond.value)}
-                        onChange={(e) => {
-                          const raw = e.target.value;
-                          const parsed =
-                            raw === 'true' ? true : raw === 'false' ? false : !Number.isNaN(Number(raw)) && raw.trim() !== '' ? Number(raw) : raw;
-                          const copy = [...triggers];
-                          const conds = [...rule.conditions];
-                          conds[cIdx] = { ...cond, value: parsed };
-                          copy[rIdx] = { ...rule, conditions: conds };
-                          onChange(copy);
-                        }}
-                        className="min-w-[140px] flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-white"
-                        placeholder="Value (e.g. Maximum_Life, 0, Fire)"
-                      />
+                      <div className="flex rounded-lg border border-slate-700 bg-slate-900 p-0.5 text-[10px]">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const copy = [...triggers];
+                            const conds = [...rule.conditions];
+                            conds[cIdx] = { ...cond, mode: 'property' };
+                            copy[rIdx] = { ...rule, conditions: conds };
+                            onChange(copy);
+                          }}
+                          className={`rounded px-1.5 py-0.5 font-semibold ${
+                            (cond.mode ?? 'property') === 'property'
+                              ? 'bg-sky-600 text-white'
+                              : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          Property
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const copy = [...triggers];
+                            const conds = [...rule.conditions];
+                            conds[cIdx] = {
+                              ...cond,
+                              mode: 'expr',
+                              leftExpr: cond.leftExpr ?? 'caster.hp',
+                              rightExpr: cond.rightExpr ?? 'target.hp',
+                              operator: cond.operator === '==' ? '<' : cond.operator,
+                            };
+                            copy[rIdx] = { ...rule, conditions: conds };
+                            onChange(copy);
+                          }}
+                          className={`rounded px-1.5 py-0.5 font-semibold ${
+                            cond.mode === 'expr'
+                              ? 'bg-fuchsia-600 text-white'
+                              : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          Formula
+                        </button>
+                      </div>
+
+                      {cond.mode === 'expr' ? (
+                        <>
+                          <input
+                            type="text"
+                            value={cond.leftExpr ?? ''}
+                            onChange={(e) => {
+                              const copy = [...triggers];
+                              const conds = [...rule.conditions];
+                              conds[cIdx] = { ...cond, leftExpr: e.target.value };
+                              copy[rIdx] = { ...rule, conditions: conds };
+                              onChange(copy);
+                            }}
+                            placeholder="Left expr (e.g. caster.hp)"
+                            className="min-w-[120px] flex-1 rounded-lg border border-fuchsia-500/40 bg-slate-900 px-2.5 py-1 font-mono text-xs text-white"
+                          />
+                          <select
+                            value={cond.operator}
+                            onChange={(e) => {
+                              const copy = [...triggers];
+                              const conds = [...rule.conditions];
+                              conds[cIdx] = { ...cond, operator: e.target.value as ConditionOperator };
+                              copy[rIdx] = { ...rule, conditions: conds };
+                              onChange(copy);
+                            }}
+                            className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white"
+                          >
+                            <option value="==">==</option>
+                            <option value="!=">!=</option>
+                            <option value=">">&gt;</option>
+                            <option value=">=">&gt;=</option>
+                            <option value="<">&lt;</option>
+                            <option value="<=">&lt;=</option>
+                          </select>
+                          <input
+                            type="text"
+                            value={cond.rightExpr ?? ''}
+                            onChange={(e) => {
+                              const copy = [...triggers];
+                              const conds = [...rule.conditions];
+                              conds[cIdx] = { ...cond, rightExpr: e.target.value };
+                              copy[rIdx] = { ...rule, conditions: conds };
+                              onChange(copy);
+                            }}
+                            placeholder="Right expr (e.g. target.hp)"
+                            className="min-w-[120px] flex-1 rounded-lg border border-fuchsia-500/40 bg-slate-900 px-2.5 py-1 font-mono text-xs text-white"
+                          />
+                        </>
+                      ) : (
+                        <>
+                          <select
+                            value={cond.property}
+                            onChange={(e) => {
+                              const copy = [...triggers];
+                              const conds = [...rule.conditions];
+                              conds[cIdx] = { ...cond, property: e.target.value as ConditionProperty };
+                              copy[rIdx] = { ...rule, conditions: conds };
+                              onChange(copy);
+                            }}
+                            className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white"
+                          >
+                            {CONDITION_PROPERTIES.map((cp) => (
+                              <option key={cp.value} value={cp.value}>
+                                {cp.label}
+                              </option>
+                            ))}
+                          </select>
+                          <select
+                            value={cond.operator}
+                            onChange={(e) => {
+                              const copy = [...triggers];
+                              const conds = [...rule.conditions];
+                              conds[cIdx] = { ...cond, operator: e.target.value as ConditionOperator };
+                              copy[rIdx] = { ...rule, conditions: conds };
+                              onChange(copy);
+                            }}
+                            className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white"
+                          >
+                            <option value="==">==</option>
+                            <option value="!=">!=</option>
+                            <option value=">">&gt;</option>
+                            <option value=">=">&gt;=</option>
+                            <option value="<">&lt;</option>
+                            <option value="<=">&lt;=</option>
+                          </select>
+                          <input
+                            type="text"
+                            value={String(cond.value)}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              const parsed =
+                                raw === 'true' ? true : raw === 'false' ? false : !Number.isNaN(Number(raw)) && raw.trim() !== '' ? Number(raw) : raw;
+                              const copy = [...triggers];
+                              const conds = [...rule.conditions];
+                              conds[cIdx] = { ...cond, value: parsed };
+                              copy[rIdx] = { ...rule, conditions: conds };
+                              onChange(copy);
+                            }}
+                            className="min-w-[140px] flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-white"
+                            placeholder="Value (e.g. Maximum_Life, 0, Fire)"
+                          />
+                        </>
+                      )}
                       <button
                         type="button"
                         onClick={() => {
@@ -543,6 +1032,56 @@ export function TriggerRuleEditor({
                     type="button"
                     onClick={() => {
                       const nextReact: TriggerReaction = {
+                        kind: 'mutateTriggering',
+                        patch: { intensityOperation: 'multiplyPercent', intensityFormula: { mode: 'flat', value: 150 } },
+                      };
+                      const copy = [...triggers];
+                      copy[rIdx] = { ...rule, reactions: [...rule.reactions, nextReact] };
+                      onChange(copy);
+                    }}
+                    className="rounded bg-fuchsia-500/20 px-2.5 py-1 text-[11px] font-medium text-fuchsia-300 hover:bg-fuchsia-500/30"
+                  >
+                    + Modify Triggering
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextReact: TriggerReaction = {
+                        kind: 'cloneTriggering',
+                        patch: {
+                          caster: 'Self',
+                          target: 'TriggerCaster',
+                          intensityOperation: 'multiplyPercent',
+                          intensityFormula: { mode: 'flat', value: 50 },
+                        },
+                      };
+                      const copy = [...triggers];
+                      copy[rIdx] = { ...rule, reactions: [...rule.reactions, nextReact] };
+                      onChange(copy);
+                    }}
+                    className="rounded bg-cyan-500/20 px-2.5 py-1 text-[11px] font-medium text-cyan-300 hover:bg-cyan-500/30"
+                  >
+                    + Clone &amp; Re-cast
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextReact: TriggerReaction = {
+                        kind: 'logAnnouncement',
+                        message: '{caster} triggered {element} on {target} ({value})!',
+                      };
+                      const copy = [...triggers];
+                      copy[rIdx] = { ...rule, reactions: [...rule.reactions, nextReact] };
+                      onChange(copy);
+                    }}
+                    className="rounded bg-slate-700/80 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-600"
+                  >
+                    + Narrate Log
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextReact: TriggerReaction = {
                         kind: 'setCharges',
                         operation: 'add',
                         formula: { mode: 'flat', value: 1 },
@@ -554,6 +1093,23 @@ export function TriggerRuleEditor({
                     className="rounded bg-orange-500/20 px-2.5 py-1 text-[11px] font-medium text-orange-300 hover:bg-orange-500/30"
                   >
                     + Set Stacks
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextReact: TriggerReaction = {
+                        kind: 'setVar',
+                        varKey: 'dmg',
+                        operation: 'add',
+                        formula: { mode: 'expr', expression: 'trigger.intensity' },
+                      };
+                      const copy = [...triggers];
+                      copy[rIdx] = { ...rule, reactions: [...rule.reactions, nextReact] };
+                      onChange(copy);
+                    }}
+                    className="rounded bg-violet-500/20 px-2.5 py-1 text-[11px] font-medium text-violet-300 hover:bg-violet-500/30"
+                  >
+                    + Set Variable
                   </button>
                 </div>
               </div>
@@ -601,6 +1157,136 @@ export function TriggerRuleEditor({
                             effect: f.mode === 'flat' ? { ...react.effect, intensity: f.value } : react.effect,
                           })
                         }
+                      />
+                      <details className="rounded-lg border border-fuchsia-500/25 bg-fuchsia-950/10 px-3 py-2 text-xs">
+                        <summary className="cursor-pointer font-semibold text-fuchsia-300">
+                          Dynamic Meta Bindings (Optional — inherit fields from Trigger / Last Modified / Storage)
+                        </summary>
+                        <div className="mt-2.5 grid gap-2.5 sm:grid-cols-3">
+                          <div>
+                            <label className="mb-1 block text-[11px] text-slate-400">Element / Entity Binding</label>
+                            <select
+                              value={react.dynamicBindings?.entityId ?? ''}
+                              onChange={(e) =>
+                                updateReaction({
+                                  ...react,
+                                  dynamicBindings: {
+                                    ...react.dynamicBindings,
+                                    entityId: e.target.value ? (e.target.value as DynamicValueBinding) : undefined,
+                                  },
+                                })
+                              }
+                              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white"
+                            >
+                              <option value="">Static (above)</option>
+                              <option value="FromTrigger">From Triggering Effect</option>
+                              <option value="FromLastModified">Last Modified Element</option>
+                              <option value="FromStored">From Element Storage</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="mb-1 block text-[11px] text-slate-400">Force Binding</label>
+                            <select
+                              value={react.dynamicBindings?.force ?? ''}
+                              onChange={(e) =>
+                                updateReaction({
+                                  ...react,
+                                  dynamicBindings: {
+                                    ...react.dynamicBindings,
+                                    force: e.target.value === 'FromTrigger' ? 'FromTrigger' : undefined,
+                                  },
+                                })
+                              }
+                              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white"
+                            >
+                              <option value="">Static (above)</option>
+                              <option value="FromTrigger">Inherit Trigger Force</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="mb-1 block text-[11px] text-slate-400">Effect Type Binding</label>
+                            <select
+                              value={react.dynamicBindings?.type ?? ''}
+                              onChange={(e) =>
+                                updateReaction({
+                                  ...react,
+                                  dynamicBindings: {
+                                    ...react.dynamicBindings,
+                                    type: e.target.value === 'FromTrigger' ? 'FromTrigger' : undefined,
+                                  },
+                                })
+                              }
+                              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white"
+                            >
+                              <option value="">Static (above)</option>
+                              <option value="FromTrigger">Inherit Trigger Type</option>
+                            </select>
+                          </div>
+                        </div>
+                      </details>
+                    </div>
+                  );
+                }
+
+                if (react.kind === 'mutateTriggering') {
+                  return (
+                    <div key={kIdx} className="space-y-2.5 rounded-xl border border-fuchsia-500/40 bg-slate-950/60 p-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-fuchsia-300">
+                          Meta: Modify Triggering Effect / Action
+                        </span>
+                        <button type="button" onClick={removeReaction} className="text-xs text-rose-400 hover:underline">
+                          Remove
+                        </button>
+                      </div>
+                      <MetaPatchFields
+                        mode="mutate"
+                        patch={react.patch}
+                        db={db}
+                        onChange={(patch) => updateReaction({ ...react, patch })}
+                      />
+                    </div>
+                  );
+                }
+
+                if (react.kind === 'cloneTriggering') {
+                  return (
+                    <div key={kIdx} className="space-y-2.5 rounded-xl border border-cyan-500/40 bg-slate-950/60 p-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-cyan-300">
+                          Meta: Clone Triggering Effect &amp; Re-cast
+                        </span>
+                        <button type="button" onClick={removeReaction} className="text-xs text-rose-400 hover:underline">
+                          Remove
+                        </button>
+                      </div>
+                      <MetaPatchFields
+                        mode="clone"
+                        patch={react.patch}
+                        db={db}
+                        onChange={(patch) => updateReaction({ ...react, patch })}
+                      />
+                    </div>
+                  );
+                }
+
+                if (react.kind === 'logAnnouncement') {
+                  return (
+                    <div key={kIdx} className="space-y-2 rounded-xl border border-slate-600/60 bg-slate-950/60 p-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-slate-200">
+                          Battle Log Announcement
+                        </span>
+                        <button type="button" onClick={removeReaction} className="text-xs text-rose-400 hover:underline">
+                          Remove
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        value={react.message}
+                        onChange={(e) => updateReaction({ ...react, message: e.target.value })}
+                        placeholder="Tokens: {caster}, {target}, {value}, {element}"
+                        className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
                       />
                     </div>
                   );
@@ -783,7 +1469,11 @@ export function TriggerRuleEditor({
                             onChange={(e) =>
                               updateReaction({
                                 ...react,
-                                source: e.target.value as 'TriggerCaster' | 'TriggerTarget' | 'TriggerElementId',
+                                source: e.target.value as
+                                  | 'TriggerCaster'
+                                  | 'TriggerTarget'
+                                  | 'TriggerElementId'
+                                  | 'LastModifiedElement',
                               })
                             }
                             className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-white"
@@ -791,6 +1481,7 @@ export function TriggerRuleEditor({
                             <option value="TriggerTarget">Trigger Target</option>
                             <option value="TriggerCaster">Trigger Caster</option>
                             <option value="TriggerElementId">Trigger Element ID</option>
+                            <option value="LastModifiedElement">Last Modified Element</option>
                           </select>
                         )}
                       </div>
@@ -825,6 +1516,63 @@ export function TriggerRuleEditor({
                         db={db}
                         onChange={(f) => updateReaction({ ...react, formula: f })}
                       />
+                    </div>
+                  );
+                }
+
+                if (react.kind === 'setVar') {
+                  return (
+                    <div key={kIdx} className="space-y-2.5 rounded-xl border border-violet-500/40 bg-slate-950/60 p-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-violet-300">
+                          Meta: Element Memory Variable
+                        </span>
+                        <button type="button" onClick={removeReaction} className="text-xs text-rose-400 hover:underline">
+                          Remove
+                        </button>
+                      </div>
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        <div>
+                          <label className="mb-1 block text-[11px] text-slate-400">Variable Key</label>
+                          <input
+                            type="text"
+                            value={react.varKey}
+                            onChange={(e) => updateReaction({ ...react, varKey: e.target.value })}
+                            placeholder="dmg"
+                            className="w-full rounded-lg border border-violet-500/30 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[11px] text-slate-400">Operation</label>
+                          <select
+                            value={react.operation}
+                            onChange={(e) =>
+                              updateReaction({
+                                ...react,
+                                operation: e.target.value as 'set' | 'add' | 'subtract' | 'reset',
+                                formula:
+                                  e.target.value === 'reset'
+                                    ? undefined
+                                    : react.formula ?? { mode: 'expr', expression: 'trigger.intensity' },
+                              })
+                            }
+                            className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                          >
+                            <option value="add">Add to Variable</option>
+                            <option value="set">Set Variable To</option>
+                            <option value="subtract">Subtract from Variable</option>
+                            <option value="reset">Reset to 0</option>
+                          </select>
+                        </div>
+                      </div>
+                      {react.operation !== 'reset' && (
+                        <ValueFormulaEditor
+                          label="Variable Value Formula"
+                          value={react.formula ?? { mode: 'expr', expression: 'trigger.intensity' }}
+                          db={db}
+                          onChange={(f) => updateReaction({ ...react, formula: f })}
+                        />
+                      )}
                     </div>
                   );
                 }

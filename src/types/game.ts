@@ -130,7 +130,8 @@ export type EffectType =
   | 'Status'
   | 'LifeState'
   | 'Storage'
-  | 'Fading';
+  | 'Fading'
+  | 'Variable';
 
 export type EffectClass =
   | 'Instant'
@@ -279,6 +280,10 @@ export type ValueFormula =
       flatOffset?: number;
       scaleByElementCharges?: boolean;
       refEntityId?: string;
+    }
+  | {
+      mode: 'expr';
+      expression: string;
     };
 
 export type ConditionProperty =
@@ -306,10 +311,54 @@ export type ConditionOperator = '==' | '!=' | '>' | '>=' | '<' | '<=';
 
 export interface TriggerCondition {
   id: string;
+  mode?: 'property' | 'expr';
   property: ConditionProperty;
   operator: ConditionOperator;
   value: string | number | boolean;
   refEntityId?: string;
+  leftExpr?: string;
+  rightExpr?: string;
+}
+
+export type DynamicValueBinding = 'FromTrigger' | 'FromLastModified' | 'FromStored';
+
+export interface DynamicEffectBindings {
+  type?: 'FromTrigger';
+  operation?: 'FromTrigger';
+  force?: 'FromTrigger';
+  secondaryForce?: 'FromTrigger';
+  denial?: 'FromTrigger';
+  protection?: 'FromTrigger';
+  statusKey?: 'FromTrigger';
+  entityId?: DynamicValueBinding;
+  priorityFormula?: ValueFormula;
+  accuracyFormula?: ValueFormula;
+  durationFormula?: ValueFormula;
+}
+
+export interface MetaEffectPatch {
+  type?: EffectType;
+  operation?: ElementChanger;
+  force?: Force;
+  secondaryForce?: Force;
+  denial?: Denial;
+  protection?: Protection;
+  statusKey?: StatusKey;
+  entityId?: string;
+  entityBinding?: DynamicValueBinding;
+  caster?: TargetResolver;
+  target?: TargetResolver;
+  intensityOperation?: 'add' | 'multiplyPercent' | 'set';
+  intensityFormula?: ValueFormula;
+  accuracy?: number;
+  priorityDelta?: number;
+  durationInTurns?: number;
+  actionClass?: ActionClass;
+  actionType?: ActionType;
+  actionStyle?: ActionStyle;
+  ignoreProtection?: Protection | 'All';
+  cancel?: boolean;
+  failReason?: string;
 }
 
 export type TriggerReaction =
@@ -317,6 +366,19 @@ export type TriggerReaction =
       kind: 'dispatchEffect';
       effect: EffectDefinition;
       intensityFormula?: ValueFormula;
+      dynamicBindings?: DynamicEffectBindings;
+    }
+  | {
+      kind: 'mutateTriggering';
+      patch: MetaEffectPatch;
+    }
+  | {
+      kind: 'cloneTriggering';
+      patch: MetaEffectPatch;
+    }
+  | {
+      kind: 'logAnnouncement';
+      message: string;
     }
   | {
       kind: 'modifyEventIntensity';
@@ -344,12 +406,18 @@ export type TriggerReaction =
   | {
       kind: 'storageOp';
       op: 'add' | 'remove';
-      source: 'TriggerCaster' | 'TriggerTarget' | 'TriggerElementId';
+      source: 'TriggerCaster' | 'TriggerTarget' | 'TriggerElementId' | 'LastModifiedElement';
     }
   | {
       kind: 'setCharges';
       operation: 'add' | 'set';
       formula: ValueFormula;
+    }
+  | {
+      kind: 'setVar';
+      varKey: string;
+      operation: 'set' | 'add' | 'subtract' | 'reset';
+      formula?: ValueFormula;
     };
 
 export interface TriggerRule {
@@ -380,6 +448,9 @@ export interface EffectDefinition {
 
   // Payload
   intensity: number;
+  intensityFormula?: ValueFormula; // Optional dynamic formula evaluated at runtime (Skill/Action/Periodic/etc.)
+  varKey?: string; // Variable key when type === 'Variable'
+  varOperation?: 'set' | 'add' | 'subtract' | 'reset';
   operation?: ElementChanger; // Used by Bonus/Power/Resistance/Vulnerability/Denial/Protection/Status/Buff/Barrier/Item/Field/Minion
 
   // Force fields (Damage, Heal, Bonus, Power, Resistance, Vulnerability)
@@ -520,6 +591,7 @@ export interface ActiveElementInstance {
   holderId: string; // 'FIELD' for global fields
   priority: number;
   storage: Array<{ kind: 'character' | 'element' | 'entity'; value: string; label?: string }>;
+  vars?: Record<string, number>;
   appliedModifiers: Array<{
     effect: EffectDefinition;
     appliedIntensity: number;
@@ -574,6 +646,14 @@ export interface PlayerOrder {
   decision: number;
 }
 
+export interface TriggerContextSnapshot {
+  intensity: number;
+  casterId?: string;
+  targetId?: string;
+  priority?: number;
+  accuracy?: number;
+}
+
 export interface QueuedAction {
   instanceId: string;
   name: string;
@@ -591,6 +671,8 @@ export interface QueuedAction {
   failReason?: string;
   ignoredProtections: Array<Protection | 'All'>;
   effects: QueuedEffect[];
+  triggerChain?: string[];
+  triggerContextSnapshot?: TriggerContextSnapshot;
 }
 
 export interface QueuedEffect {
@@ -615,6 +697,11 @@ export interface QueuedEffect {
   isFadingReversal?: boolean;
   isFieldAnnouncement?: boolean;
   textOverride?: string;
+  metaDepth?: number;
+  triggerChain?: string[];
+  triggerContextSnapshot?: TriggerContextSnapshot;
+  intensityFrozen?: boolean;
+  transformed?: boolean;
 }
 
 export interface BattleStep {
@@ -660,4 +747,11 @@ export interface BattleState {
   deadIds: string[];
   activeFields: ActiveElementInstance[];
   log: BattleStep[];
+  lastModifiedElement?: {
+    defId: string;
+    category: ElementCategory;
+    name: string;
+    charges: number;
+    instanceId: string;
+  };
 }

@@ -3,11 +3,13 @@ import type {
   ActionDefinition,
   ActionStyle,
   ActionType,
+  DynamicEffectBindings,
   DynamicElementSelector,
   EffectDefinition,
   ElementChanger,
   ElementDef,
   GameDatabase,
+  MetaEffectPatch,
   SkillDef,
   TargetResolver,
   TraitDef,
@@ -37,6 +39,25 @@ function lookupEntityName(
   if (type === 'Field') return db.fields.find((b) => b.id === entityId)?.name ?? entityId;
   if (type === 'Minion') return db.minions.find((b) => b.id === entityId)?.name ?? entityId;
   return entityId;
+}
+
+function lookupAnyEntityName(db: GameDatabase, id: string): string | undefined {
+  return (
+    db.buffs.find((x) => x.id === id)?.name ??
+    db.barriers.find((x) => x.id === id)?.name ??
+    db.items.find((x) => x.id === id)?.name ??
+    db.fields.find((x) => x.id === id)?.name ??
+    db.heroes.find((x) => x.id === id)?.name ??
+    db.minions.find((x) => x.id === id)?.name
+  );
+}
+
+export function prettifyFormulaExpr(expr: string, db?: GameDatabase): string {
+  if (!db || !expr) return expr;
+  return expr.replace(/(['"])([a-zA-Z0-9_-]+)\1/g, (full, _q, id) => {
+    const name = lookupAnyEntityName(db, id);
+    return name ? `[${name}]` : full;
+  });
 }
 
 function capitalizeFirst(s: string): string {
@@ -177,9 +198,10 @@ function resolveCrossedTarget(
 export function describeFormula(
   formula: ValueFormula,
   db?: GameDatabase,
-  options?: { triggerReference?: boolean; triggerEvent?: TriggerEvent; useShortPronoun?: boolean }
+  options?: { triggerEvent?: TriggerEvent; useShortPronoun?: boolean; triggerReference?: boolean }
 ): string {
   if (formula.mode === 'flat') return `${formula.value}`;
+  if (formula.mode === 'expr') return prettifyFormulaExpr(formula.expression.trim(), db) || '0';
   const sourceLabel = (() => {
     switch (formula.source) {
       case 'TriggerIntensity':
@@ -307,6 +329,7 @@ export interface DescribeEffectOptions {
   triggerEvent?: TriggerEvent;
   useShortPronoun?: boolean;
   hasOwnerPerspective?: boolean;
+  dynamicBindings?: DynamicEffectBindings;
 }
 
 function resolveTriggerTargetPhrase(
@@ -331,14 +354,15 @@ export function describeEffect(
   formulaOverride?: ValueFormula,
   options?: DescribeEffectOptions
 ): string {
-  const amount = formulaOverride
-    ? describeFormula(formulaOverride, db, {
+  const effectiveFormula = formulaOverride ?? fx.intensityFormula;
+  const amount = effectiveFormula
+    ? describeFormula(effectiveFormula, db, {
         triggerEvent: options?.triggerEvent,
         useShortPronoun: options?.useShortPronoun,
         triggerReference: Boolean(options?.triggerEvent),
       })
     : `${fx.intensity}`;
-  const isScaledFormula = formulaOverride?.mode === 'scaled';
+  const isScaledFormula = effectiveFormula?.mode === 'scaled';
   const timing =
     fx.classification === 'Periodic'
       ? 'every turn'
@@ -356,9 +380,12 @@ export function describeEffect(
     ? resolveTriggerTargetPhrase(fx.target, options.triggerEvent, hasOwnerPerspective)
     : crossed.targetPhrase;
 
-  const forceStr = fx.secondaryForce
-    ? `${fx.force ?? 'Slashing'}+${fx.secondaryForce}`
-    : fx.force ?? 'Slashing';
+  const forceStr =
+    options?.dynamicBindings?.force === 'FromTrigger'
+      ? 'triggering'
+      : fx.secondaryForce
+      ? `${fx.force ?? 'Slashing'}+${fx.secondaryForce}`
+      : fx.force ?? 'Slashing';
 
   let core = '';
   switch (fx.type) {
@@ -378,7 +405,18 @@ export function describeEffect(
       const dur =
         fx.durationInTurns && fx.durationInTurns > 0 ? ` for +${fx.durationInTurns}t` : '';
 
-      if (fx.elementSelector && fx.elementSelector !== 'Static') {
+      const boundEntity = options?.dynamicBindings?.entityId;
+      if (boundEntity) {
+        const boundName =
+          boundEntity === 'FromLastModified'
+            ? 'the last modified element'
+            : boundEntity === 'FromStored'
+            ? 'the stored element'
+            : 'the triggering element';
+        const prep = op === 'Remove' || op === 'Steal' ? 'from' : 'on';
+        const qty = amount === '1' ? '' : `${amount}x `;
+        core = `${verb} ${qty}${boundName} ${prep} ${targetPhrase}${forEachSuffix}${dur}`;
+      } else if (fx.elementSelector && fx.elementSelector !== 'Static') {
         core = formatDynamicElementEffect(
           fx,
           op,
@@ -428,6 +466,22 @@ export function describeEffect(
         fx.statusKey ?? 'Maximum_Life'
       ).replace('_', ' ')} on ${targetPhrase}${forEachSuffix}`;
       break;
+    case 'Variable': {
+      const varKey = (fx.varKey || 'counter').trim() || 'counter';
+      const varOp = fx.varOperation ?? 'set';
+      const elName = fx.entityId ? lookupAnyEntityName(db, fx.entityId) ?? fx.entityId : '';
+      const elSuffix = elName ? ` on ${elName}` : '';
+      if (varOp === 'reset') {
+        core = `reset variable "${varKey}" to 0${elSuffix}`;
+      } else if (varOp === 'add') {
+        core = `add ${amount} to variable "${varKey}"${elSuffix}`;
+      } else if (varOp === 'subtract') {
+        core = `subtract ${amount} from variable "${varKey}"${elSuffix}`;
+      } else {
+        core = `set variable "${varKey}" to ${amount}${elSuffix}`;
+      }
+      break;
+    }
     default:
       core = `${fx.type} (${amount}) on ${targetPhrase}${forEachSuffix}`;
   }
@@ -452,6 +506,9 @@ export function describeEffect(
 }
 
 export function describeCondition(cond: TriggerCondition, db: GameDatabase): string {
+  if (cond.mode === 'expr') {
+    return `${cond.leftExpr || '0'} ${cond.operator} ${cond.rightExpr || '0'}`;
+  }
   let val = String(cond.value);
   if (
     cond.property === 'TargetHasBuff' ||
@@ -503,6 +560,60 @@ export function describeCondition(cond: TriggerCondition, db: GameDatabase): str
   }
 }
 
+function describeMetaPatch(
+  kind: 'mutate' | 'clone',
+  patch: MetaEffectPatch,
+  db: GameDatabase,
+  formatTarget: (t: TargetResolver | 'Holder') => string,
+  triggerEvent?: TriggerEvent,
+  useShortPronoun?: boolean
+): string {
+  const parts: string[] = [];
+  if (patch.cancel) {
+    parts.push(`cancel it${patch.failReason ? ` (${patch.failReason})` : ''}`);
+  }
+  if (patch.type) {
+    const fStr = patch.force ? ` (${patch.force})` : '';
+    parts.push(
+      kind === 'mutate' ? `transform it into ${patch.type}${fStr}` : `as ${patch.type}${fStr}`
+    );
+  } else if (patch.force) {
+    parts.push(`change its force to ${patch.force}`);
+  }
+  if (patch.target) {
+    parts.push(
+      kind === 'clone' ? `onto ${formatTarget(patch.target)}` : `redirect it to ${formatTarget(patch.target)}`
+    );
+  }
+  if (patch.caster) {
+    parts.push(`with caster ${formatTarget(patch.caster)}`);
+  }
+  if (patch.intensityFormula) {
+    const fText = describeFormula(patch.intensityFormula, db, {
+      triggerEvent,
+      useShortPronoun,
+      triggerReference: Boolean(triggerEvent),
+    });
+    const op = patch.intensityOperation ?? 'set';
+    if (op === 'multiplyPercent') {
+      const pctStr =
+        patch.intensityFormula.mode === 'flat' ? `${patch.intensityFormula.value}%` : fText;
+      parts.push(`at ${pctStr} of ${useShortPronoun ? 'it' : 'trigger value'}`);
+    } else if (op === 'add') {
+      parts.push(`add ${fText} to it`);
+    } else {
+      parts.push(`set value to ${fText}`);
+    }
+  }
+  if (patch.ignoreProtection) {
+    parts.push(`ignoring ${patch.ignoreProtection} protection`);
+  }
+  if (parts.length === 0) {
+    return kind === 'clone' ? 'clone the triggering effect' : 'modify the triggering event';
+  }
+  return kind === 'clone' ? `clone it ${parts.join(' ')}` : parts.join(', ');
+}
+
 export function describeReaction(
   reaction: TriggerReaction,
   db: GameDatabase,
@@ -526,7 +637,31 @@ export function describeReaction(
         lowercase: options?.lowercase,
         useShortPronoun: options?.useShortPronoun,
         hasOwnerPerspective,
+        dynamicBindings: reaction.dynamicBindings,
       });
+    case 'mutateTriggering':
+      out = describeMetaPatch(
+        'mutate',
+        reaction.patch,
+        db,
+        formatTarget,
+        triggerEvent,
+        options?.useShortPronoun
+      );
+      break;
+    case 'cloneTriggering':
+      out = describeMetaPatch(
+        'clone',
+        reaction.patch,
+        db,
+        formatTarget,
+        triggerEvent,
+        options?.useShortPronoun
+      );
+      break;
+    case 'logAnnouncement':
+      out = `announce "${reaction.message}"`;
+      break;
     case 'modifyEventIntensity':
       out = `${
         reaction.operation === 'multiplyPercent'
@@ -552,9 +687,12 @@ export function describeReaction(
     case 'generateAction':
       out = `queue extra action [${reaction.action.name}] on ${formatTarget(reaction.aimTarget)}`;
       break;
-    case 'storageOp':
-      out = `${reaction.op === 'add' ? 'store' : 'remove'} ${reaction.source} in element storage`;
+    case 'storageOp': {
+      const srcLabel =
+        reaction.source === 'LastModifiedElement' ? 'last modified element' : reaction.source;
+      out = `${reaction.op === 'add' ? 'store' : 'remove'} ${srcLabel} in element storage`;
       break;
+    }
     case 'setCharges':
       out = `${reaction.operation === 'add' ? 'add' : 'set'} element stacks to ${describeFormula(
         reaction.formula,
@@ -566,6 +704,24 @@ export function describeReaction(
         }
       )}`;
       break;
+    case 'setVar': {
+      const key = (reaction.varKey || 'counter').trim() || 'counter';
+      if (reaction.operation === 'reset') {
+        out = `reset variable "${key}" to 0`;
+      } else {
+        const fText = reaction.formula
+          ? describeFormula(reaction.formula, db, {
+              triggerEvent,
+              useShortPronoun: options?.useShortPronoun,
+              triggerReference: Boolean(triggerEvent),
+            })
+          : '0';
+        if (reaction.operation === 'add') out = `add ${fText} to variable "${key}"`;
+        else if (reaction.operation === 'subtract') out = `subtract ${fText} from variable "${key}"`;
+        else out = `set variable "${key}" to ${fText}`;
+      }
+      break;
+    }
   }
 
   return options?.lowercase ? out : capitalizeFirst(out);
@@ -615,6 +771,7 @@ function canFactorOrPool(effects: EffectDefinition[]): boolean {
       e.accuracy === 100 &&
       e.classification === first.classification &&
       (!e.elementSelector || e.elementSelector === 'Static') &&
+      !e.intensityFormula &&
       !e.durationInTurns
   );
 }

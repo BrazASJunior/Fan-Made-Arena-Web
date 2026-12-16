@@ -7,13 +7,16 @@ import type {
   BattleState,
   BattleStep,
   Denial,
+  DynamicEffectBindings,
   DynamicElementSelector,
+  EffectDefinition,
   ElementCategory,
   ElementChanger,
   ElementDef,
   Force,
   GameDatabase,
   HeroDef,
+  MetaEffectPatch,
   MinionDef,
   PlayerOrder,
   Protection,
@@ -24,9 +27,11 @@ import type {
   TeamSide,
   TraitDef,
   TriggerCondition,
+  TriggerContextSnapshot,
   TriggerEvent,
   ValueFormula,
 } from '../types/game';
+import { evaluateExpression } from './formulaExpr';
 import { createRng, type SeededRng } from './rng';
 import {
   ALL_DENIALS,
@@ -39,7 +44,7 @@ import {
   isPassiveTrigger,
 } from './taxonomy';
 
-const MAX_EVENTS_PER_TURN = 350;
+const MAX_EVENTS_PER_TURN = 500;
 
 function emptyForceRecord(): Record<AtomicForce, number> {
   const rec = {} as Record<AtomicForce, number>;
@@ -265,7 +270,8 @@ function buildActionQueueItems(
   decision: number,
   sourceName: string,
   sourceDefId: string,
-  act?: 'Q' | 'W' | 'E' | 'R'
+  act?: 'Q' | 'W' | 'E' | 'R',
+  meta?: { triggerChain?: string[]; triggerContextSnapshot?: TriggerContextSnapshot }
 ): QueuedAction[] {
   const results: QueuedAction[] = [];
   const resolvedCasters = resolveTargets(state, rng, actionDef.caster, caster, caster, aim);
@@ -326,6 +332,8 @@ function buildActionQueueItems(
               priority: fxBase.absolutePriority ? fxBase.priority : priority + fxBase.priority,
               intensity: fxBase.intensity,
               failed: false,
+              triggerChain: meta?.triggerChain,
+              triggerContextSnapshot: meta?.triggerContextSnapshot,
             });
           }
         }
@@ -347,6 +355,8 @@ function buildActionQueueItems(
         denied: false,
         ignoredProtections: [],
         effects: queuedEffects,
+        triggerChain: meta?.triggerChain,
+        triggerContextSnapshot: meta?.triggerContextSnapshot,
       });
     }
   }
@@ -357,21 +367,36 @@ function buildActionQueueItems(
 function evaluateFormula(
   state: BattleState,
   formula: ValueFormula,
-  element: ActiveElementInstance,
+  element: ActiveElementInstance | undefined,
   triggerIntensity: number,
   triggerCaster?: BattleCharacter,
-  triggerTarget?: BattleCharacter
+  triggerTarget?: BattleCharacter,
+  extra?: { triggerPriority?: number; triggerAccuracy?: number; holderOverride?: BattleCharacter }
 ): number {
   if (formula.mode === 'flat') return formula.value;
 
-  const holder = state.characters[element.holderId];
+  const holder =
+    (element ? state.characters[element.holderId] : undefined) ?? extra?.holderOverride;
+  if (formula.mode === 'expr') {
+    return evaluateExpression(formula.expression, {
+      state,
+      element,
+      triggerIntensity,
+      triggerPriority: extra?.triggerPriority,
+      triggerAccuracy: extra?.triggerAccuracy,
+      triggerCaster,
+      triggerTarget,
+      holder,
+    });
+  }
+
   let base = 0;
   switch (formula.source) {
     case 'TriggerIntensity':
       base = triggerIntensity;
       break;
     case 'ElementCharges':
-      base = element.charges;
+      base = element?.charges ?? 1;
       break;
     case 'CasterCurrentHP':
       base = triggerCaster?.status.Current_Life ?? 0;
@@ -395,13 +420,13 @@ function evaluateFormula(
       base = holder?.buffs.find((b) => b.defId === formula.refEntityId)?.charges ?? 0;
       break;
     case 'StoredCount':
-      base = element.storage.length;
+      base = element?.storage.length ?? 0;
       break;
   }
 
   let val = Math.floor((base * formula.percent) / 100) + (formula.flatOffset ?? 0);
   if (formula.scaleByElementCharges) {
-    val *= element.charges;
+    val *= element?.charges ?? 1;
   }
   return val;
 }
@@ -437,6 +462,7 @@ interface TriggerContext {
   casterId?: string;
   targetId?: string;
   intensity: number;
+  triggerChain?: string[];
 }
 
 function checkCondition(
@@ -450,6 +476,22 @@ function checkCondition(
   const holder = state.characters[element.holderId];
   const trigCaster = ctx.casterId ? state.characters[ctx.casterId] : undefined;
   const trigTarget = ctx.targetId ? state.characters[ctx.targetId] : undefined;
+
+  if (cond.mode === 'expr') {
+    const evalCtx = {
+      state,
+      element,
+      triggerIntensity: ctx.intensity,
+      triggerPriority: ctx.triggeringEffect?.priority ?? ctx.triggeringAction?.priority,
+      triggerAccuracy: ctx.triggeringEffect?.effect.accuracy,
+      triggerCaster: trigCaster,
+      triggerTarget: trigTarget,
+      holder,
+    };
+    const leftVal = evaluateExpression(cond.leftExpr ?? '0', evalCtx);
+    const rightVal = evaluateExpression(cond.rightExpr ?? '0', evalCtx);
+    return compareConditionValues(leftVal, cond.operator, rightVal);
+  }
 
   let actual: string | number | boolean = '';
   switch (cond.property) {
@@ -523,6 +565,7 @@ interface TurnContext {
   eventQueue: QueuedEffect[];
   steps: BattleStep[];
   eventsProcessed: number;
+  activeTriggerStack: string[];
 }
 
 function recordStep(
@@ -564,13 +607,211 @@ function getAllActiveElements(state: BattleState): ActiveElementInstance[] {
   return list;
 }
 
+function findElementInstanceById(
+  state: BattleState,
+  instanceId?: string
+): ActiveElementInstance | undefined {
+  if (!instanceId) return undefined;
+  for (const fld of state.activeFields) {
+    if (fld.instanceId === instanceId) return fld;
+  }
+  for (const ch of Object.values(state.characters)) {
+    for (const item of [...ch.buffs, ...ch.barriers, ...ch.items]) {
+      if (item.instanceId === instanceId) return item;
+    }
+  }
+  return undefined;
+}
+
+function evaluateEffectDefinitionFormula(state: BattleState, ev: QueuedEffect): void {
+  if (!ev.effect.intensityFormula || ev.intensityFrozen || ev.isFadingReversal) return;
+  const el = findElementInstanceById(state, ev.sourceElementInstanceId);
+  const caster = state.characters[ev.casterId];
+  const target = state.characters[ev.targetId];
+  const snap = ev.triggerContextSnapshot;
+  const trigCaster = (snap?.casterId ? state.characters[snap.casterId] : undefined) ?? caster;
+  const trigTarget = (snap?.targetId ? state.characters[snap.targetId] : undefined) ?? target;
+  const computed = evaluateFormula(
+    state,
+    ev.effect.intensityFormula,
+    el,
+    snap?.intensity ?? 0,
+    trigCaster,
+    trigTarget,
+    {
+      triggerPriority: snap?.priority ?? ev.priority,
+      triggerAccuracy: snap?.accuracy ?? ev.effect.accuracy,
+      holderOverride: caster,
+    }
+  );
+  ev.intensity = computed;
+  ev.intensityFrozen = true;
+}
+
+function resolveEntityBindingId(
+  state: BattleState,
+  el: ActiveElementInstance,
+  ctx: TriggerContext,
+  binding?: 'FromTrigger' | 'FromLastModified' | 'FromStored'
+): { entityId?: string; category?: ElementCategory } {
+  if (!binding) return {};
+  if (binding === 'FromTrigger') {
+    const trigFx = ctx.triggeringEffect?.effect;
+    if (trigFx?.entityId) {
+      const cat =
+        trigFx.type === 'Buff' || trigFx.type === 'Barrier' || trigFx.type === 'Item' || trigFx.type === 'Field'
+          ? (trigFx.type as ElementCategory)
+          : undefined;
+      return { entityId: trigFx.entityId, category: cat };
+    }
+    if (state.lastModifiedElement) {
+      return {
+        entityId: state.lastModifiedElement.defId,
+        category: state.lastModifiedElement.category,
+      };
+    }
+    return {};
+  }
+  if (binding === 'FromLastModified') {
+    return state.lastModifiedElement
+      ? {
+          entityId: state.lastModifiedElement.defId,
+          category: state.lastModifiedElement.category,
+        }
+      : {};
+  }
+  if (binding === 'FromStored') {
+    const entry = el.storage.find((s) => s.kind === 'entity' || s.kind === 'element');
+    return entry ? { entityId: entry.value } : {};
+  }
+  return {};
+}
+
+function applyDynamicBindings(
+  baseFx: EffectDefinition,
+  bindings: DynamicEffectBindings | undefined,
+  state: BattleState,
+  el: ActiveElementInstance,
+  ctx: TriggerContext,
+  trigCaster?: BattleCharacter,
+  trigTarget?: BattleCharacter
+): EffectDefinition {
+  if (!bindings) return baseFx;
+  const cloned = { ...baseFx };
+  const trigFx = ctx.triggeringEffect?.effect;
+
+  if (bindings.type === 'FromTrigger' && trigFx) cloned.type = trigFx.type;
+  if (bindings.operation === 'FromTrigger' && trigFx?.operation) cloned.operation = trigFx.operation;
+  if (bindings.force === 'FromTrigger' && trigFx?.force) cloned.force = trigFx.force;
+  if (bindings.secondaryForce === 'FromTrigger' && trigFx?.secondaryForce) {
+    cloned.secondaryForce = trigFx.secondaryForce;
+  }
+  if (bindings.denial === 'FromTrigger' && trigFx?.denial) cloned.denial = trigFx.denial;
+  if (bindings.protection === 'FromTrigger' && trigFx?.protection) cloned.protection = trigFx.protection;
+  if (bindings.statusKey === 'FromTrigger' && trigFx?.statusKey) cloned.statusKey = trigFx.statusKey;
+
+  if (bindings.entityId) {
+    const resolved = resolveEntityBindingId(state, el, ctx, bindings.entityId);
+    if (resolved.entityId) cloned.entityId = resolved.entityId;
+    if (bindings.entityId === 'FromLastModified' && resolved.category && !bindings.type) {
+      cloned.type = resolved.category;
+    }
+  }
+
+  const trigPrio = ctx.triggeringEffect?.priority ?? ctx.triggeringAction?.priority;
+  const trigAcc = ctx.triggeringEffect?.effect.accuracy;
+  if (bindings.priorityFormula) {
+    cloned.priority = evaluateFormula(state, bindings.priorityFormula, el, ctx.intensity, trigCaster, trigTarget, {
+      triggerPriority: trigPrio,
+      triggerAccuracy: trigAcc,
+    });
+  }
+  if (bindings.accuracyFormula) {
+    cloned.accuracy = Math.max(
+      0,
+      Math.min(
+        100,
+        evaluateFormula(state, bindings.accuracyFormula, el, ctx.intensity, trigCaster, trigTarget, {
+          triggerPriority: trigPrio,
+          triggerAccuracy: trigAcc,
+        })
+      )
+    );
+  }
+  if (bindings.durationFormula) {
+    cloned.durationInTurns = Math.max(
+      0,
+      evaluateFormula(state, bindings.durationFormula, el, ctx.intensity, trigCaster, trigTarget, {
+        triggerPriority: trigPrio,
+        triggerAccuracy: trigAcc,
+      })
+    );
+  }
+  return cloned;
+}
+
+function applyMetaPatchToEffectDef(
+  sourceFx: EffectDefinition,
+  patch: MetaEffectPatch,
+  state: BattleState,
+  el: ActiveElementInstance,
+  ctx: TriggerContext
+): EffectDefinition {
+  const next = { ...sourceFx };
+  if (patch.type !== undefined) next.type = patch.type;
+  if (patch.operation !== undefined) next.operation = patch.operation;
+  if (patch.force !== undefined) next.force = patch.force;
+  if (patch.secondaryForce !== undefined) next.secondaryForce = patch.secondaryForce;
+  if (patch.denial !== undefined) next.denial = patch.denial;
+  if (patch.protection !== undefined) next.protection = patch.protection;
+  if (patch.statusKey !== undefined) next.statusKey = patch.statusKey;
+  if (patch.accuracy !== undefined) next.accuracy = Math.max(0, Math.min(100, patch.accuracy));
+  if (patch.durationInTurns !== undefined) next.durationInTurns = patch.durationInTurns;
+  if (patch.entityBinding) {
+    const resolved = resolveEntityBindingId(state, el, ctx, patch.entityBinding);
+    if (resolved.entityId) next.entityId = resolved.entityId;
+  } else if (patch.entityId !== undefined) {
+    next.entityId = patch.entityId;
+  }
+  return next;
+}
+
+function computePatchedIntensity(
+  curIntensity: number,
+  patch: MetaEffectPatch,
+  state: BattleState,
+  el: ActiveElementInstance,
+  ctx: TriggerContext,
+  trigCaster?: BattleCharacter,
+  trigTarget?: BattleCharacter
+): number {
+  if (!patch.intensityFormula) return curIntensity;
+  const val = evaluateFormula(state, patch.intensityFormula, el, ctx.intensity, trigCaster, trigTarget, {
+    triggerPriority: ctx.triggeringEffect?.priority ?? ctx.triggeringAction?.priority,
+    triggerAccuracy: ctx.triggeringEffect?.effect.accuracy,
+  });
+  const op = patch.intensityOperation ?? 'set';
+  if (op === 'add') return curIntensity + val;
+  if (op === 'multiplyPercent') return Math.floor((curIntensity * val) / 100);
+  return val;
+}
+
 function fireTriggers(tc: TurnContext, ctx: TriggerContext) {
   const elements = getAllActiveElements(tc.state);
   const passive = isPassiveTrigger(ctx.event);
+  const baseChain =
+    ctx.triggerChain ??
+    ctx.triggeringEffect?.triggerChain ??
+    ctx.triggeringAction?.triggerChain ??
+    [];
 
   for (const el of elements) {
     for (const rule of el.triggers) {
       if (rule.event !== ctx.event) continue;
+
+      const ruleKey = `${el.instanceId}:${rule.id}`;
+      // Cycle guard: allow arbitrarily long trigger chains, break only if THIS rule already exists on the chain
+      if (baseChain.includes(ruleKey) || tc.activeTriggerStack.includes(ruleKey)) continue;
 
       if (ctx.event !== 'ActionGenerating' && el.holderId !== 'FIELD') {
         const ownerId = el.holderId;
@@ -581,193 +822,436 @@ function fireTriggers(tc: TurnContext, ctx: TriggerContext) {
       const allMet = rule.conditions.every((cond) => checkCondition(tc.state, cond, el, ctx));
       if (!allMet) continue;
 
+      const nextChain = [...baseChain, ruleKey];
       const trigCaster = ctx.casterId ? tc.state.characters[ctx.casterId] : undefined;
       const trigTarget = ctx.targetId ? tc.state.characters[ctx.targetId] : undefined;
       const holderChar =
         el.holderId !== 'FIELD' ? tc.state.characters[el.holderId] : trigCaster ?? trigTarget;
+      const storedChar =
+        el.storage[0]?.kind === 'character' ? tc.state.characters[el.storage[0].value] : undefined;
 
-      for (const reaction of rule.reactions) {
-        switch (reaction.kind) {
-          case 'dispatchEffect': {
-            const fxDef = reaction.effect;
-            const computedIntensity = reaction.intensityFormula
-              ? evaluateFormula(
-                  tc.state,
-                  reaction.intensityFormula,
-                  el,
-                  ctx.intensity,
-                  trigCaster,
-                  trigTarget
-                )
-              : fxDef.intensity * el.charges;
+      tc.activeTriggerStack.push(ruleKey);
+      try {
+        for (const reaction of rule.reactions) {
+          switch (reaction.kind) {
+            case 'dispatchEffect': {
+              const fxDef = applyDynamicBindings(
+                reaction.effect,
+                reaction.dynamicBindings,
+                tc.state,
+                el,
+                ctx,
+                trigCaster,
+                trigTarget
+              );
+              const trigPrio = ctx.triggeringEffect?.priority ?? ctx.triggeringAction?.priority;
+              const trigAcc = ctx.triggeringEffect?.effect.accuracy;
+              const computedIntensity = reaction.intensityFormula
+                ? evaluateFormula(
+                    tc.state,
+                    reaction.intensityFormula,
+                    el,
+                    ctx.intensity,
+                    trigCaster,
+                    trigTarget,
+                    { triggerPriority: trigPrio, triggerAccuracy: trigAcc }
+                  )
+                : fxDef.intensity * el.charges;
 
-            if (reaction.intensityFormula && computedIntensity <= 0 && (fxDef.type === 'Damage' || fxDef.type === 'Heal' || fxDef.type === 'Buff' || fxDef.type === 'Barrier')) {
-              continue;
-            }
-
-            if (!holderChar) continue;
-            const targetList = resolveTargets(
-              tc.state,
-              tc.rng,
-              fxDef.target,
-              holderChar,
-              holderChar,
-              trigTarget ?? holderChar,
-              {
-                triggerCaster: trigCaster,
-                triggerTarget: trigTarget,
-                storedTarget: el.storage[0]?.kind === 'character' ? tc.state.characters[el.storage[0].value] : undefined,
+              if (reaction.intensityFormula && computedIntensity <= 0 && (fxDef.type === 'Damage' || fxDef.type === 'Heal' || fxDef.type === 'Buff' || fxDef.type === 'Barrier')) {
+                continue;
               }
-            );
-            const casterList = resolveTargets(
-              tc.state,
-              tc.rng,
-              fxDef.caster,
-              holderChar,
-              holderChar,
-              trigTarget ?? holderChar,
-              { triggerCaster: trigCaster, triggerTarget: trigTarget }
-            );
 
-            for (const c of casterList) {
-              for (const t of targetList) {
-                tc.eventQueue.push({
-                  instanceId: nextId(tc.state, 'fx'),
-                  sourceName: el.name,
-                  sourceIcon: el.icon,
-                  sourceDefId: el.defId,
-                  sourceElementInstanceId: el.instanceId,
-                  effect: fxDef,
-                  casterId: c.instanceId,
-                  targetId: t.instanceId,
-                  priority: (ctx.triggeringEffect?.priority ?? ctx.triggeringAction?.priority ?? el.priority) + 1 + fxDef.priority,
-                  intensity: computedIntensity,
-                  failed: false,
-                });
-              }
-            }
-            break;
-          }
-
-          case 'modifyEventIntensity': {
-            const val = evaluateFormula(tc.state, reaction.formula, el, ctx.intensity, trigCaster, trigTarget);
-            const applyMod = (cur: number): number => {
-              if (reaction.operation === 'add') return cur + val;
-              if (reaction.operation === 'multiplyPercent') return Math.floor((cur * val) / 100);
-              return val;
-            };
-            if (ctx.triggeringEffect) {
-              ctx.triggeringEffect.intensity = applyMod(ctx.triggeringEffect.intensity);
-              ctx.intensity = ctx.triggeringEffect.intensity;
-            } else if (ctx.triggeringAction) {
-              for (const childFx of ctx.triggeringAction.effects) {
-                childFx.intensity = applyMod(childFx.intensity);
-              }
-            }
-            break;
-          }
-
-          case 'cancelEvent': {
-            if (ctx.triggeringAction) {
-              ctx.triggeringAction.denied = true;
-              ctx.triggeringAction.failReason = reaction.reason || `Countered by ${el.name}`;
-            } else if (ctx.triggeringEffect) {
-              ctx.triggeringEffect.failed = true;
-              ctx.triggeringEffect.failReason = reaction.reason || `Countered by ${el.name}`;
-            }
-            break;
-          }
-
-          case 'redirectEvent': {
-            const newTarget =
-              reaction.newTarget === 'Holder'
-                ? el.holderId
-                : reaction.newTarget === 'TriggerCaster'
-                ? ctx.casterId
-                : ctx.targetId;
-            if (!newTarget || !tc.state.characters[newTarget]) break;
-            if (ctx.triggeringAction) {
-              ctx.triggeringAction.targetId = newTarget;
-              for (const childFx of ctx.triggeringAction.effects) {
-                if (childFx.effect.target === 'Aim') childFx.targetId = newTarget;
-              }
-            } else if (ctx.triggeringEffect) {
-              ctx.triggeringEffect.targetId = newTarget;
-              ctx.triggeringEffect.redirectedBy = el.name;
-            }
-            break;
-          }
-
-          case 'ignoreProtection': {
-            if (ctx.triggeringAction) {
-              ctx.triggeringAction.ignoredProtections.push(reaction.protection);
-            }
-            break;
-          }
-
-          case 'generateAction': {
-            const actCaster =
-              reaction.casterTarget === 'Holder'
-                ? holderChar
-                : reaction.casterTarget === 'TriggerCaster'
-                ? trigCaster
-                : trigTarget;
-            const actAim =
-              reaction.aimTarget === 'Holder'
-                ? holderChar
-                : reaction.aimTarget === 'TriggerCaster'
-                ? trigCaster
-                : reaction.aimTarget === 'StoredTarget' && el.storage[0]?.kind === 'character'
-                ? tc.state.characters[el.storage[0].value]
-                : trigTarget;
-
-            const resolvedAim = actAim && actAim.alive ? actAim : actCaster;
-
-            if (actCaster && actCaster.alive && resolvedAim) {
-              const generated = buildActionQueueItems(
+              if (!holderChar) continue;
+              const targetList = resolveTargets(
                 tc.state,
                 tc.rng,
-                reaction.action,
-                actCaster,
-                resolvedAim,
-                0,
-                el.name,
-                el.defId
+                fxDef.target,
+                holderChar,
+                holderChar,
+                trigTarget ?? holderChar,
+                {
+                  triggerCaster: trigCaster,
+                  triggerTarget: trigTarget,
+                  storedTarget: storedChar,
+                }
               );
-              tc.orderedActions.push(...generated);
-            }
-            break;
-          }
+              const casterList = resolveTargets(
+                tc.state,
+                tc.rng,
+                fxDef.caster,
+                holderChar,
+                holderChar,
+                trigTarget ?? holderChar,
+                {
+                  triggerCaster: trigCaster,
+                  triggerTarget: trigTarget,
+                  storedTarget: storedChar,
+                }
+              );
 
-          case 'storageOp': {
-            if (reaction.op === 'add') {
-              const val =
-                reaction.source === 'TriggerCaster'
-                  ? ctx.casterId
-                  : reaction.source === 'TriggerTarget'
-                  ? ctx.targetId
-                  : ctx.triggeringEffect?.effect.entityId;
-              if (val) {
-                el.storage.push({
-                  kind: reaction.source === 'TriggerElementId' ? 'entity' : 'character',
-                  value: val,
-                });
+              for (const c of casterList) {
+                for (const t of targetList) {
+                  tc.eventQueue.push({
+                    instanceId: nextId(tc.state, 'fx'),
+                    sourceName: el.name,
+                    sourceIcon: el.icon,
+                    sourceDefId: el.defId,
+                    sourceElementInstanceId: el.instanceId,
+                    effect: fxDef,
+                    casterId: c.instanceId,
+                    targetId: t.instanceId,
+                    priority: (ctx.triggeringEffect?.priority ?? ctx.triggeringAction?.priority ?? el.priority) + 1 + fxDef.priority,
+                    intensity: computedIntensity,
+                    failed: false,
+                    triggerChain: nextChain,
+                    intensityFrozen: true,
+                  });
+                }
               }
-            } else {
-              el.storage.pop();
+              break;
             }
-            break;
-          }
 
-          case 'setCharges': {
-            const val = evaluateFormula(tc.state, reaction.formula, el, ctx.intensity, trigCaster, trigTarget);
-            el.charges = reaction.operation === 'add' ? el.charges + val : val;
-            if (el.charges <= 0) {
-              fadeElement(tc, el, (ctx.triggeringEffect?.priority ?? 10) + 1);
+            case 'mutateTriggering': {
+              const p = reaction.patch;
+              if (ctx.triggeringEffect) {
+                const ev = ctx.triggeringEffect;
+                evaluateEffectDefinitionFormula(tc.state, ev);
+                ev.effect = applyMetaPatchToEffectDef(ev.effect, p, tc.state, el, ctx);
+                if (p.priorityDelta) ev.priority += p.priorityDelta;
+                if (p.caster && holderChar) {
+                  const resolvedC = resolveTargets(tc.state, tc.rng, p.caster, holderChar, holderChar, trigTarget ?? holderChar, {
+                    triggerCaster: trigCaster,
+                    triggerTarget: trigTarget,
+                    storedTarget: storedChar,
+                  })[0];
+                  if (resolvedC) {
+                    ev.casterId = resolvedC.instanceId;
+                    ctx.casterId = resolvedC.instanceId;
+                  }
+                }
+                if (p.target && holderChar) {
+                  const resolvedT = resolveTargets(tc.state, tc.rng, p.target, holderChar, holderChar, trigTarget ?? holderChar, {
+                    triggerCaster: trigCaster,
+                    triggerTarget: trigTarget,
+                    storedTarget: storedChar,
+                  })[0];
+                  if (resolvedT) {
+                    ev.targetId = resolvedT.instanceId;
+                    ctx.targetId = resolvedT.instanceId;
+                    ev.redirectedBy = el.name;
+                  }
+                }
+                if (p.intensityFormula) {
+                  ev.intensity = computePatchedIntensity(ev.intensity, p, tc.state, el, ctx, trigCaster, trigTarget);
+                  ev.intensityFrozen = true;
+                  ctx.intensity = ev.intensity;
+                }
+                if (p.cancel) {
+                  ev.failed = true;
+                  ev.failReason = p.failReason || `Countered by ${el.name}`;
+                }
+              } else if (ctx.triggeringAction) {
+                const act = ctx.triggeringAction;
+                if (p.actionClass) act.actionClass = p.actionClass;
+                if (p.actionType) act.actionType = p.actionType;
+                if (p.actionStyle) act.actionStyle = p.actionStyle;
+                if (p.priorityDelta) act.priority += p.priorityDelta;
+                if (p.ignoreProtection) act.ignoredProtections.push(p.ignoreProtection);
+                if (p.caster && holderChar) {
+                  const resolvedC = resolveTargets(tc.state, tc.rng, p.caster, holderChar, holderChar, trigTarget ?? holderChar, {
+                    triggerCaster: trigCaster,
+                    triggerTarget: trigTarget,
+                    storedTarget: storedChar,
+                  })[0];
+                  if (resolvedC) {
+                    act.casterId = resolvedC.instanceId;
+                    ctx.casterId = resolvedC.instanceId;
+                  }
+                }
+                if (p.target && holderChar) {
+                  const resolvedT = resolveTargets(tc.state, tc.rng, p.target, holderChar, holderChar, trigTarget ?? holderChar, {
+                    triggerCaster: trigCaster,
+                    triggerTarget: trigTarget,
+                    storedTarget: storedChar,
+                  })[0];
+                  if (resolvedT) {
+                    act.targetId = resolvedT.instanceId;
+                    ctx.targetId = resolvedT.instanceId;
+                  }
+                }
+                for (const childFx of act.effects) {
+                  evaluateEffectDefinitionFormula(tc.state, childFx);
+                  childFx.effect = applyMetaPatchToEffectDef(childFx.effect, p, tc.state, el, ctx);
+                  if (p.caster) childFx.casterId = act.casterId;
+                  if (p.target && childFx.effect.target === 'Aim') childFx.targetId = act.targetId;
+                  if (p.intensityFormula) {
+                    childFx.intensity = computePatchedIntensity(childFx.intensity, p, tc.state, el, ctx, trigCaster, trigTarget);
+                    childFx.intensityFrozen = true;
+                  }
+                }
+                if (p.cancel) {
+                  act.denied = true;
+                  act.failReason = p.failReason || `Countered by ${el.name}`;
+                }
+              }
+              break;
             }
-            break;
+
+            case 'cloneTriggering': {
+              if (!holderChar) continue;
+              const p = reaction.patch;
+
+              const enqueueClonedEffect = (baseEv: QueuedEffect) => {
+                const tempCopy = { ...baseEv };
+                evaluateEffectDefinitionFormula(tc.state, tempCopy);
+                const patchedFx = applyMetaPatchToEffectDef(baseEv.effect, p, tc.state, el, ctx);
+                const casters = p.caster
+                  ? resolveTargets(tc.state, tc.rng, p.caster, holderChar, holderChar, trigTarget ?? holderChar, {
+                      triggerCaster: trigCaster,
+                      triggerTarget: trigTarget,
+                      storedTarget: storedChar,
+                    })
+                  : [tc.state.characters[baseEv.casterId]].filter(Boolean);
+                const targets = p.target
+                  ? resolveTargets(tc.state, tc.rng, p.target, holderChar, holderChar, trigTarget ?? holderChar, {
+                      triggerCaster: trigCaster,
+                      triggerTarget: trigTarget,
+                      storedTarget: storedChar,
+                    })
+                  : [tc.state.characters[baseEv.targetId]].filter(Boolean);
+
+                const nextIntensity = p.intensityFormula
+                  ? computePatchedIntensity(tempCopy.intensity, p, tc.state, el, ctx, trigCaster, trigTarget)
+                  : tempCopy.intensity;
+
+                for (const c of casters) {
+                  for (const t of targets) {
+                    tc.eventQueue.push({
+                      instanceId: nextId(tc.state, 'fx'),
+                      sourceName: `${baseEv.sourceName} (${el.name})`,
+                      sourceIcon: el.icon,
+                      sourceDefId: el.defId,
+                      sourceElementInstanceId: el.instanceId,
+                      actionClass: p.actionClass ?? baseEv.actionClass,
+                      actionType: p.actionType ?? baseEv.actionType,
+                      actionStyle: p.actionStyle ?? baseEv.actionStyle,
+                      effect: patchedFx,
+                      casterId: c.instanceId,
+                      targetId: t.instanceId,
+                      priority: baseEv.priority + 1 + (p.priorityDelta ?? 0),
+                      intensity: nextIntensity,
+                      failed: false,
+                      triggerChain: nextChain,
+                      intensityFrozen: true,
+                    });
+                  }
+                }
+              };
+
+              if (ctx.triggeringEffect) {
+                enqueueClonedEffect(ctx.triggeringEffect);
+              } else if (ctx.triggeringAction) {
+                for (const childFx of ctx.triggeringAction.effects) {
+                  enqueueClonedEffect(childFx);
+                }
+              }
+              break;
+            }
+
+            case 'logAnnouncement': {
+              const msg = reaction.message
+                .replace(/\{caster\}/g, trigCaster?.name ?? holderChar?.name ?? 'Unknown')
+                .replace(/\{target\}/g, trigTarget?.name ?? holderChar?.name ?? 'Unknown')
+                .replace(/\{value\}/g, String(ctx.intensity))
+                .replace(/\{element\}/g, tc.state.lastModifiedElement?.name ?? el.name);
+              recordStep(
+                tc,
+                'trigger',
+                (ctx.triggeringEffect?.priority ?? ctx.triggeringAction?.priority ?? el.priority) + 1,
+                el.icon,
+                msg,
+                { casterId: ctx.casterId, targetId: ctx.targetId }
+              );
+              break;
+            }
+
+            case 'modifyEventIntensity': {
+              const val = evaluateFormula(tc.state, reaction.formula, el, ctx.intensity, trigCaster, trigTarget);
+              const applyMod = (cur: number): number => {
+                if (reaction.operation === 'add') return cur + val;
+                if (reaction.operation === 'multiplyPercent') return Math.floor((cur * val) / 100);
+                return val;
+              };
+              if (ctx.triggeringEffect) {
+                evaluateEffectDefinitionFormula(tc.state, ctx.triggeringEffect);
+                ctx.triggeringEffect.intensity = applyMod(ctx.triggeringEffect.intensity);
+                ctx.triggeringEffect.intensityFrozen = true;
+                ctx.intensity = ctx.triggeringEffect.intensity;
+              } else if (ctx.triggeringAction) {
+                for (const childFx of ctx.triggeringAction.effects) {
+                  evaluateEffectDefinitionFormula(tc.state, childFx);
+                  childFx.intensity = applyMod(childFx.intensity);
+                  childFx.intensityFrozen = true;
+                }
+              }
+              break;
+            }
+
+            case 'cancelEvent': {
+              if (ctx.triggeringAction) {
+                ctx.triggeringAction.denied = true;
+                ctx.triggeringAction.failReason = reaction.reason || `Countered by ${el.name}`;
+              } else if (ctx.triggeringEffect) {
+                ctx.triggeringEffect.failed = true;
+                ctx.triggeringEffect.failReason = reaction.reason || `Countered by ${el.name}`;
+              }
+              break;
+            }
+
+            case 'redirectEvent': {
+              const newTarget =
+                reaction.newTarget === 'Holder'
+                  ? el.holderId
+                  : reaction.newTarget === 'TriggerCaster'
+                  ? ctx.casterId
+                  : ctx.targetId;
+              if (!newTarget || !tc.state.characters[newTarget]) break;
+              if (ctx.triggeringAction) {
+                ctx.triggeringAction.targetId = newTarget;
+                for (const childFx of ctx.triggeringAction.effects) {
+                  if (childFx.effect.target === 'Aim') childFx.targetId = newTarget;
+                }
+              } else if (ctx.triggeringEffect) {
+                ctx.triggeringEffect.targetId = newTarget;
+                ctx.triggeringEffect.redirectedBy = el.name;
+              }
+              break;
+            }
+
+            case 'ignoreProtection': {
+              if (ctx.triggeringAction) {
+                ctx.triggeringAction.ignoredProtections.push(reaction.protection);
+              }
+              break;
+            }
+
+            case 'generateAction': {
+              const actCaster =
+                reaction.casterTarget === 'Holder'
+                  ? holderChar
+                  : reaction.casterTarget === 'TriggerCaster'
+                  ? trigCaster
+                  : trigTarget;
+              const actAim =
+                reaction.aimTarget === 'Holder'
+                  ? holderChar
+                  : reaction.aimTarget === 'TriggerCaster'
+                  ? trigCaster
+                  : reaction.aimTarget === 'StoredTarget' && el.storage[0]?.kind === 'character'
+                  ? tc.state.characters[el.storage[0].value]
+                  : trigTarget;
+
+              const resolvedAim = actAim && actAim.alive ? actAim : actCaster;
+
+              if (actCaster && actCaster.alive && resolvedAim) {
+                const generated = buildActionQueueItems(
+                  tc.state,
+                  tc.rng,
+                  reaction.action,
+                  actCaster,
+                  resolvedAim,
+                  0,
+                  el.name,
+                  el.defId,
+                  undefined,
+                  {
+                    triggerChain: nextChain,
+                    triggerContextSnapshot: {
+                      intensity: ctx.intensity,
+                      casterId: ctx.casterId,
+                      targetId: ctx.targetId,
+                      priority: ctx.triggeringEffect?.priority ?? ctx.triggeringAction?.priority,
+                      accuracy: ctx.triggeringEffect?.effect.accuracy,
+                    },
+                  }
+                );
+                tc.orderedActions.push(...generated);
+              }
+              break;
+            }
+
+            case 'storageOp': {
+              if (reaction.op === 'add') {
+                if (reaction.source === 'LastModifiedElement') {
+                  const lm = tc.state.lastModifiedElement;
+                  if (lm) {
+                    el.storage.push({ kind: 'entity', value: lm.defId, label: lm.name });
+                  }
+                } else {
+                  const val =
+                    reaction.source === 'TriggerCaster'
+                      ? ctx.casterId
+                      : reaction.source === 'TriggerTarget'
+                      ? ctx.targetId
+                      : ctx.triggeringEffect?.effect.entityId;
+                  if (val) {
+                    el.storage.push({
+                      kind: reaction.source === 'TriggerElementId' ? 'entity' : 'character',
+                      value: val,
+                    });
+                  }
+                }
+              } else {
+                el.storage.pop();
+              }
+              break;
+            }
+
+            case 'setCharges': {
+              const val = evaluateFormula(tc.state, reaction.formula, el, ctx.intensity, trigCaster, trigTarget);
+              el.charges = reaction.operation === 'add' ? el.charges + val : val;
+              if (el.charges <= 0) {
+                fadeElement(tc, el, (ctx.triggeringEffect?.priority ?? 10) + 1);
+              }
+              break;
+            }
+
+            case 'setVar': {
+              if (!el.vars) el.vars = {};
+              const key = (reaction.varKey || 'counter').trim() || 'counter';
+              const val =
+                reaction.operation === 'reset'
+                  ? 0
+                  : reaction.formula
+                  ? evaluateFormula(
+                      tc.state,
+                      reaction.formula,
+                      el,
+                      ctx.intensity,
+                      trigCaster,
+                      trigTarget,
+                      {
+                        triggerPriority: ctx.triggeringEffect?.priority ?? ctx.triggeringAction?.priority,
+                        triggerAccuracy: ctx.triggeringEffect?.effect.accuracy,
+                      }
+                    )
+                  : 0;
+              if (reaction.operation === 'reset') {
+                el.vars[key] = 0;
+              } else if (reaction.operation === 'set') {
+                el.vars[key] = val;
+              } else if (reaction.operation === 'add') {
+                el.vars[key] = (el.vars[key] ?? 0) + val;
+              } else if (reaction.operation === 'subtract') {
+                el.vars[key] = (el.vars[key] ?? 0) - val;
+              }
+              break;
+            }
           }
         }
+      } finally {
+        tc.activeTriggerStack.pop();
       }
     }
   }
@@ -959,6 +1443,13 @@ function applyStatusOp(
 }
 
 function fadeElement(tc: TurnContext, el: ActiveElementInstance, priority: number) {
+  tc.state.lastModifiedElement = {
+    defId: el.defId,
+    category: el.category,
+    name: el.name,
+    charges: el.charges,
+    instanceId: el.instanceId,
+  };
   // Remove from holder or activeFields
   if (el.category === 'Field') {
     const idx = tc.state.activeFields.findIndex((f) => f.instanceId === el.instanceId);
@@ -1114,6 +1605,13 @@ function addElementToTarget(
     const added = def.stackable ? charges : 0;
     if (def.stackable) existing.charges += charges;
     if (newDuration > existing.duration) existing.duration = newDuration;
+    tc.state.lastModifiedElement = {
+      defId: existing.defId,
+      category: existing.category,
+      name: existing.name,
+      charges: existing.charges,
+      instanceId: existing.instanceId,
+    };
     applyElementInstanceEffects(tc, existing, added, priority);
     return existing;
   }
@@ -1133,12 +1631,20 @@ function addElementToTarget(
     holderId: def.category === 'Field' ? 'FIELD' : target.instanceId,
     priority,
     storage: [],
+    vars: {},
     appliedModifiers: [],
     triggers: structuredClone(def.triggers),
     periodicEffects: def.effects.filter((e) => e.classification === 'Periodic'),
   };
 
   list.push(instance);
+  tc.state.lastModifiedElement = {
+    defId: instance.defId,
+    category: instance.category,
+    name: instance.name,
+    charges: instance.charges,
+    instanceId: instance.instanceId,
+  };
   applyElementInstanceEffects(tc, instance, charges, priority);
   return instance;
 }
@@ -1210,20 +1716,21 @@ function resolveNextAction(tc: TurnContext) {
   });
 
   const target = tc.state.characters[act.targetId];
+  const effectiveCaster = tc.state.characters[act.casterId] ?? caster;
 
   // Check caster Denials
   if (!act.denied) {
-    const isAllyTarget = caster.team === target.team;
-    if (caster.denial.Sabotage > 0 && isAllyTarget) {
+    const isAllyTarget = effectiveCaster.team === target.team;
+    if (effectiveCaster.denial.Sabotage > 0 && isAllyTarget) {
       act.denied = true;
       act.failReason = 'Sabotage';
-    } else if (caster.denial.Fear > 0 && !isAllyTarget) {
+    } else if (effectiveCaster.denial.Fear > 0 && !isAllyTarget) {
       act.denied = true;
       act.failReason = 'Fear';
     } else {
       const { denials } = getBlockingTaxonomy(act.actionClass, act.actionType, act.actionStyle);
       for (const d of denials) {
-        if (caster.denial[d] > 0) {
+        if (effectiveCaster.denial[d] > 0) {
           act.denied = true;
           act.failReason = d;
           break;
@@ -1240,7 +1747,7 @@ function resolveNextAction(tc: TurnContext) {
     } else {
       const ignoreAll = act.ignoredProtections.includes('All');
       const isIgnored = (p: Protection) => ignoreAll || act.ignoredProtections.includes(p);
-      const isAllyCaster = caster.team === target.team;
+      const isAllyCaster = effectiveCaster.team === target.team;
 
       if (target.protection.Hostility > 0 && isAllyCaster && !isIgnored('Hostility')) {
         act.denied = true;
@@ -1293,6 +1800,7 @@ function resolveNextAction(tc: TurnContext) {
       intensity: 0,
       failed: true,
       failReason: act.failReason,
+      triggerChain: act.triggerChain,
     });
   } else {
     tc.eventQueue.push({
@@ -1325,9 +1833,16 @@ function resolveNextAction(tc: TurnContext) {
       priority: act.priority + 9,
       intensity: 0,
       failed: false,
+      triggerChain: act.triggerChain,
     });
 
     for (const child of act.effects) {
+      if (!child.triggerChain && act.triggerChain) {
+        child.triggerChain = act.triggerChain;
+      }
+      if (!child.triggerContextSnapshot && act.triggerContextSnapshot) {
+        child.triggerContextSnapshot = act.triggerContextSnapshot;
+      }
       tc.eventQueue.push(child);
     }
   }
@@ -1409,9 +1924,11 @@ function resolveNextEffect(tc: TurnContext) {
   }
 
   const fx = ev.effect;
-  if (!target.alive && fx.type !== 'LifeState') {
+  if (!target.alive && fx.type !== 'LifeState' && fx.type !== 'Variable') {
     return;
   }
+
+  evaluateEffectDefinitionFormula(tc.state, ev);
 
   switch (fx.type) {
     case 'Action': {
@@ -1449,6 +1966,7 @@ function resolveNextEffect(tc: TurnContext) {
           priority: ev.priority + 1,
           intensity: dmg,
           failed: false,
+          triggerChain: ev.triggerChain,
         });
         recordStep(
           tc,
@@ -1461,19 +1979,37 @@ function resolveNextEffect(tc: TurnContext) {
       } else {
         fireTriggers(tc, { event: 'DealingLifeDamage', triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: ev.intensity });
         fireTriggers(tc, { event: 'TakingLifeDamage', triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: ev.intensity });
+        if (ev.failed) {
+          recordStep(tc, 'effect', ev.priority, ev.sourceIcon, `[${ev.sourceName}] was canceled (${ev.failReason ?? 'Countered'}).`, {
+            casterId: ev.casterId,
+            targetId: ev.targetId,
+            failed: true,
+          });
+          break;
+        }
+        if (ev.effect.type !== 'Damage' && !ev.transformed) {
+          tc.eventQueue.push({
+            ...ev,
+            instanceId: nextId(tc.state, 'fx'),
+            priority: ev.priority + 1,
+            transformed: true,
+          });
+          break;
+        }
+        const activeTarget = tc.state.characters[ev.targetId] ?? target;
         const finalDmg = Math.max(0, ev.intensity);
-        target.status.Current_Life -= finalDmg;
-        if (target.status.Current_Life <= target.status.Minimum_Life) {
-          target.status.Current_Life = target.status.Minimum_Life;
-          enqueueDeathIfLethal(tc, target, ev.casterId, ev.sourceName, ev.sourceIcon, ev.priority);
+        activeTarget.status.Current_Life -= finalDmg;
+        if (activeTarget.status.Current_Life <= activeTarget.status.Minimum_Life) {
+          activeTarget.status.Current_Life = activeTarget.status.Minimum_Life;
+          enqueueDeathIfLethal(tc, activeTarget, ev.casterId, ev.sourceName, ev.sourceIcon, ev.priority);
         }
         recordStep(
           tc,
           'effect',
           ev.priority,
           ev.sourceIcon,
-          `[${ev.sourceName}] dealt ${finalDmg} (${fx.secondaryForce ? `${fx.force}+${fx.secondaryForce}` : fx.force}) damage to ${target.name}.`,
-          { casterId: ev.casterId, targetId: ev.targetId }
+          `[${ev.sourceName}] dealt ${finalDmg} (${fx.secondaryForce ? `${fx.force}+${fx.secondaryForce}` : fx.force}) damage to ${activeTarget.name}.`,
+          { casterId: ev.casterId, targetId: activeTarget.instanceId }
         );
       }
       break;
@@ -1509,6 +2045,7 @@ function resolveNextEffect(tc: TurnContext) {
             priority: ev.priority,
             intensity: overflow,
             failed: false,
+            triggerChain: ev.triggerChain,
           };
           // Apply overflow directly as life damage if no more barriers
           if (target.barriers.length > 0) {
@@ -1538,17 +2075,28 @@ function resolveNextEffect(tc: TurnContext) {
       ev.intensity = healAmt;
       fireTriggers(tc, { event: 'Healing', triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: ev.intensity });
       fireTriggers(tc, { event: 'BeingHealed', triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: ev.intensity });
+      if (ev.failed) break;
+      if (ev.effect.type !== 'Heal' && !ev.transformed) {
+        tc.eventQueue.push({
+          ...ev,
+          instanceId: nextId(tc.state, 'fx'),
+          priority: ev.priority + 1,
+          transformed: true,
+        });
+        break;
+      }
+      const activeTarget = tc.state.characters[ev.targetId] ?? target;
       const finalHeal = Math.max(0, ev.intensity);
-      const before = target.status.Current_Life;
-      target.status.Current_Life = Math.min(target.status.Maximum_Life, target.status.Current_Life + finalHeal);
-      const gained = target.status.Current_Life - before;
+      const before = activeTarget.status.Current_Life;
+      activeTarget.status.Current_Life = Math.min(activeTarget.status.Maximum_Life, activeTarget.status.Current_Life + finalHeal);
+      const gained = activeTarget.status.Current_Life - before;
       recordStep(
         tc,
         'effect',
         ev.priority,
         ev.sourceIcon,
-        `[${ev.sourceName}] healed ${target.name} for ${gained} (${finalHeal} raw) HP.`,
-        { casterId: ev.casterId, targetId: ev.targetId }
+        `[${ev.sourceName}] healed ${activeTarget.name} for ${gained} (${finalHeal} raw) HP.`,
+        { casterId: ev.casterId, targetId: activeTarget.instanceId }
       );
       break;
     }
@@ -1933,6 +2481,41 @@ function resolveNextEffect(tc: TurnContext) {
       break;
     }
 
+    case 'Variable': {
+      const varKey = (fx.varKey || 'counter').trim() || 'counter';
+      const varOp = fx.varOperation ?? 'set';
+      const val = varOp === 'reset' ? 0 : ev.intensity;
+      const targets: ActiveElementInstance[] = [];
+      if (fx.entityId) {
+        for (const item of [...target.buffs, ...target.barriers, ...target.items, ...tc.state.activeFields]) {
+          if (item.defId === fx.entityId) targets.push(item);
+        }
+      } else {
+        const owned = findElementInstanceById(tc.state, ev.sourceElementInstanceId);
+        if (owned) targets.push(owned);
+      }
+      for (const inst of targets) {
+        if (!inst.vars) inst.vars = {};
+        if (varOp === 'reset') inst.vars[varKey] = 0;
+        else if (varOp === 'set') inst.vars[varKey] = val;
+        else if (varOp === 'add') inst.vars[varKey] = (inst.vars[varKey] ?? 0) + val;
+        else if (varOp === 'subtract') inst.vars[varKey] = (inst.vars[varKey] ?? 0) - val;
+      }
+      if (targets.length > 0 && varOp !== 'reset') {
+        const elName = targets[0].name;
+        const verb = varOp === 'set' ? 'set' : varOp === 'add' ? 'added' : 'subtracted';
+        recordStep(
+          tc,
+          'effect',
+          ev.priority,
+          ev.sourceIcon,
+          `[${ev.sourceName}] ${verb} variable "${varKey}" (${val}) on ${elName}.`,
+          { casterId: ev.casterId, targetId: ev.targetId }
+        );
+      }
+      break;
+    }
+
     default:
       break;
   }
@@ -2069,6 +2652,7 @@ export function createBattleState(
     eventQueue: [],
     steps: [],
     eventsProcessed: 0,
+    activeTriggerStack: [],
   };
 
   // Run Traits at Battle Start
@@ -2130,6 +2714,7 @@ export function submitTurn(
     eventQueue: [],
     steps: [],
     eventsProcessed: 0,
+    activeTriggerStack: [],
   };
 
   // Apply orders
