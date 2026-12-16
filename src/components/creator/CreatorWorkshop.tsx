@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Copy,
+  Database,
   Download,
   Plus,
   Search,
@@ -15,6 +16,7 @@ import type {
   ElementCategory,
   ElementDef,
   EntityCollection,
+  EntityRef,
   FMThingBase,
   GameDatabase,
   HeroDef,
@@ -24,12 +26,15 @@ import type {
   UniverseDef,
 } from '../../types/game';
 import { IconPickerModal } from '../common/IconPickerModal';
+import { resolveAssetUrl } from '../../utils/assets';
 import { ElementEditor } from './ElementEditor';
 import { HeroEditor } from './HeroEditor';
 import { MinionEditor } from './MinionEditor';
 import { createBlankAction, SkillTraitEditor } from './SkillTraitEditor';
 
 interface CreatorWorkshopProps {
+  initialTarget?: EntityRef | null;
+  onOpenInDatabase?: (ref: EntityRef) => void;
   onTestHeroInArena: (heroId: string) => void;
 }
 
@@ -91,6 +96,7 @@ function createBlankEntity(col: EntityCollection, db: GameDatabase): FMThingBase
     case 'fields': {
       const cat: ElementCategory =
         col === 'buffs' ? 'Buff' : col === 'barriers' ? 'Barrier' : col === 'items' ? 'Item' : 'Field';
+      const isItem = cat === 'Item';
       return {
         id: uid,
         category: cat,
@@ -99,9 +105,9 @@ function createBlankEntity(col: EntityCollection, db: GameDatabase): FMThingBase
         text: '',
         icon: './assets/images/elements/Biomass.png',
         links: [],
-        duration: 3,
+        duration: isItem ? 0 : 3,
         stackable: true,
-        permanent: false,
+        permanent: isItem,
         unique: false,
         effects: [],
         triggers: [],
@@ -130,14 +136,41 @@ function createBlankEntity(col: EntityCollection, db: GameDatabase): FMThingBase
   }
 }
 
-export function CreatorWorkshop({ onTestHeroInArena }: CreatorWorkshopProps) {
+export function CreatorWorkshop({
+  initialTarget,
+  onOpenInDatabase,
+  onTestHeroInArena,
+}: CreatorWorkshopProps) {
   const { db, upsertEntity, deleteEntity, importJsonData } = useDatabase();
 
-  const [activeCol, setActiveCol] = useState<EntityCollection>('heroes');
-  const [selectedId, setSelectedId] = useState<string>(() => db.heroes[0]?.id ?? '');
-  const [draft, setDraft] = useState<FMThingBase | null>(() =>
-    db.heroes[0] ? structuredClone(db.heroes[0]) : null
+  const [activeCol, setActiveCol] = useState<EntityCollection>(
+    initialTarget?.collection ?? 'heroes'
   );
+  const [selectedId, setSelectedId] = useState<string>(
+    () => initialTarget?.id ?? db.heroes[0]?.id ?? ''
+  );
+  const [draft, setDraft] = useState<FMThingBase | null>(() => {
+    if (initialTarget) {
+      const found = (db[initialTarget.collection] as FMThingBase[]).find(
+        (x) => x.id === initialTarget.id
+      );
+      if (found) return structuredClone(found);
+    }
+    return db.heroes[0] ? structuredClone(db.heroes[0]) : null;
+  });
+
+  useEffect(() => {
+    if (!initialTarget) return;
+    const found = (db[initialTarget.collection] as FMThingBase[]).find(
+      (x) => x.id === initialTarget.id
+    );
+    if (found) {
+      setActiveCol(initialTarget.collection);
+      setSelectedId(found.id);
+      setDraft(structuredClone(found));
+      setNavStack([]);
+    }
+  }, [initialTarget, db]);
   const [navStack, setNavStack] = useState<Array<{ col: EntityCollection; id: string; draft: FMThingBase | null }>>([]);
   const [search, setSearch] = useState('');
   const [toast, setToast] = useState('');
@@ -330,7 +363,7 @@ export function CreatorWorkshop({ onTestHeroInArena }: CreatorWorkshopProps) {
               }`}
             >
               <img
-                src={item.icon || './assets/images/Empty.png'}
+                src={resolveAssetUrl(item.icon)}
                 alt={item.name}
                 className="h-9 w-9 shrink-0 rounded-lg object-cover"
               />
@@ -368,6 +401,16 @@ export function CreatorWorkshop({ onTestHeroInArena }: CreatorWorkshopProps) {
               <span className="rounded-lg bg-emerald-500/20 px-3 py-1 text-xs font-semibold text-emerald-300">
                 {toast}
               </span>
+            )}
+            {draft && onOpenInDatabase && (
+              <button
+                type="button"
+                onClick={() => onOpenInDatabase({ collection: activeCol, id: draft.id })}
+                className="flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-2.5 py-1.5 text-xs font-medium text-indigo-200 hover:bg-indigo-500/25"
+              >
+                <Database className="h-3.5 w-3.5" />
+                View in Database
+              </button>
             )}
             {activeCol === 'heroes' && draft && (
               <button
@@ -424,6 +467,7 @@ export function CreatorWorkshop({ onTestHeroInArena }: CreatorWorkshopProps) {
               });
             }}
             onTestHeroInArena={onTestHeroInArena}
+            onOpenInDatabase={onOpenInDatabase}
           />
         ) : activeCol === 'skills' || activeCol === 'traits' ? (
           <SkillTraitEditor
@@ -467,7 +511,7 @@ export function CreatorWorkshop({ onTestHeroInArena }: CreatorWorkshopProps) {
                 }
                 className="h-20 w-20 overflow-hidden rounded-2xl border-2 border-slate-600 hover:border-amber-400"
               >
-                <img src={draft.icon || './assets/images/Empty.png'} alt={draft.name} className="h-full w-full object-cover" />
+                <img src={resolveAssetUrl(draft.icon)} alt={draft.name} className="h-full w-full object-cover" />
               </button>
               <div className="flex-1 space-y-3">
                 <input

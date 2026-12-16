@@ -17,6 +17,7 @@ import { useDatabase } from '../../context/DatabaseContext';
 import { exportHeroBundle, mergeBundleIntoDatabase } from '../../db/bundle';
 import { generateRoomCode, PeerSession, type PeerConnectionStatus } from '../../net/peerMultiplayer';
 import type { GameDatabase, HeroDef } from '../../types/game';
+import { resolveAssetUrl } from '../../utils/assets';
 import { playSfx } from '../../utils/sound';
 import { DetailsModal } from '../common/DetailsModal';
 
@@ -420,7 +421,7 @@ export function HeroSelectScreen({ initialMode, onLaunchBattle }: HeroSelectScre
                 className="flex flex-col items-center rounded-xl border border-amber-500/40 bg-slate-950/80 p-3 text-center"
               >
                 <img
-                  src={hero?.icon || './assets/images/Empty.png'}
+                  src={resolveAssetUrl(hero?.icon)}
                   alt={hero?.name}
                   className="h-16 w-16 rounded-xl object-cover shadow"
                 />
@@ -464,7 +465,7 @@ export function HeroSelectScreen({ initialMode, onLaunchBattle }: HeroSelectScre
               >
                 <div className="flex items-start gap-3">
                   <img
-                    src={hero.icon || './assets/images/Empty.png'}
+                    src={resolveAssetUrl(hero.icon)}
                     alt={hero.name}
                     className="h-16 w-16 shrink-0 rounded-xl border border-slate-700 object-cover"
                   />
@@ -473,7 +474,7 @@ export function HeroSelectScreen({ initialMode, onLaunchBattle }: HeroSelectScre
                     <div className="truncate text-[11px] text-amber-300">{hero.title}</div>
                     <div className="mt-1 flex items-center gap-1.5 text-[10px] text-slate-400">
                       {univ && (
-                        <img src={univ.icon} alt={univ.name} className="h-3.5 w-3.5 rounded-full object-cover" />
+                        <img src={resolveAssetUrl(univ.icon)} alt={univ.name} className="h-3.5 w-3.5 rounded-full object-cover" />
                       )}
                       <span className="truncate">{univ?.name ?? 'Unknown'}</span>
                     </div>

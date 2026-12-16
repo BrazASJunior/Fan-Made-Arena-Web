@@ -1,10 +1,12 @@
+import { resolveAssetUrl } from './assets';
+
 const SOUND_FILES = {
-  major: './assets/sounds/effects/major.wav',
-  mid: './assets/sounds/effects/mid.wav',
-  minor: './assets/sounds/effects/minor.wav',
-  pop: './assets/sounds/effects/Pop.mp3',
-  win: './assets/sounds/effects/win.mp3',
-  cancel: './assets/sounds/effects/cancel.mp3',
+  major: 'assets/sounds/effects/major.wav',
+  mid: 'assets/sounds/effects/mid.wav',
+  minor: 'assets/sounds/effects/minor.wav',
+  pop: 'assets/sounds/effects/Pop.mp3',
+  win: 'assets/sounds/effects/win.mp3',
+  cancel: 'assets/sounds/effects/cancel.mp3',
 } as const;
 
 export type SoundKey = keyof typeof SOUND_FILES;
@@ -22,7 +24,7 @@ export function setSfxMuted(value: boolean): void {
 export function playSfx(key: SoundKey): void {
   if (muted || typeof Audio === 'undefined') return;
   try {
-    const audio = new Audio(SOUND_FILES[key]);
+    const audio = new Audio(resolveAssetUrl(SOUND_FILES[key]));
     audio.volume = 0.35;
     void audio.play().catch(() => {
       // Ignore autoplay restrictions before first interaction

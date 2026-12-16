@@ -1,4 +1,6 @@
 import { Plus, ShieldAlert, Trash2 } from 'lucide-react';
+import { evaluateActionBalance } from '../../engine/balance';
+import { PRIORITY_PRESETS } from '../../engine/presets';
 import {
   ACTION_TAXONOMY,
   getBlockingTaxonomy,
@@ -12,7 +14,10 @@ import type {
   GameDatabase,
   TargetResolver,
 } from '../../types/game';
+import { resolveAssetUrl } from '../../utils/assets';
+import { BalanceMeter } from './BalanceMeter';
 import { EffectBlockEditor } from './EffectBlockEditor';
+import { FieldLabel, QuickNumberInput } from './QuickNumberInput';
 
 interface ActionCardEditorProps {
   action: ActionDefinition;
@@ -56,6 +61,7 @@ export function ActionCardEditor({
 }: ActionCardEditorProps) {
   const tax = ACTION_TAXONOMY[action.actionClass];
   const blocking = getBlockingTaxonomy(action.actionClass, action.actionType, action.actionStyle);
+  const actionBalance = evaluateActionBalance(action, db, true);
 
   const pooledEffects = action.effects.filter((e) => !e.absoluteChance);
   const totalWeight = pooledEffects.reduce((acc, e) => acc + Math.max(0, e.chance), 0);
@@ -93,7 +99,7 @@ export function ActionCardEditor({
             className="group relative h-12 w-12 overflow-hidden rounded-xl border border-slate-600 hover:border-amber-400"
             title="Change Action Icon"
           >
-            <img src={action.icon || './assets/images/Empty.png'} alt={action.name} className="h-full w-full object-cover" />
+            <img src={resolveAssetUrl(action.icon)} alt={action.name} className="h-full w-full object-cover" />
           </button>
           <div>
             <input
@@ -203,18 +209,21 @@ export function ActionCardEditor({
       </div>
 
       {/* Execution & Targeting Settings */}
-      <div className="mb-4 grid gap-3 sm:grid-cols-4">
+      <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <QuickNumberInput
+          label="Base Priority (Speed)"
+          tooltip="Determines turn order: Final Priority = floor(Base Priority × (Character Speed + 10) × 0.9–1.1). Presets: 10 (Extreme Slow, -100 bal), 50 (Slow, -25), 100 (Common, 0), 200 (Fast, +25), 500 (Extreme Fast, +100)."
+          value={action.priority}
+          presets={PRIORITY_PRESETS}
+          onChange={(nextVal) => onChange({ ...action, priority: nextVal })}
+        />
         <div>
-          <label className="mb-1 block text-[11px] text-slate-400">Base Priority (Speed)</label>
-          <input
-            type="number"
-            value={action.priority}
-            onChange={(e) => onChange({ ...action, priority: Number(e.target.value) || 0 })}
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
-          />
-        </div>
-        <div>
-          <label className="mb-1 block text-[11px] text-slate-400">Action Caster</label>
+          <div className="mb-1">
+            <FieldLabel
+              label="Action Caster"
+              tooltip="Who performs this action (normally Self = the Hero/Minion using the skill)."
+            />
+          </div>
           <select
             value={action.caster}
             onChange={(e) => onChange({ ...action, caster: e.target.value as TargetResolver })}
@@ -228,7 +237,12 @@ export function ActionCardEditor({
           </select>
         </div>
         <div>
-          <label className="mb-1 block text-[11px] text-slate-400">Action Target</label>
+          <div className="mb-1">
+            <FieldLabel
+              label="Action Target"
+              tooltip="Who receives this action (Selected Aim, Self, AllFoes, AllAllies, Random, etc.)."
+            />
+          </div>
           <select
             value={action.target}
             onChange={(e) => onChange({ ...action, target: e.target.value as TargetResolver })}
@@ -242,7 +256,12 @@ export function ActionCardEditor({
           </select>
         </div>
         <div>
-          <label className="mb-1 block text-[11px] text-slate-400">Decision Choice</label>
+          <div className="mb-1">
+            <FieldLabel
+              label="Decision Choice"
+              tooltip="If the Skill has multiple Decisions, bind this Action to a specific choice or choose Always Runs."
+            />
+          </div>
           <select
             value={action.decisionBound}
             onChange={(e) => onChange({ ...action, decisionBound: Number(e.target.value) })}
@@ -256,6 +275,10 @@ export function ActionCardEditor({
             ))}
           </select>
         </div>
+      </div>
+
+      <div className="mb-4">
+        <BalanceMeter title="Action Balance" report={actionBalance} compact />
       </div>
 
       {/* Weighted Pool Bar if applicable */}

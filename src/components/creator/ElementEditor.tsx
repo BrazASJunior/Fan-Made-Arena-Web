@@ -1,8 +1,13 @@
 import { useState } from 'react';
 import { Plus, Save, Wand2 } from 'lucide-react';
+import { evaluateElementBalance } from '../../engine/balance';
 import { describeElement } from '../../engine/describe';
+import { DURATION_PRESETS } from '../../engine/presets';
 import type { ElementDef, EntityCollection, GameDatabase } from '../../types/game';
+import { resolveAssetUrl } from '../../utils/assets';
+import { BalanceMeter } from './BalanceMeter';
 import { EffectBlockEditor } from './EffectBlockEditor';
+import { QuickNumberInput } from './QuickNumberInput';
 import { createBlankAction } from './SkillTraitEditor';
 import { TriggerRuleEditor } from './TriggerRuleEditor';
 
@@ -27,6 +32,7 @@ export function ElementEditor({
     element.triggers.length > 0 && element.effects.length === 0 ? 'triggers' : 'effects'
   );
   const autoDesc = describeElement(element, db);
+  const balanceReport = evaluateElementBalance(element, db);
 
   return (
     <div className="space-y-5">
@@ -38,7 +44,7 @@ export function ElementEditor({
             onClick={() => onPickIcon(element.icon, (icon) => onChange({ ...element, icon }))}
             className="group relative h-20 w-20 shrink-0 overflow-hidden rounded-2xl border-2 border-slate-600 hover:border-amber-400"
           >
-            <img src={element.icon || './assets/images/Empty.png'} alt={element.name} className="h-full w-full object-cover" />
+            <img src={resolveAssetUrl(element.icon)} alt={element.name} className="h-full w-full object-cover" />
             <span className="absolute inset-x-0 bottom-0 bg-black/70 py-0.5 text-[10px] font-semibold text-amber-300 opacity-0 transition group-hover:opacity-100">
               Change
             </span>
@@ -98,19 +104,21 @@ export function ElementEditor({
 
         {/* Duration & Rules */}
         <div className="mt-4 flex flex-wrap items-center gap-5 border-t border-slate-800 pt-4">
-          <div>
-            <label className="mb-1 block text-[11px] text-slate-400">Default Duration (Turns)</label>
-            <input
-              type="number"
-              min={0}
+          <div className="w-52">
+            <QuickNumberInput
+              label="Default Duration (Turns)"
+              tooltip="Turns before this Element expires (unless Permanent is checked). Buffs & Barriers are normally temporary; Items are normally Permanent."
               disabled={element.permanent}
               value={element.permanent ? 0 : element.duration}
-              onChange={(e) => onChange({ ...element, duration: Math.max(0, Number(e.target.value) || 0) })}
-              className="w-28 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white disabled:opacity-40"
+              presets={DURATION_PRESETS}
+              onChange={(nextVal) => onChange({ ...element, duration: nextVal })}
             />
           </div>
 
-          <label className="flex items-center gap-2 text-xs text-slate-200">
+          <label
+            title="Permanent elements never expire from turn countdown (typical for Items and passive Buffs like Biomass)."
+            className="flex items-center gap-2 text-xs text-slate-200"
+          >
             <input
               type="checkbox"
               checked={element.permanent}
@@ -120,7 +128,10 @@ export function ElementEditor({
             <span>Permanent (never expires by turn count)</span>
           </label>
 
-          <label className="flex items-center gap-2 text-xs text-slate-200">
+          <label
+            title="Stackable elements accumulate stacks when re-applied, scaling Instant, Periodic, and Trigger effects."
+            className="flex items-center gap-2 text-xs text-slate-200"
+          >
             <input
               type="checkbox"
               checked={element.stackable}
@@ -130,7 +141,10 @@ export function ElementEditor({
             <span>Stackable (re-applying adds stacks)</span>
           </label>
 
-          <label className="flex items-center gap-2 text-xs text-slate-200">
+          <label
+            title="Unique elements can only exist once across the entire battlefield; applying a new one fades the previous instance."
+            className="flex items-center gap-2 text-xs text-slate-200"
+          >
             <input
               type="checkbox"
               checked={element.unique}
@@ -139,6 +153,10 @@ export function ElementEditor({
             />
             <span>Unique (only 1 instance across arena)</span>
           </label>
+        </div>
+
+        <div className="mt-4">
+          <BalanceMeter title={`${element.category} Power Value`} report={balanceReport} compact />
         </div>
       </div>
 

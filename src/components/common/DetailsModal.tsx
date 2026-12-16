@@ -1,26 +1,24 @@
 import { useState } from 'react';
 import { BookOpen, Link as LinkIcon, X } from 'lucide-react';
 import { describeElement, describeSkillOrTrait } from '../../engine/describe';
+import { collectEntityReferences, resolveEntity } from '../../engine/entityLinks';
+import { resolveAssetUrl } from '../../utils/assets';
 import type {
   ElementDef,
-  EntityCollection,
   EntityRef,
-  FMThingBase,
   GameDatabase,
   HeroDef,
   SkillDef,
   TraitDef,
 } from '../../types/game';
+import { EntityLink } from './EntityLink';
+import { RichEntityText } from './RichEntityText';
 
 interface DetailsModalProps {
   hero?: HeroDef;
   initialRef?: EntityRef;
   db: GameDatabase;
   onClose: () => void;
-}
-
-function resolveEntity(db: GameDatabase, ref: EntityRef): FMThingBase | undefined {
-  return (db[ref.collection] as FMThingBase[]).find((x) => x.id === ref.id);
 }
 
 export function DetailsModal({ hero, initialRef, db, onClose }: DetailsModalProps) {
@@ -44,22 +42,22 @@ export function DetailsModal({ hero, initialRef, db, onClose }: DetailsModalProp
           icon: db.traits.find((t) => t.id === hero.traitId)?.icon ?? './assets/images/Empty.png',
         },
         {
-          label: 'Q',
+          label: 'Q · Basic',
           ref: { collection: 'skills', id: hero.qSkillId },
           icon: db.skills.find((s) => s.id === hero.qSkillId)?.icon ?? './assets/images/Empty.png',
         },
         {
-          label: 'W',
+          label: 'W · Signature',
           ref: { collection: 'skills', id: hero.wSkillId },
           icon: db.skills.find((s) => s.id === hero.wSkillId)?.icon ?? './assets/images/Empty.png',
         },
         {
-          label: 'E',
+          label: 'E · Auxiliary',
           ref: { collection: 'skills', id: hero.eSkillId },
           icon: db.skills.find((s) => s.id === hero.eSkillId)?.icon ?? './assets/images/Empty.png',
         },
         {
-          label: 'R',
+          label: 'R · Alternative',
           ref: { collection: 'skills', id: hero.rSkillId },
           icon: db.skills.find((s) => s.id === hero.rSkillId)?.icon ?? './assets/images/Empty.png',
         },
@@ -84,10 +82,9 @@ export function DetailsModal({ hero, initialRef, db, onClose }: DetailsModalProp
 
   const rulesSummary = getRulesSummary();
 
-  const collectRefLabel = (col: EntityCollection, id: string) => {
-    const found = resolveEntity(db, { collection: col, id });
-    return found ? { name: found.name, icon: found.icon } : { name: id, icon: './assets/images/Empty.png' };
-  };
+  const referencedEntries = entity
+    ? collectEntityReferences(entity, activeRef.collection, db)
+    : [];
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
@@ -119,7 +116,7 @@ export function DetailsModal({ hero, initialRef, db, onClose }: DetailsModalProp
                       : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-600'
                   }`}
                 >
-                  <img src={t.icon} alt={t.label} className="h-5 w-5 rounded object-cover" />
+                  <img src={resolveAssetUrl(t.icon)} alt={t.label} className="h-5 w-5 rounded object-cover" />
                   <span>{t.label}</span>
                 </button>
               );
@@ -132,7 +129,7 @@ export function DetailsModal({ hero, initialRef, db, onClose }: DetailsModalProp
             <>
               <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
                 <img
-                  src={entity.icon || './assets/images/Empty.png'}
+                  src={resolveAssetUrl(entity.icon)}
                   alt={entity.name}
                   className="h-24 w-24 shrink-0 rounded-2xl border border-slate-700 object-cover shadow-lg"
                 />
@@ -156,8 +153,14 @@ export function DetailsModal({ hero, initialRef, db, onClose }: DetailsModalProp
               </div>
 
               {entity.text && (
-                <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 text-sm leading-relaxed text-slate-200 whitespace-pre-line">
-                  {entity.text}
+                <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 text-sm leading-relaxed text-slate-200">
+                  <RichEntityText
+                    text={entity.text}
+                    db={db}
+                    excludeRef={activeRef}
+                    preferredRefs={referencedEntries}
+                    onNavigate={(r) => setActiveRef(r)}
+                  />
                 </div>
               )}
 
@@ -166,32 +169,34 @@ export function DetailsModal({ hero, initialRef, db, onClose }: DetailsModalProp
                   <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-indigo-300">
                     Mechanics Breakdown
                   </h4>
-                  <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-indigo-100">
-                    {rulesSummary}
-                  </pre>
+                  <div className="font-sans text-xs leading-relaxed text-indigo-100">
+                    <RichEntityText
+                      text={rulesSummary}
+                      db={db}
+                      excludeRef={activeRef}
+                      preferredRefs={referencedEntries}
+                      onNavigate={(r) => setActiveRef(r)}
+                    />
+                  </div>
                 </div>
               )}
 
-              {entity.links && entity.links.length > 0 && (
+              {referencedEntries.length > 0 && (
                 <div>
                   <h4 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-400">
                     <LinkIcon className="h-3.5 w-3.5" />
-                    Linked Entries (click to inspect)
+                    Linked Entries (hover for card, click to inspect)
                   </h4>
                   <div className="flex flex-wrap gap-2">
-                    {entity.links.map((lk, idx) => {
-                      const info = collectRefLabel(lk.collection, lk.id);
-                      return (
-                        <button
-                          key={`${lk.collection}-${lk.id}-${idx}`}
-                          onClick={() => setActiveRef(lk)}
-                          className="flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-medium text-teal-300 hover:border-teal-400 hover:bg-slate-800"
-                        >
-                          <img src={info.icon} alt={info.name} className="h-5 w-5 rounded object-cover" />
-                          <span>{info.name}</span>
-                        </button>
-                      );
-                    })}
+                    {referencedEntries.map((lk, idx) => (
+                      <EntityLink
+                        key={`${lk.collection}-${lk.id}-${idx}`}
+                        entityRef={lk}
+                        db={db}
+                        variant="pill"
+                        onNavigate={(r) => setActiveRef(r)}
+                      />
+                    ))}
                   </div>
                 </div>
               )}

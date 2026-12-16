@@ -1,7 +1,8 @@
 import { BookOpen, Cpu, Database, Globe2, Sparkles, Swords, Users } from 'lucide-react';
 import { useDatabase } from '../../context/DatabaseContext';
+import { resolveAssetUrl } from '../../utils/assets';
 
-export type AppScreen = 'home' | 'select' | 'battle' | 'forge' | 'encyclopedia';
+export type AppScreen = 'home' | 'select' | 'battle' | 'database' | 'forge' | 'encyclopedia';
 
 interface HomeScreenProps {
   onNavigate: (screen: AppScreen, modeHint?: 'ai' | 'hotseat' | 'online') => void;
@@ -16,13 +17,13 @@ export function HomeScreen({ onNavigate, onOpenDbSettings }: HomeScreenProps) {
       {/* Subtle atmospheric backdrop */}
       <div
         className="pointer-events-none absolute inset-0 bg-cover bg-center opacity-15"
-        style={{ backgroundImage: "url('./assets/images/backgrounds/RedVsBlue.jpg')" }}
+        style={{ backgroundImage: `url('${resolveAssetUrl('assets/images/backgrounds/RedVsBlue.jpg')}')` }}
       />
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-slate-950/70 via-slate-950/85 to-slate-950" />
 
       <div className="relative mx-auto flex max-w-6xl flex-col items-center px-4 py-12 text-center">
         <img
-          src="./assets/images/Tittle.png"
+          src={resolveAssetUrl('assets/images/Tittle.png')}
           alt="Fan-Made Arena"
           className="mb-4 h-28 w-auto drop-shadow-[0_0_24px_rgba(245,158,11,0.35)] sm:h-36"
         />
@@ -91,7 +92,22 @@ export function HomeScreen({ onNavigate, onOpenDbSettings }: HomeScreenProps) {
         </div>
 
         {/* Forge & Tools Row */}
-        <div className="mt-5 grid w-full gap-4 sm:grid-cols-3">
+        <div className="mt-5 grid w-full gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <button
+            onClick={() => onNavigate('database')}
+            className="flex items-center gap-4 rounded-2xl border border-indigo-500/40 bg-indigo-950/25 p-4 text-left transition hover:border-indigo-400 hover:bg-indigo-950/40"
+          >
+            <div className="rounded-xl bg-indigo-500/20 p-3 text-indigo-300">
+              <Database className="h-6 w-6" />
+            </div>
+            <div>
+              <div className="text-sm font-bold text-white">Database Viewer</div>
+              <div className="text-xs text-slate-400">
+                Browse Heroes, Skills &amp; Element Cards
+              </div>
+            </div>
+          </button>
+
           <button
             onClick={() => onNavigate('forge')}
             className="flex items-center gap-4 rounded-2xl border border-emerald-500/40 bg-emerald-950/25 p-4 text-left transition hover:border-emerald-400 hover:bg-emerald-950/40"

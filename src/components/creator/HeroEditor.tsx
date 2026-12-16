@@ -1,6 +1,14 @@
 import { Edit3, Play, Plus, Save } from 'lucide-react';
+import { evaluateHeroBalance, evaluateSkillBalance, evaluateTraitBalance } from '../../engine/balance';
 import { describeSkillOrTrait } from '../../engine/describe';
-import type { EntityCollection, GameDatabase, HeroDef } from '../../types/game';
+import { collectEntityReferences } from '../../engine/entityLinks';
+import { HERO_HP_PRESETS, HERO_SPEED_PRESETS, STATUS_LIFE_PRESETS } from '../../engine/presets';
+import type { EntityCollection, EntityRef, GameDatabase, HeroDef, SkillDef, TraitDef } from '../../types/game';
+import { resolveAssetUrl } from '../../utils/assets';
+import { EntityLink } from '../common/EntityLink';
+import { RichEntityText } from '../common/RichEntityText';
+import { BalanceMeter } from './BalanceMeter';
+import { QuickNumberInput } from './QuickNumberInput';
 
 interface HeroEditorProps {
   hero: HeroDef;
@@ -14,6 +22,7 @@ interface HeroEditorProps {
     slotKey: 'universeId' | 'traitId' | 'qSkillId' | 'wSkillId' | 'eSkillId' | 'rSkillId'
   ) => void;
   onTestHeroInArena: (heroId: string) => void;
+  onOpenInDatabase?: (ref: EntityRef) => void;
 }
 
 export function HeroEditor({
@@ -25,6 +34,7 @@ export function HeroEditor({
   onEditSubEntity,
   onCreateSubEntity,
   onTestHeroInArena,
+  onOpenInDatabase,
 }: HeroEditorProps) {
   const slots: Array<{
     key: 'traitId' | 'qSkillId' | 'wSkillId' | 'eSkillId' | 'rSkillId';
@@ -33,11 +43,13 @@ export function HeroEditor({
     collection: 'traits' | 'skills';
   }> = [
     { key: 'traitId', badge: 'TRAIT', label: 'Passive / Battle-Start Trait', collection: 'traits' },
-    { key: 'qSkillId', badge: 'Q', label: 'Primary Skill (Q)', collection: 'skills' },
-    { key: 'wSkillId', badge: 'W', label: 'Tactical Skill (W)', collection: 'skills' },
-    { key: 'eSkillId', badge: 'E', label: 'Defense / Utility Skill (E)', collection: 'skills' },
-    { key: 'rSkillId', badge: 'R', label: 'Ultimate Skill (R)', collection: 'skills' },
+    { key: 'qSkillId', badge: 'Q', label: 'Basic Skill (Q)', collection: 'skills' },
+    { key: 'wSkillId', badge: 'W', label: 'Signature Skill (W)', collection: 'skills' },
+    { key: 'eSkillId', badge: 'E', label: 'Auxiliary Skill (E)', collection: 'skills' },
+    { key: 'rSkillId', badge: 'R', label: 'Alternative Skill (R)', collection: 'skills' },
   ];
+
+  const heroBalance = evaluateHeroBalance(hero, db);
 
   return (
     <div className="space-y-5">
@@ -49,7 +61,7 @@ export function HeroEditor({
             onClick={() => onPickIcon(hero.icon, (icon) => onChange({ ...hero, icon }))}
             className="group relative h-28 w-28 shrink-0 overflow-hidden rounded-2xl border-2 border-amber-500/60 shadow-lg hover:border-amber-300"
           >
-            <img src={hero.icon || './assets/images/Empty.png'} alt={hero.name} className="h-full w-full object-cover" />
+            <img src={resolveAssetUrl(hero.icon)} alt={hero.name} className="h-full w-full object-cover" />
             <span className="absolute inset-x-0 bottom-0 bg-black/75 py-1 text-[11px] font-semibold text-amber-300 opacity-0 transition group-hover:opacity-100">
               Change Portrait
             </span>
@@ -133,30 +145,39 @@ export function HeroEditor({
         </div>
 
         {/* Base Stats */}
-        <div className="mt-5 grid grid-cols-2 gap-3 border-t border-slate-800 pt-4 sm:grid-cols-4">
-          {(
-            [
-              ['maximumLife', 'Max Life'],
-              ['currentLife', 'Starting Life'],
-              ['minimumLife', 'Death Threshold'],
-              ['speed', 'Base Speed'],
-            ] as const
-          ).map(([key, label]) => (
-            <div key={key}>
-              <label className="mb-1 block text-[11px] font-medium text-slate-400">{label}</label>
-              <input
-                type="number"
-                value={hero.stats[key]}
-                onChange={(e) =>
-                  onChange({
-                    ...hero,
-                    stats: { ...hero.stats, [key]: Number(e.target.value) || 0 },
-                  })
-                }
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm font-semibold text-white"
-              />
-            </div>
-          ))}
+        <div className="mt-5 grid grid-cols-1 gap-3 border-t border-slate-800 pt-4 sm:grid-cols-2 lg:grid-cols-4">
+          <QuickNumberInput
+            label="Max Life"
+            tooltip="Hero's maximum health points (100 is standard baseline)."
+            value={hero.stats.maximumLife}
+            presets={HERO_HP_PRESETS}
+            onChange={(v) => onChange({ ...hero, stats: { ...hero.stats, maximumLife: v } })}
+          />
+          <QuickNumberInput
+            label="Starting Life"
+            tooltip="Health points at battle start (usually equals Max Life)."
+            value={hero.stats.currentLife}
+            presets={HERO_HP_PRESETS}
+            onChange={(v) => onChange({ ...hero, stats: { ...hero.stats, currentLife: v } })}
+          />
+          <QuickNumberInput
+            label="Death Threshold"
+            tooltip="HP at which the Hero dies (0 by default; negative lets a hero survive past 0 HP)."
+            value={hero.stats.minimumLife}
+            presets={STATUS_LIFE_PRESETS}
+            onChange={(v) => onChange({ ...hero, stats: { ...hero.stats, minimumLife: v } })}
+          />
+          <QuickNumberInput
+            label="Base Speed"
+            tooltip="Multiplies every Action's priority by (Speed + 10). 0 is standard baseline."
+            value={hero.stats.speed}
+            presets={HERO_SPEED_PRESETS}
+            onChange={(v) => onChange({ ...hero, stats: { ...hero.stats, speed: v } })}
+          />
+        </div>
+
+        <div className="mt-4">
+          <BalanceMeter title="Hero Overall Balance" report={heroBalance} />
         </div>
       </div>
 
@@ -171,6 +192,17 @@ export function HeroEditor({
             const currentId = hero[slot.key];
             const item = pool.find((x) => x.id === currentId);
             const mechanics = item ? describeSkillOrTrait(item, db) : '';
+            const itemRef: EntityRef | undefined = item
+              ? { collection: slot.collection, id: item.id }
+              : undefined;
+            const linkedRefs = item
+              ? collectEntityReferences(item, slot.collection, db)
+              : [];
+            const slotBalance = item
+              ? slot.collection === 'traits'
+                ? evaluateTraitBalance(item as TraitDef, db)
+                : evaluateSkillBalance(item as SkillDef, db)
+              : null;
 
             return (
               <div
@@ -184,6 +216,20 @@ export function HeroEditor({
                         {slot.badge}
                       </span>
                       <span className="text-xs font-semibold text-slate-300">{slot.label}</span>
+                      {slotBalance && (
+                        <span
+                          title="Estimated balance score of this slot"
+                          className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                            slotBalance.score < -15
+                              ? 'bg-sky-500/15 text-sky-300'
+                              : slotBalance.score > 15
+                              ? 'bg-rose-500/15 text-rose-300'
+                              : 'bg-emerald-500/15 text-emerald-300'
+                          }`}
+                        >
+                          {slotBalance.score > 0 ? `+${slotBalance.score}` : slotBalance.score}
+                        </span>
+                      )}
                     </div>
                     <div className="flex gap-1.5">
                       {item && (
@@ -209,7 +255,7 @@ export function HeroEditor({
 
                   <div className="flex items-center gap-3">
                     <img
-                      src={item?.icon || './assets/images/Empty.png'}
+                      src={resolveAssetUrl(item?.icon)}
                       alt={item?.name || slot.badge}
                       className="h-12 w-12 shrink-0 rounded-xl border border-slate-700 object-cover"
                     />
@@ -227,14 +273,45 @@ export function HeroEditor({
                   </div>
 
                   {item?.text && (
-                    <p className="mt-2.5 text-xs text-slate-300">{item.text}</p>
+                    <p className="mt-2.5 text-xs text-slate-300">
+                      <RichEntityText
+                        text={item.text}
+                        db={db}
+                        excludeRef={itemRef}
+                        preferredRefs={linkedRefs}
+                        onNavigate={onOpenInDatabase}
+                      />
+                    </p>
                   )}
                 </div>
 
                 {mechanics && (
-                  <pre className="mt-2.5 max-h-28 overflow-y-auto whitespace-pre-wrap rounded-lg border border-slate-800 bg-slate-950/70 p-2 font-sans text-[11px] leading-relaxed text-slate-400">
-                    {mechanics}
-                  </pre>
+                  <div className="mt-2.5 max-h-32 overflow-y-auto rounded-lg border border-slate-800 bg-slate-950/70 p-2 font-sans text-[11px] leading-relaxed text-slate-300">
+                    <RichEntityText
+                      text={mechanics}
+                      db={db}
+                      excludeRef={itemRef}
+                      preferredRefs={linkedRefs}
+                      onNavigate={onOpenInDatabase}
+                    />
+                  </div>
+                )}
+
+                {linkedRefs.length > 0 && (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-slate-800/70 pt-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                      Linked Elements:
+                    </span>
+                    {linkedRefs.map((ref) => (
+                      <EntityLink
+                        key={`${ref.collection}:${ref.id}`}
+                        entityRef={ref}
+                        db={db}
+                        variant="pill"
+                        onNavigate={onOpenInDatabase}
+                      />
+                    ))}
+                  </div>
                 )}
               </div>
             );

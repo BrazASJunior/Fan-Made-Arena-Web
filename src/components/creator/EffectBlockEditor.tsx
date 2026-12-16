@@ -1,13 +1,28 @@
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
+import { RichEntityText } from '../common/RichEntityText';
+import { evaluateEffectBalance } from '../../engine/balance';
 import { describeEffect } from '../../engine/describe';
+import {
+  ACCURACY_PRESETS,
+  BARRIER_CHARGES_PRESETS,
+  CHANCE_PRESETS,
+  CONTROL_TURNS_PRESETS,
+  DAMAGE_HEAL_PRESETS,
+  DURATION_PRESETS,
+  ELEMENT_STACKS_PRESETS,
+  FORCE_BONUS_PRESETS,
+  FORCE_POWER_PRESETS,
+  STATUS_LIFE_PRESETS,
+  STATUS_SPEED_PRESETS,
+} from '../../engine/presets';
 import {
   ALL_DENIALS,
   ALL_FORCES,
   ALL_PROTECTIONS,
   DYNAMIC_SELECTORS,
-  ELEMENT_CHANGERS,
   STATUS_KEYS,
   TARGET_RESOLVERS,
+  getOperationOptionsForEffectType,
 } from '../../engine/taxonomy';
 import type {
   Denial,
@@ -23,6 +38,7 @@ import type {
   StatusKey,
   TargetResolver,
 } from '../../types/game';
+import { FieldLabel, QuickNumberInput } from './QuickNumberInput';
 
 interface EffectBlockEditorProps {
   effect: EffectDefinition;
@@ -37,14 +53,29 @@ interface EffectBlockEditorProps {
   onCreateLinkedEntity?: (collection: EntityCollection, assignToEffect: (newId: string) => void) => void;
 }
 
-type CategoryGroup = 'combat' | 'element' | 'control' | 'forcestat' | 'status';
+type CategoryGroup = 'basic' | 'element' | 'control' | 'force' | 'status';
 
 function getCategory(type: EffectType): CategoryGroup {
-  if (type === 'Damage' || type === 'Heal') return 'combat';
+  if (type === 'Damage' || type === 'Heal') return 'basic';
   if (type === 'Buff' || type === 'Barrier' || type === 'Item' || type === 'Field' || type === 'Minion') return 'element';
   if (type === 'Denial' || type === 'Protection') return 'control';
   if (type === 'Status') return 'status';
-  return 'forcestat';
+  return 'force';
+}
+
+function getIntensityPresets(effect: EffectDefinition) {
+  if (effect.type === 'Damage' || effect.type === 'Heal') return DAMAGE_HEAL_PRESETS;
+  if (effect.type === 'Barrier') return BARRIER_CHARGES_PRESETS;
+  if (effect.type === 'Buff' || effect.type === 'Item' || effect.type === 'Field' || effect.type === 'Minion') {
+    return ELEMENT_STACKS_PRESETS;
+  }
+  if (effect.type === 'Denial' || effect.type === 'Protection') return CONTROL_TURNS_PRESETS;
+  if (effect.type === 'Power' || effect.type === 'Vulnerability') return FORCE_POWER_PRESETS;
+  if (effect.type === 'Bonus' || effect.type === 'Resistance') return FORCE_BONUS_PRESETS;
+  if (effect.type === 'Status') {
+    return effect.statusKey === 'Speed' ? STATUS_SPEED_PRESETS : STATUS_LIFE_PRESETS;
+  }
+  return DAMAGE_HEAL_PRESETS;
 }
 
 export function EffectBlockEditor({
@@ -60,9 +91,12 @@ export function EffectBlockEditor({
   onCreateLinkedEntity,
 }: EffectBlockEditorProps) {
   const category = getCategory(effect.type);
+  const operationOptions = getOperationOptionsForEffectType(effect.type);
+  const intensityPresets = getIntensityPresets(effect);
+  const effectBalance = evaluateEffectBalance(effect, db);
 
   const switchCategory = (cat: CategoryGroup) => {
-    if (cat === 'combat') {
+    if (cat === 'basic') {
       onChange({ ...effect, type: 'Damage', force: effect.force ?? 'Slashing', intensity: effect.intensity || 10 });
     } else if (cat === 'element') {
       onChange({
@@ -81,7 +115,7 @@ export function EffectBlockEditor({
         denial: 'Stun',
         intensity: effect.intensity || 1,
       });
-    } else if (cat === 'forcestat') {
+    } else if (cat === 'force') {
       onChange({
         ...effect,
         type: 'Power',
@@ -124,9 +158,12 @@ export function EffectBlockEditor({
       ? 'minions'
       : null;
 
+  const currentOpValid = operationOptions.some((o) => o.op === (effect.operation ?? 'Add'));
+  const selectedOp = currentOpValid ? (effect.operation ?? 'Add') : operationOptions[0]?.op ?? 'Add';
+
   return (
     <div className="rounded-xl border border-slate-700/80 bg-slate-900/90 p-3.5 shadow-sm">
-      {/* Header + Category Switcher */}
+      {/* Header + Renamed Category Tabs with Tooltips */}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] font-bold text-amber-300">
@@ -134,26 +171,37 @@ export function EffectBlockEditor({
           </span>
           {(
             [
-              ['combat', 'Damage / Heal'],
-              ['element', 'Buff / Barrier / Item / Field / Minion'],
-              ['control', 'Denial / Protection'],
-              ['forcestat', 'Force Stat'],
-              ['status', 'HP / Speed'],
+              ['basic', 'Basic', 'Damage / Heal'],
+              ['element', 'Element', 'Buff / Barrier / Item / Field / Minion'],
+              ['control', 'Control', 'Denial / Protection'],
+              ['force', 'Force', 'Power / Bonus / Resistance / Vulnerability'],
+              ['status', 'Status', 'Maximum / Current / Minimum Life / Speed'],
             ] as const
-          ).map(([catKey, label]) => (
+          ).map(([catKey, label, tip]) => (
             <button
               key={catKey}
               type="button"
+              title={tip}
               onClick={() => switchCategory(catKey)}
               className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
                 category === catKey
-                  ? 'bg-amber-500 text-slate-950'
+                  ? 'bg-amber-500 text-slate-950 font-bold'
                   : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
               }`}
             >
               {label}
             </button>
           ))}
+          <span
+            title="Estimated balance contribution of this single effect"
+            className={`ml-1 rounded px-2 py-0.5 font-mono text-[10px] font-bold ${
+              effectBalance.score < 0
+                ? 'bg-sky-500/15 text-sky-300'
+                : 'bg-amber-500/15 text-amber-300'
+            }`}
+          >
+            {effectBalance.score > 0 ? `+${effectBalance.score}` : effectBalance.score} bal
+          </span>
         </div>
 
         <div className="flex items-center gap-1">
@@ -164,7 +212,7 @@ export function EffectBlockEditor({
                 disabled={index === 0}
                 onClick={() => onMove(-1)}
                 className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-30"
-                title="Move up"
+                title="Move effect earlier in execution order"
               >
                 <ArrowUp className="h-3.5 w-3.5" />
               </button>
@@ -173,7 +221,7 @@ export function EffectBlockEditor({
                 disabled={index === total - 1}
                 onClick={() => onMove(1)}
                 className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-30"
-                title="Move down"
+                title="Move effect later in execution order"
               >
                 <ArrowDown className="h-3.5 w-3.5" />
               </button>
@@ -196,7 +244,12 @@ export function EffectBlockEditor({
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {/* Specific Type */}
         <div>
-          <label className="mb-1 block text-[11px] text-slate-400">Effect Type</label>
+          <div className="mb-1">
+            <FieldLabel
+              label="Effect Type"
+              tooltip="Exact mechanic executed by this effect block."
+            />
+          </div>
           <select
             value={effect.type}
             onChange={(e) => {
@@ -207,11 +260,15 @@ export function EffectBlockEditor({
               if (nextType === 'Item') patch.entityId = db.items[0]?.id;
               if (nextType === 'Field') patch.entityId = db.fields[0]?.id;
               if (nextType === 'Minion') patch.entityId = db.minions[0]?.id;
+              const validOps = getOperationOptionsForEffectType(nextType);
+              if (!validOps.some((o) => o.op === effect.operation)) {
+                patch.operation = validOps[0]?.op ?? 'Add';
+              }
               onChange({ ...effect, ...patch });
             }}
             className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
           >
-            {category === 'combat' && (
+            {category === 'basic' && (
               <>
                 <option value="Damage">Damage</option>
                 <option value="Heal">Heal</option>
@@ -219,11 +276,11 @@ export function EffectBlockEditor({
             )}
             {category === 'element' && (
               <>
-                <option value="Buff">Buff</option>
-                <option value="Barrier">Barrier</option>
-                <option value="Item">Item</option>
-                <option value="Field">Field (Global)</option>
-                <option value="Minion">Minion</option>
+                <option value="Buff">Buff (Temporary Carried)</option>
+                <option value="Barrier">Barrier (Bonus HP Shield)</option>
+                <option value="Item">Item (Everlasting Carried)</option>
+                <option value="Field">Field (Global Environment)</option>
+                <option value="Minion">Minion (Single-Skill Unit)</option>
               </>
             )}
             {category === 'control' && (
@@ -232,7 +289,7 @@ export function EffectBlockEditor({
                 <option value="Protection">Protection (Guard Target)</option>
               </>
             )}
-            {category === 'forcestat' && (
+            {category === 'force' && (
               <>
                 <option value="Power">Power (% Damage/Heal Boost)</option>
                 <option value="Bonus">Bonus (Flat Damage/Heal Boost)</option>
@@ -240,14 +297,19 @@ export function EffectBlockEditor({
                 <option value="Vulnerability">Vulnerability (% Taken Boost)</option>
               </>
             )}
-            {category === 'status' && <option value="Status">Status (HP / Speed)</option>}
+            {category === 'status' && <option value="Status">Status (Life / Speed)</option>}
           </select>
         </div>
 
         {/* Classification (for Element effects) */}
         {contextMode === 'element' && (
           <div>
-            <label className="mb-1 block text-[11px] text-slate-400">Timing</label>
+            <div className="mb-1">
+              <FieldLabel
+                label="Timing"
+                tooltip="Instant fires once when applied. Periodic triggers every turn. Modifier applies stats while active and reverts them when the element fades."
+              />
+            </div>
             <select
               value={effect.classification}
               onChange={(e) => onChange({ ...effect, classification: e.target.value as EffectClass })}
@@ -259,29 +321,28 @@ export function EffectBlockEditor({
                     ? 'Instant (On Apply)'
                     : c === 'Periodic'
                     ? 'Periodic (Every Turn)'
-                    : 'Modifier (Active & Reversed on Fade)'}
+                    : 'Modifier (Active & Reverted on Fade)'}
                 </option>
               ))}
             </select>
           </div>
         )}
 
-        {/* Operation (non-combat) */}
-        {category !== 'combat' && (
+        {/* Contextual Glossary Operation */}
+        {category !== 'basic' && (
           <div>
-            <label className="mb-1 block text-[11px] text-slate-400">Operation</label>
+            <div className="mb-1">
+              <FieldLabel
+                label="Operation"
+                tooltip="Uses the exact rescued glossary verbs for the chosen Effect Type (e.g. Buff: Apply/Dispel/Absorb/Expel; Barrier: Build/Detach/Replace/Transfer)."
+              />
+            </div>
             <select
-              value={effect.operation ?? 'Add'}
+              value={selectedOp}
               onChange={(e) => onChange({ ...effect, operation: e.target.value as ElementChanger })}
               className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
             >
-              {ELEMENT_CHANGERS.filter((c) =>
-                category === 'element'
-                  ? effect.type === 'Minion'
-                    ? ['Add', 'Remove', 'Steal', 'GiveAway', 'Replace'].includes(c.op)
-                    : ['Add', 'Remove', 'Steal', 'GiveAway'].includes(c.op)
-                  : true
-              ).map((c) => (
+              {operationOptions.map((c) => (
                 <option key={c.op} value={c.op}>
                   {c.label} — {c.hint}
                 </option>
@@ -290,28 +351,37 @@ export function EffectBlockEditor({
           </div>
         )}
 
-        {/* Intensity */}
-        <div>
-          <label className="mb-1 block text-[11px] text-slate-400">
-            {category === 'control'
+        {/* Intensity with 5-tier colored shortcut dots */}
+        <QuickNumberInput
+          label={
+            category === 'control'
               ? 'Turns / Intensity'
+              : effect.type === 'Barrier'
+              ? 'Barrier HP / Charges'
               : category === 'element'
               ? 'Stacks / Charges'
-              : 'Intensity / Amount'}
-          </label>
-          <input
-            type="number"
-            value={effect.intensity}
-            onChange={(e) => onChange({ ...effect, intensity: Number(e.target.value) || 0 })}
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
-          />
-        </div>
+              : 'Intensity / Amount'
+          }
+          tooltip={
+            effect.type === 'Barrier'
+              ? 'Shield points added (absorbs damage before target HP). Use the 5 colored dots for standard tiers, ▲/▼ for ±10%, or (-) to invert.'
+              : 'Numeric strength, stacks, or turn count. Use the 5 colored dots for standard presets, ▲/▼ for ±10% of the active preset, or (-) to multiply by -1.'
+          }
+          value={effect.intensity}
+          presets={intensityPresets}
+          onChange={(nextVal) => onChange({ ...effect, intensity: nextVal })}
+        />
 
         {/* Force / Dual Force */}
-        {(category === 'combat' || category === 'forcestat') && (
+        {(category === 'basic' || category === 'force') && (
           <>
             <div>
-              <label className="mb-1 block text-[11px] text-slate-400">Primary Force</label>
+              <div className="mb-1">
+                <FieldLabel
+                  label="Primary Force"
+                  tooltip="Damage/stat element (Slashing, Fire, Soul, etc.). Group Forces (Physical, Elemental, Mystical, Sensory, All) affect all forces in that group."
+                />
+              </div>
               <select
                 value={effect.force ?? 'Slashing'}
                 onChange={(e) => onChange({ ...effect, force: e.target.value as Force })}
@@ -325,7 +395,12 @@ export function EffectBlockEditor({
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-[11px] text-slate-400">Secondary Force (Optional)</label>
+              <div className="mb-1">
+                <FieldLabel
+                  label="Secondary Force (Optional)"
+                  tooltip="Optional dual-force element (e.g. Slashing + Soul). Both forces' Power, Bonus, Resistance, and Vulnerability combine in the formula."
+                />
+              </div>
               <select
                 value={effect.secondaryForce ?? ''}
                 onChange={(e) =>
@@ -347,7 +422,12 @@ export function EffectBlockEditor({
         {/* Denial / Protection */}
         {effect.type === 'Denial' && (
           <div>
-            <label className="mb-1 block text-[11px] text-slate-400">Denial Type</label>
+            <div className="mb-1">
+              <FieldLabel
+                label="Denial Type"
+                tooltip="Prevents the target from projecting matching Actions (see Encyclopedia for the full 20-Denial matrix)."
+              />
+            </div>
             <select
               value={effect.denial ?? 'Stun'}
               onChange={(e) => onChange({ ...effect, denial: e.target.value as Denial })}
@@ -363,7 +443,12 @@ export function EffectBlockEditor({
         )}
         {effect.type === 'Protection' && (
           <div>
-            <label className="mb-1 block text-[11px] text-slate-400">Protection Type</label>
+            <div className="mb-1">
+              <FieldLabel
+                label="Protection Type"
+                tooltip="Blocks incoming matching Actions targeting this character (see Encyclopedia for the full 20-Protection matrix)."
+              />
+            </div>
             <select
               value={effect.protection ?? 'Dodge'}
               onChange={(e) => onChange({ ...effect, protection: e.target.value as Protection })}
@@ -381,7 +466,12 @@ export function EffectBlockEditor({
         {/* Status Key */}
         {effect.type === 'Status' && (
           <div>
-            <label className="mb-1 block text-[11px] text-slate-400">Character Status</label>
+            <div className="mb-1">
+              <FieldLabel
+                label="Character Status"
+                tooltip="Maximum_Life = cap, Current_Life = HP, Minimum_Life = death threshold (usually 0), Speed = turn priority multiplier."
+              />
+            </div>
             <select
               value={effect.statusKey ?? 'Maximum_Life'}
               onChange={(e) => onChange({ ...effect, statusKey: e.target.value as StatusKey })}
@@ -400,7 +490,12 @@ export function EffectBlockEditor({
         {category === 'element' && (
           <>
             <div>
-              <label className="mb-1 block text-[11px] text-slate-400">Selection Mode</label>
+              <div className="mb-1">
+                <FieldLabel
+                  label="Selection Mode"
+                  tooltip="Choose a Specific Entity or resolve dynamically at cast time (e.g. RandomOnTarget for Sequence Extraction, RandomOnDatabase for Mutation Weaving)."
+                />
+              </div>
               <select
                 value={effect.elementSelector ?? 'Static'}
                 onChange={(e) =>
@@ -418,9 +513,12 @@ export function EffectBlockEditor({
 
             {(!effect.elementSelector || effect.elementSelector === 'Static') && (
               <div className="sm:col-span-2">
-                <label className="mb-1 block text-[11px] text-slate-400">
-                  Target {effect.type}
-                </label>
+                <div className="mb-1">
+                  <FieldLabel
+                    label={`Target ${effect.type}`}
+                    tooltip={`Choose which ${effect.type} definition to use, or click + New to create one right now.`}
+                  />
+                </div>
                 <div className="flex gap-1.5">
                   <select
                     value={effect.entityId ?? ''}
@@ -453,25 +551,25 @@ export function EffectBlockEditor({
             )}
 
             {effect.type !== 'Minion' && (
-              <div>
-                <label className="mb-1 block text-[11px] text-slate-400">Extra Duration (turns)</label>
-                <input
-                  type="number"
-                  min={0}
-                  value={effect.durationInTurns ?? 0}
-                  onChange={(e) =>
-                    onChange({ ...effect, durationInTurns: Number(e.target.value) || 0 })
-                  }
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
-                />
-              </div>
+              <QuickNumberInput
+                label="Extra Duration (turns)"
+                tooltip="Extra turns added on top of the Element's base Duration when applied by this effect (e.g. Metamorphosis sets +4 turns on Demonic Form)."
+                value={effect.durationInTurns ?? 0}
+                presets={DURATION_PRESETS}
+                onChange={(nextVal) => onChange({ ...effect, durationInTurns: nextVal })}
+              />
             )}
           </>
         )}
 
         {/* Targeting */}
         <div>
-          <label className="mb-1 block text-[11px] text-slate-400">Effect Target</label>
+          <div className="mb-1">
+            <FieldLabel
+              label="Effect Target"
+              tooltip="Who receives this effect: Selected Aim, Self (caster), Area (AllFoes/AllAllies), Random, or Trigger Caster/Target inside reactive rules."
+            />
+          </div>
           <select
             value={effect.target}
             onChange={(e) => onChange({ ...effect, target: e.target.value as TargetResolver })}
@@ -486,50 +584,40 @@ export function EffectBlockEditor({
         </div>
 
         {/* Accuracy */}
-        <div>
-          <label className="mb-1 block text-[11px] text-slate-400">Accuracy (%)</label>
-          <input
-            type="number"
-            min={1}
-            max={100}
-            value={effect.accuracy}
-            onChange={(e) =>
-              onChange({ ...effect, accuracy: Math.max(1, Math.min(100, Number(e.target.value) || 100)) })
-            }
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
-          />
-        </div>
+        <QuickNumberInput
+          label="Accuracy (%)"
+          tooltip="Rolled when this effect actually executes in the priority queue. If the 0–99 roll is >= Accuracy, the effect visibly Misses in combat."
+          value={effect.accuracy}
+          presets={ACCURACY_PRESETS}
+          onChange={(nextVal) => onChange({ ...effect, accuracy: nextVal })}
+        />
 
-        {/* Chance / Weighted Pool (only in Action editor) */}
+        {/* Include Chance / Weighted Pool (only in Action editor) */}
         {contextMode === 'action' && (
-          <div>
-            <label className="mb-1 block text-[11px] text-slate-400">
-              {effect.absoluteChance ? 'Include Chance (%)' : 'Random Pool Weight'}
-            </label>
-            <div className="flex gap-1.5">
-              <input
-                type="number"
-                min={0}
-                value={effect.chance}
-                onChange={(e) => onChange({ ...effect, chance: Math.max(0, Number(e.target.value) || 0) })}
-                className="w-20 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white"
-              />
-              <select
-                value={effect.absoluteChance ? 'abs' : 'pool'}
-                onChange={(e) => onChange({ ...effect, absoluteChance: e.target.value === 'abs' })}
-                className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-[11px] text-slate-200"
-              >
-                <option value="abs">Independent %</option>
-                <option value="pool">Weighted Pool</option>
-              </select>
-            </div>
+          <div className="space-y-1">
+            <QuickNumberInput
+              label={effect.absoluteChance ? 'Include Chance (%)' : 'Random Pool Weight'}
+              tooltip="Rolled when the Action is cast (before execution) to decide whether this effect is included. In Independent % mode, each effect rolls its own 0–100% chance. In Weighted Pool mode, all pooled effects share ONE dice roll so exactly one outcome is picked proportionally to its weight (e.g. 25% Healthy Larva vs 75% Failed Larva)."
+              value={effect.chance}
+              presets={CHANCE_PRESETS}
+              onChange={(nextVal) => onChange({ ...effect, chance: nextVal })}
+            />
+            <select
+              value={effect.absoluteChance ? 'abs' : 'pool'}
+              onChange={(e) => onChange({ ...effect, absoluteChance: e.target.value === 'abs' })}
+              title="Independent % rolls each effect separately; Weighted Pool picks 1 effect from the shared pool."
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-slate-200"
+            >
+              <option value="abs">Independent % (Roll Separately)</option>
+              <option value="pool">Weighted Pool (Pick 1 From Group)</option>
+            </select>
           </div>
         )}
       </div>
 
       {/* Plain-English Live Preview */}
       <div className="mt-3 rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-1.5 text-xs text-emerald-300">
-        {describeEffect(effect, db)}
+        <RichEntityText text={describeEffect(effect, db)} db={db} />
       </div>
     </div>
   );

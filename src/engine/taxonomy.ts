@@ -376,6 +376,183 @@ export const TRIGGER_GROUPS: Array<{
   },
 ];
 
+export interface OperationOption {
+  op: ElementChanger;
+  label: string;
+  hint: string;
+}
+
+export const ELEMENT_OPERATION_LABELS: Record<
+  'Buff' | 'Barrier' | 'Item' | 'Field' | 'Minion',
+  Array<OperationOption>
+> = {
+  Buff: [
+    { op: 'Add', label: 'Apply', hint: 'Apply buff stacks to the target' },
+    { op: 'Remove', label: 'Dispel', hint: 'Remove buff from the target' },
+    { op: 'Steal', label: 'Absorb', hint: 'Take buff from target onto caster' },
+    { op: 'GiveAway', label: 'Expel', hint: 'Transfer buff from caster to target' },
+  ],
+  Barrier: [
+    { op: 'Add', label: 'Build', hint: 'Build barrier shield points on the target' },
+    { op: 'Remove', label: 'Detach', hint: 'Remove barrier from the target' },
+    { op: 'Steal', label: 'Replace', hint: 'Steal/relocate barrier from target onto caster' },
+    { op: 'GiveAway', label: 'Transfer', hint: 'Transfer barrier from caster to target' },
+  ],
+  Item: [
+    { op: 'Add', label: 'Create', hint: 'Create everlasting item on the target' },
+    { op: 'Remove', label: 'Break', hint: 'Break and destroy item on the target' },
+    { op: 'Steal', label: 'Steal', hint: 'Steal item from target onto caster' },
+    { op: 'GiveAway', label: 'Give', hint: 'Give item from caster to target' },
+  ],
+  Field: [
+    { op: 'Add', label: 'Establish', hint: 'Establish global field affecting all characters' },
+    { op: 'Remove', label: 'Destroy', hint: 'Destroy active global field' },
+    { op: 'Steal', label: 'Claim', hint: 'Claim ownership of active field for caster' },
+    { op: 'GiveAway', label: 'Pass', hint: 'Pass ownership of active field to target' },
+  ],
+  Minion: [
+    { op: 'Add', label: 'Spawn', hint: 'Spawn a new allied minion into the arena' },
+    { op: 'Remove', label: 'Unsummon', hint: 'Dismiss and remove target minion' },
+    { op: 'Steal', label: 'Enslave', hint: 'Seize control of enemy minion for caster' },
+    { op: 'GiveAway', label: 'Bind', hint: 'Hand minion control to target character' },
+    { op: 'Replace', label: 'Transform', hint: 'Transform target minion into another Minion type' },
+  ],
+};
+
+export function getOperationOptionsForEffectType(type: EffectType): OperationOption[] {
+  if (type === 'Buff' || type === 'Barrier' || type === 'Item' || type === 'Field' || type === 'Minion') {
+    return ELEMENT_OPERATION_LABELS[type];
+  }
+  if (type === 'Status') {
+    return ELEMENT_CHANGERS.filter((c) => c.op !== 'Reverse');
+  }
+  if (type === 'Denial' || type === 'Protection') {
+    return ELEMENT_CHANGERS.map((c) =>
+      c.op === 'Reverse'
+        ? {
+            op: c.op,
+            label: 'Reverse',
+            hint: type === 'Denial' ? 'Convert Denial into Protection' : 'Convert Protection into Denial',
+          }
+        : c
+    );
+  }
+  return ELEMENT_CHANGERS;
+}
+
+export interface CoreEntityGuideEntry {
+  key: 'Hero' | 'Minion' | 'Buff' | 'Barrier' | 'Item' | 'Field';
+  title: string;
+  tagline: string;
+  definingTrait: string;
+  lifecycle: string;
+  operations: OperationOption[];
+  accent: string;
+}
+
+export interface SkillSlotMeta {
+  slot: 'Q' | 'W' | 'E' | 'R';
+  name: string;
+  label: string;
+  description: string;
+}
+
+export const SKILL_SLOT_META: Record<'Q' | 'W' | 'E' | 'R', SkillSlotMeta> = {
+  Q: {
+    slot: 'Q',
+    name: 'Basic',
+    label: 'Basic Skill (Q)',
+    description: 'Reliable bread-and-butter ability defining the Hero’s core rhythm.',
+  },
+  W: {
+    slot: 'W',
+    name: 'Signature',
+    label: 'Signature Skill (W)',
+    description: 'Iconic ability expressing the Hero’s defining kit mechanics.',
+  },
+  E: {
+    slot: 'E',
+    name: 'Auxiliary',
+    label: 'Auxiliary Skill (E)',
+    description: 'Supportive, defensive, mobility, or setup tool complementing the kit.',
+  },
+  R: {
+    slot: 'R',
+    name: 'Alternative',
+    label: 'Alternative Skill (R)',
+    description: 'Situational, high-commitment, or mode-shifting skill option.',
+  },
+};
+
+export const CORE_ENTITIES_ENCYCLOPEDIA: CoreEntityGuideEntry[] = [
+  {
+    key: 'Hero',
+    title: 'Heroes',
+    tagline: 'Primary combatants with multiple abilities',
+    definingTrait:
+      'Every Hero carries a battle-start Trait plus 4 active Skills — Q (Basic), W (Signature), E (Auxiliary), R (Alternative) — that can hold multiple Actions and player Decisions.',
+    lifecycle:
+      'Carry Buffs, Barriers, and Items. Victory/defeat is decided when all enemy Heroes are eliminated.',
+    operations: [],
+    accent: 'border-amber-500/40 bg-amber-950/20 text-amber-300',
+  },
+  {
+    key: 'Minion',
+    title: 'Minions',
+    tagline: 'Summoned units with a single automatic ability',
+    definingTrait:
+      'Each Minion has its own HP/Speed stats and a single automatic Action that fires immediately on Spawn and every turn.',
+    lifecycle:
+      'Can carry Buffs, Barriers, and Items, and automatically receive active global Field modifiers upon spawning.',
+    operations: ELEMENT_OPERATION_LABELS.Minion,
+    accent: 'border-teal-500/40 bg-teal-950/20 text-teal-300',
+  },
+  {
+    key: 'Buff',
+    title: 'Buffs',
+    tagline: 'Temporary carried effects',
+    definingTrait:
+      'Attached to a single carrier. Typically temporary (counting down Duration turns), though can be flagged Permanent (e.g., Biomass).',
+    lifecycle:
+      'Can hold Instant, Periodic, Modifier (reverted on fade), and Triggering effects.',
+    operations: ELEMENT_OPERATION_LABELS.Buff,
+    accent: 'border-emerald-500/40 bg-emerald-950/20 text-emerald-300',
+  },
+  {
+    key: 'Barrier',
+    title: 'Barriers',
+    tagline: 'Temporary "bonus health points" shields',
+    definingTrait:
+      'Barrier stacks act as bonus HP that must be destroyed before the carrier’s actual health can take damage (excess damage overflows).',
+    lifecycle:
+      'Typically temporary; also supports Modifiers, Periodic ticks, and reactive break triggers (e.g., Evolution Chrysalis).',
+    operations: ELEMENT_OPERATION_LABELS.Barrier,
+    accent: 'border-cyan-500/40 bg-cyan-950/20 text-cyan-300',
+  },
+  {
+    key: 'Item',
+    title: 'Items',
+    tagline: 'Everlasting carried effects',
+    definingTrait:
+      'Designed as permanent carried gear/artifacts (e.g., Warblade of Azzinoth) stored separately from Buffs so Buff-dispels cannot strip them.',
+    lifecycle:
+      'Everlasting until explicitly Broken or Stolen; supports stackable charges, Modifiers, Periodic effects, and Triggers.',
+    operations: ELEMENT_OPERATION_LABELS.Item,
+    accent: 'border-purple-500/40 bg-purple-950/20 text-purple-300',
+  },
+  {
+    key: 'Field',
+    title: 'Fields',
+    tagline: 'Global environment effects acting upon all',
+    definingTrait:
+      'Battlefield-wide aura affecting all living characters (and newly spawned Minions) simultaneously.',
+    lifecycle:
+      'Owned by a controller who can be changed with Claim or Pass; ticks every character on Periodic checks.',
+    operations: ELEMENT_OPERATION_LABELS.Field,
+    accent: 'border-orange-500/40 bg-orange-950/20 text-orange-300',
+  },
+];
+
 export function elementVerb(type: EffectType, op: ElementChanger = 'Add'): string {
   switch (type) {
     case 'Buff':

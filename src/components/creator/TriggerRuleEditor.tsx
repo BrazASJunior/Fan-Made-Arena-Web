@@ -1,4 +1,5 @@
 import { Plus, Sparkles, Trash2, Zap } from 'lucide-react';
+import { RichEntityText } from '../common/RichEntityText';
 import { describeTriggerRule } from '../../engine/describe';
 import { ALL_PROTECTIONS, TRIGGER_GROUPS } from '../../engine/taxonomy';
 import type {
@@ -808,7 +809,7 @@ export function TriggerRuleEditor({
 
             {/* Live Rule Summary */}
             <div className="mt-3 rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-amber-200">
-              {describeTriggerRule(rule, db)}
+              <RichEntityText text={describeTriggerRule(rule, db)} db={db} />
             </div>
           </div>
         ))

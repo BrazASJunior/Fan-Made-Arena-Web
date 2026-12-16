@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { generateAiOrders } from '../../engine/ai';
 import { createBattleState, submitTurn } from '../../engine/battleEngine';
-import { ALL_DENIALS, ALL_PROTECTIONS } from '../../engine/taxonomy';
+import { ALL_DENIALS, ALL_PROTECTIONS, SKILL_SLOT_META } from '../../engine/taxonomy';
 import type {
   ActiveElementInstance,
   BattleCharacter,
@@ -29,6 +29,7 @@ import type {
   TeamSide,
 } from '../../types/game';
 import { isSfxMuted, playSfx, setSfxMuted } from '../../utils/sound';
+import { resolveAssetUrl } from '../../utils/assets';
 import { DetailsModal } from '../common/DetailsModal';
 import type { MatchLaunchConfig } from '../lobby/HeroSelectScreen';
 
@@ -327,7 +328,7 @@ export function BattleScreen({ config, onExit }: BattleScreenProps) {
         <div className="flex items-start gap-3">
           <div className="relative shrink-0">
             <img
-              src={c.icon || './assets/images/Empty.png'}
+              src={resolveAssetUrl(c.icon)}
               alt={c.name}
               className={`h-16 w-16 rounded-xl border object-cover ${
                 c.kind === 'Minion' ? 'border-teal-500/60' : 'border-slate-600'
@@ -407,7 +408,7 @@ export function BattleScreen({ config, onExit }: BattleScreenProps) {
                 title={`${el.name} (${el.charges}x${el.permanent ? ', Permanent' : `, ${el.duration}t`})`}
                 className="relative flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950/80 px-1.5 py-1 text-[10px] text-slate-200 hover:border-amber-400"
               >
-                <img src={el.icon} alt={el.name} className="h-4 w-4 rounded object-cover" />
+                <img src={resolveAssetUrl(el.icon)} alt={el.name} className="h-4 w-4 rounded object-cover" />
                 <span className="font-bold text-amber-300">{el.charges}</span>
                 {!el.permanent && <span className="text-slate-400">({el.duration}t)</span>}
               </button>
@@ -433,12 +434,17 @@ export function BattleScreen({ config, onExit }: BattleScreenProps) {
                       ? c.heroKit!.eSkillId
                       : c.heroKit!.rSkillId;
                   const sk = db.skills.find((s) => s.id === skId);
+                  const slotMeta = SKILL_SLOT_META[actKey];
                   const selected = (ord?.act ?? 'Q') === actKey;
                   return (
                     <button
                       key={actKey}
                       type="button"
-                      title={sk ? `${sk.name}: ${sk.text}` : actKey}
+                      title={
+                        sk
+                          ? `${slotMeta.label} — ${sk.name}: ${sk.text}`
+                          : slotMeta.label
+                      }
                       onClick={() => {
                         playSfx('minor');
                         setDraftOrders((prev) => ({
@@ -462,11 +468,14 @@ export function BattleScreen({ config, onExit }: BattleScreenProps) {
                       }`}
                     >
                       <img
-                        src={sk?.icon || './assets/images/Empty.png'}
+                        src={resolveAssetUrl(sk?.icon)}
                         alt={actKey}
                         className="h-7 w-7 rounded object-cover"
                       />
                       <span className="mt-0.5 text-[10px] font-black">{actKey}</span>
+                      <span className="text-[8px] font-medium leading-tight opacity-75">
+                        {slotMeta.name}
+                      </span>
                     </button>
                   );
                 })}
@@ -624,7 +633,7 @@ export function BattleScreen({ config, onExit }: BattleScreenProps) {
               onClick={() => setInspectRef({ ref: { collection: 'fields', id: fld.defId } })}
               className="flex items-center gap-1.5 rounded-lg border border-orange-500/40 bg-slate-900 px-2.5 py-1 text-xs text-orange-100 hover:border-orange-400"
             >
-              <img src={fld.icon} alt={fld.name} className="h-4 w-4 rounded object-cover" />
+              <img src={resolveAssetUrl(fld.icon)} alt={fld.name} className="h-4 w-4 rounded object-cover" />
               <span>{fld.name}</span>
               <span className="font-bold text-amber-300">×{fld.charges}</span>
               {!fld.permanent && <span className="text-slate-400">({fld.duration}t)</span>}
@@ -643,7 +652,7 @@ export function BattleScreen({ config, onExit }: BattleScreenProps) {
           }`}
         >
           <img
-            src={activeStep.icon || './assets/images/Tittle.png'}
+            src={resolveAssetUrl(activeStep.icon || 'assets/images/Tittle.png')}
             alt="Event"
             className="h-11 w-11 shrink-0 rounded-xl border border-slate-700 object-cover"
           />

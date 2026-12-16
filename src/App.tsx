@@ -1,12 +1,15 @@
 import { useState } from 'react';
-import { BookOpen, Database, Home, Sparkles, Swords } from 'lucide-react';
+import { BookOpen, Database, Home, Layers, Sparkles, Swords } from 'lucide-react';
 import { BattleScreen } from './components/battle/BattleScreen';
 import { CreatorWorkshop } from './components/creator/CreatorWorkshop';
+import { DatabaseViewer } from './components/database/DatabaseViewer';
 import { EncyclopediaScreen } from './components/encyclopedia/EncyclopediaScreen';
 import { HeroSelectScreen, type MatchLaunchConfig, type PlayMode } from './components/lobby/HeroSelectScreen';
 import { HomeScreen, type AppScreen } from './components/lobby/HomeScreen';
 import { DatabaseSettingsModal } from './components/settings/DatabaseSettingsModal';
 import { useDatabase } from './context/DatabaseContext';
+import type { EntityRef } from './types/game';
+import { resolveAssetUrl } from './utils/assets';
 
 export function App() {
   const { db, config, syncStatus } = useDatabase();
@@ -14,6 +17,8 @@ export function App() {
   const [selectModeHint, setSelectModeHint] = useState<PlayMode>('ai');
   const [activeMatch, setActiveMatch] = useState<MatchLaunchConfig | null>(null);
   const [showDbModal, setShowDbModal] = useState(false);
+  const [databaseTargetRef, setDatabaseTargetRef] = useState<EntityRef | null>(null);
+  const [forgeTargetRef, setForgeTargetRef] = useState<EntityRef | null>(null);
 
   const navigate = (nextScreen: AppScreen, modeHint?: PlayMode) => {
     if (modeHint) setSelectModeHint(modeHint);
@@ -22,6 +27,16 @@ export function App() {
       setActiveMatch(null);
     }
     setScreen(nextScreen);
+  };
+
+  const handleOpenInDatabase = (ref: EntityRef) => {
+    setDatabaseTargetRef({ ...ref });
+    navigate('database');
+  };
+
+  const handleOpenInForge = (ref: EntityRef) => {
+    setForgeTargetRef({ ...ref });
+    navigate('forge');
   };
 
   const handleTestHeroInArena = (heroId: string) => {
@@ -48,7 +63,7 @@ export function App() {
               onClick={() => navigate('home')}
               className="flex items-center gap-2 text-sm font-black tracking-wide text-amber-300 hover:text-amber-200"
             >
-              <img src="./assets/images/Tittle.png" alt="Logo" className="h-7 w-7 rounded object-contain" />
+              <img src={resolveAssetUrl('assets/images/Tittle.png')} alt="Logo" className="h-7 w-7 rounded object-contain" />
               <span className="hidden sm:inline">FAN-MADE ARENA</span>
             </button>
 
@@ -57,6 +72,7 @@ export function App() {
                 [
                   ['home', 'Lobby', Home],
                   ['select', 'Play', Swords],
+                  ['database', 'Database', Layers],
                   ['forge', 'Character Forge', Sparkles],
                   ['encyclopedia', 'Encyclopedia', BookOpen],
                 ] as const
@@ -119,7 +135,20 @@ export function App() {
           }}
         />
       )}
-      {screen === 'forge' && <CreatorWorkshop onTestHeroInArena={handleTestHeroInArena} />}
+      {screen === 'database' && (
+        <DatabaseViewer
+          initialRef={databaseTargetRef}
+          onEditInForge={handleOpenInForge}
+          onTestHeroInArena={handleTestHeroInArena}
+        />
+      )}
+      {screen === 'forge' && (
+        <CreatorWorkshop
+          initialTarget={forgeTargetRef}
+          onOpenInDatabase={handleOpenInDatabase}
+          onTestHeroInArena={handleTestHeroInArena}
+        />
+      )}
       {screen === 'encyclopedia' && <EncyclopediaScreen />}
 
       {showDbModal && <DatabaseSettingsModal onClose={() => setShowDbModal(false)} />}

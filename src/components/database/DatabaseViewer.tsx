@@ -1,0 +1,872 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  BookOpen,
+  Database,
+  Link2,
+  Pencil,
+  Search,
+  Sparkles,
+  Swords,
+  Zap,
+} from 'lucide-react';
+import { useDatabase } from '../../context/DatabaseContext';
+import {
+  evaluateElementBalance,
+  evaluateHeroBalance,
+  evaluateMinionBalance,
+  evaluateSkillBalance,
+  evaluateTraitBalance,
+} from '../../engine/balance';
+import {
+  describeAction,
+  describeEffect,
+  describeElement,
+  describeSkillOrTrait,
+  describeTriggerRule,
+} from '../../engine/describe';
+import {
+  COLLECTION_META,
+  ENTITY_COLLECTION_ORDER,
+  collectBacklinks,
+  collectEntityReferences,
+  getEntitySubtitle,
+  resolveEntity,
+} from '../../engine/entityLinks';
+import { SKILL_SLOT_META } from '../../engine/taxonomy';
+import type {
+  ActionDefinition,
+  ElementDef,
+  EntityCollection,
+  EntityRef,
+  FMThingBase,
+  HeroDef,
+  MinionDef,
+  SkillDef,
+  TraitDef,
+  TriggerRule,
+} from '../../types/game';
+import { resolveAssetUrl } from '../../utils/assets';
+import { EntityLink } from '../common/EntityLink';
+import { RichEntityText } from '../common/RichEntityText';
+import { BalanceMeter } from '../creator/BalanceMeter';
+
+interface DatabaseViewerProps {
+  initialRef?: EntityRef | null;
+  onEditInForge?: (ref: EntityRef) => void;
+  onTestHeroInArena?: (heroId: string) => void;
+}
+
+export function DatabaseViewer({
+  initialRef,
+  onEditInForge,
+  onTestHeroInArena,
+}: DatabaseViewerProps) {
+  const { db } = useDatabase();
+
+  const defaultRef: EntityRef = useMemo(() => {
+    if (initialRef && resolveEntity(db, initialRef)) return initialRef;
+    return { collection: 'heroes', id: db.heroes[0]?.id ?? '' };
+  }, [initialRef, db]);
+
+  const [activeCollection, setActiveCollection] = useState<EntityCollection>(
+    defaultRef.collection
+  );
+  const [selectedRef, setSelectedRef] = useState<EntityRef>(defaultRef);
+  const [history, setHistory] = useState<EntityRef[]>([]);
+  const [search, setSearch] = useState('');
+  const [searchAllCollections, setSearchAllCollections] = useState(false);
+
+  useEffect(() => {
+    if (initialRef && resolveEntity(db, initialRef)) {
+      setActiveCollection(initialRef.collection);
+      setSelectedRef(initialRef);
+      setHistory([]);
+    }
+  }, [initialRef, db]);
+
+  const navigateTo = (nextRef: EntityRef) => {
+    if (!resolveEntity(db, nextRef)) return;
+    if (
+      nextRef.collection === selectedRef.collection &&
+      nextRef.id === selectedRef.id
+    ) {
+      return;
+    }
+    setHistory((prev) => [...prev.slice(-19), selectedRef]);
+    setActiveCollection(nextRef.collection);
+    setSelectedRef(nextRef);
+  };
+
+  const handleBack = () => {
+    setHistory((prev) => {
+      if (prev.length === 0) return prev;
+      const target = prev[prev.length - 1];
+      setActiveCollection(target.collection);
+      setSelectedRef(target);
+      return prev.slice(0, -1);
+    });
+  };
+
+  const listItems = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const colsToScan =
+      searchAllCollections && q.length > 0
+        ? ENTITY_COLLECTION_ORDER
+        : [activeCollection];
+
+    const entries: Array<{ ref: EntityRef; entity: FMThingBase }> = [];
+    for (const col of colsToScan) {
+      for (const item of db[col] as FMThingBase[]) {
+        if (q) {
+          const hay = `${item.name} ${item.title ?? ''} ${item.text ?? ''} ${item.id}`.toLowerCase();
+          if (!hay.includes(q)) continue;
+        }
+        entries.push({ ref: { collection: col, id: item.id }, entity: item });
+      }
+    }
+    return entries;
+  }, [db, activeCollection, search, searchAllCollections]);
+
+  const selectedEntity = useMemo(
+    () => resolveEntity(db, selectedRef),
+    [db, selectedRef]
+  );
+
+  const selectedMeta = COLLECTION_META[selectedRef.collection];
+
+  const balanceReport = useMemo(() => {
+    if (!selectedEntity) return null;
+    switch (selectedRef.collection) {
+      case 'heroes':
+        return evaluateHeroBalance(selectedEntity as HeroDef, db);
+      case 'skills':
+        return evaluateSkillBalance(selectedEntity as SkillDef, db);
+      case 'traits':
+        return evaluateTraitBalance(selectedEntity as TraitDef, db);
+      case 'buffs':
+      case 'barriers':
+      case 'items':
+      case 'fields':
+        return evaluateElementBalance(selectedEntity as ElementDef, db);
+      case 'minions':
+        return evaluateMinionBalance(selectedEntity as MinionDef, db);
+      default:
+        return null;
+    }
+  }, [selectedEntity, selectedRef, db]);
+
+  const outgoingRefs = useMemo(() => {
+    if (!selectedEntity) return [];
+    return collectEntityReferences(selectedEntity, selectedRef.collection, db);
+  }, [selectedEntity, selectedRef, db]);
+
+  const backlinks = useMemo(() => {
+    if (!selectedEntity) return [];
+    return collectBacklinks(selectedRef, db);
+  }, [selectedEntity, selectedRef, db]);
+
+  const renderActionDetail = (action: ActionDefinition, idx: number, ownerRef: EntityRef) => {
+    const summary = describeAction(action, db);
+    return (
+      <div
+        key={action.id || idx}
+        className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <img
+              src={resolveAssetUrl(action.icon)}
+              alt=""
+              className="h-6 w-6 rounded border border-slate-700 object-cover"
+            />
+            <span className="text-sm font-bold text-white">{action.name || `Action ${idx + 1}`}</span>
+            {action.decisionBound !== 0 && (
+              <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                {action.decisionBound > 0
+                  ? `Choice #${action.decisionBound}`
+                  : `Choice > ${-action.decisionBound}`}
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-1.5 text-[10px] text-slate-400">
+            <span className="rounded bg-slate-900 px-2 py-0.5 border border-slate-800">
+              {action.actionClass} · {action.actionType} · {action.actionStyle}
+            </span>
+            <span className="rounded bg-slate-900 px-2 py-0.5 border border-slate-800">
+              SPD {action.priority}
+            </span>
+          </div>
+        </div>
+
+        <div className="mt-2 text-xs leading-relaxed text-indigo-100">
+          <RichEntityText
+            text={summary}
+            db={db}
+            excludeRef={ownerRef}
+            preferredRefs={outgoingRefs}
+            onNavigate={navigateTo}
+          />
+        </div>
+
+        {action.effects.length > 0 && (
+          <div className="mt-2.5 space-y-1.5 border-t border-slate-800/80 pt-2">
+            {action.effects.map((eff, eIdx) => {
+              const effSummary = describeEffect(eff, db);
+              const linkedElRefs = eff.entityId
+                ? outgoingRefs.filter((r) => r.id === eff.entityId)
+                : [];
+              return (
+                <div
+                  key={eff.id || eIdx}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-900/70 px-2.5 py-1.5 text-xs text-slate-200"
+                >
+                  <div className="min-w-0 flex-1">
+                    <RichEntityText
+                      text={effSummary}
+                      db={db}
+                      excludeRef={ownerRef}
+                      preferredRefs={outgoingRefs}
+                      onNavigate={navigateTo}
+                    />
+                  </div>
+                  {linkedElRefs.map((er) => (
+                    <EntityLink
+                      key={`${er.collection}:${er.id}`}
+                      entityRef={er}
+                      db={db}
+                      variant="pill"
+                      onNavigate={navigateTo}
+                    />
+                  ))}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderTriggersList = (triggers: TriggerRule[], ownerRef: EntityRef) => {
+    if (!triggers || triggers.length === 0) return null;
+    return (
+      <div className="space-y-2">
+        <h4 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-purple-300">
+          <Zap className="h-3.5 w-3.5" />
+          Event Triggers ({triggers.length})
+        </h4>
+        <div className="space-y-2">
+          {triggers.map((rule, idx) => (
+            <div
+              key={rule.id || idx}
+              className="rounded-xl border border-purple-500/25 bg-purple-950/15 p-3 text-xs leading-relaxed text-purple-100"
+            >
+              {rule.label && (
+                <div className="mb-1 text-[11px] font-bold text-purple-300">{rule.label}</div>
+              )}
+              <RichEntityText
+                text={describeTriggerRule(rule, db)}
+                db={db}
+                excludeRef={ownerRef}
+                preferredRefs={outgoingRefs}
+                onNavigate={navigateTo}
+              />
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="mx-auto max-w-7xl px-4 py-6">
+      {/* Header */}
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="flex items-center gap-2 text-2xl font-extrabold text-white">
+            <Database className="h-6 w-6 text-amber-400" />
+            Database Viewer
+          </h1>
+          <p className="mt-1 text-sm text-slate-400">
+            Browse Heroes, Skills, Traits, and Elements. Hover any highlighted element for a quick
+            detail card, or click it to inspect its full record and backlinks.
+          </p>
+        </div>
+
+        {/* Search bar + cross-search toggle */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative w-64 sm:w-72">
+            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={`Search ${searchAllCollections ? 'all entries' : COLLECTION_META[activeCollection].label.toLowerCase()}...`}
+              className="w-full rounded-xl border border-slate-700 bg-slate-900 py-2 pl-9 pr-3 text-sm text-white placeholder-slate-500 focus:border-amber-400 focus:outline-none"
+            />
+          </div>
+          <label className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-2 text-xs text-slate-300 hover:border-slate-700">
+            <input
+              type="checkbox"
+              checked={searchAllCollections}
+              onChange={(e) => setSearchAllCollections(e.target.checked)}
+              className="rounded border-slate-600 bg-slate-800 text-amber-400 focus:ring-0"
+            />
+            <span>Search all types</span>
+          </label>
+        </div>
+      </div>
+
+      {/* Collection Tabs */}
+      <div className="mb-5 flex flex-wrap gap-2">
+        {ENTITY_COLLECTION_ORDER.map((col) => {
+          const meta = COLLECTION_META[col];
+          const count = (db[col] as FMThingBase[]).length;
+          const isActive = activeCollection === col;
+          return (
+            <button
+              key={col}
+              type="button"
+              onClick={() => {
+                setActiveCollection(col);
+                const first = (db[col] as FMThingBase[])[0];
+                if (first && selectedRef.collection !== col) {
+                  setSelectedRef({ collection: col, id: first.id });
+                }
+              }}
+              className={`flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                isActive
+                  ? `border-amber-400 bg-amber-500/15 text-amber-200 shadow-sm`
+                  : 'border-slate-800 bg-slate-900/70 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+              }`}
+            >
+              <span>{meta.label}</span>
+              <span className="rounded-md bg-slate-950/70 px-1.5 py-0.5 text-[10px] font-bold text-slate-300">
+                {count}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Master-Detail Split */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        {/* Left List */}
+        <div className="lg:col-span-4">
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-3">
+            <div className="mb-2 flex items-center justify-between px-1 text-xs font-semibold uppercase tracking-wider text-slate-400">
+              <span>
+                {searchAllCollections && search.trim()
+                  ? 'Matching Entries'
+                  : COLLECTION_META[activeCollection].label}
+              </span>
+              <span>{listItems.length}</span>
+            </div>
+
+            <div className="max-h-[68vh] space-y-1.5 overflow-y-auto pr-1">
+              {listItems.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-800 p-6 text-center text-xs text-slate-500">
+                  No matching entries found.
+                </div>
+              ) : (
+                listItems.map(({ ref, entity }) => {
+                  const isSelected =
+                    selectedRef.collection === ref.collection && selectedRef.id === ref.id;
+                  const meta = COLLECTION_META[ref.collection];
+                  return (
+                    <button
+                      key={`${ref.collection}:${ref.id}`}
+                      type="button"
+                      onClick={() => navigateTo(ref)}
+                      className={`flex w-full items-center gap-3 rounded-xl border p-2.5 text-left transition ${
+                        isSelected
+                          ? 'border-amber-400 bg-amber-500/10 shadow'
+                          : 'border-slate-800/80 bg-slate-950/60 hover:border-slate-700 hover:bg-slate-900'
+                      }`}
+                    >
+                      <img
+                        src={resolveAssetUrl(entity.icon)}
+                        alt={entity.name}
+                        className="h-10 w-10 shrink-0 rounded-lg border border-slate-700 object-cover"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-sm font-bold text-white">
+                            {entity.name}
+                          </span>
+                          {searchAllCollections && search.trim() && (
+                            <span
+                              className={`shrink-0 rounded border px-1.5 py-0.2 text-[9px] font-bold uppercase ${meta.badgeClass}`}
+                            >
+                              {meta.singular}
+                            </span>
+                          )}
+                        </div>
+                        <div className="truncate text-[11px] text-slate-400">
+                          {getEntitySubtitle(entity, ref.collection, db)}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Right Detail Panel */}
+        <div className="lg:col-span-8">
+          {!selectedEntity ? (
+            <div className="flex h-64 items-center justify-center rounded-2xl border border-dashed border-slate-800 bg-slate-900/40 text-sm text-slate-500">
+              Select an entry from the list to inspect its full details and element links.
+            </div>
+          ) : (
+            <div className="space-y-5 rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+              {/* Navigation Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                <div className="flex items-center gap-2 text-xs text-slate-400">
+                  {history.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleBack}
+                      className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 font-semibold text-slate-200 hover:border-slate-500 hover:text-white"
+                    >
+                      <ArrowLeft className="h-3.5 w-3.5" />
+                      Back
+                    </button>
+                  )}
+                  <span
+                    className={`rounded border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${selectedMeta.badgeClass}`}
+                  >
+                    {selectedMeta.singular}
+                  </span>
+                  <span className="font-mono text-[11px] text-slate-500">{selectedEntity.id}</span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {selectedRef.collection === 'heroes' && onTestHeroInArena && (
+                    <button
+                      type="button"
+                      onClick={() => onTestHeroInArena(selectedEntity.id)}
+                      className="flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-emerald-500"
+                    >
+                      <Swords className="h-3.5 w-3.5" />
+                      Test in Arena
+                    </button>
+                  )}
+                  {onEditInForge && (
+                    <button
+                      type="button"
+                      onClick={() => onEditInForge(selectedRef)}
+                      className="flex items-center gap-1.5 rounded-xl border border-amber-400/50 bg-amber-500/15 px-3 py-1.5 text-xs font-bold text-amber-200 transition hover:bg-amber-500/25"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                      Edit in Forge
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Hero / Entity Identity */}
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+                <img
+                  src={resolveAssetUrl(selectedEntity.icon)}
+                  alt={selectedEntity.name}
+                  className="h-24 w-24 shrink-0 rounded-2xl border border-slate-700 object-cover shadow-lg"
+                />
+                <div className="min-w-0 flex-1">
+                  <h2 className="text-2xl font-extrabold text-white">{selectedEntity.name}</h2>
+                  {selectedEntity.title && (
+                    <p className="text-sm font-medium text-slate-400">{selectedEntity.title}</p>
+                  )}
+
+                  {/* Type-specific stats pills */}
+                  {selectedRef.collection === 'heroes' && (
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
+                      <span className="rounded-lg bg-emerald-500/15 px-2.5 py-1 font-semibold text-emerald-300">
+                        HP {(selectedEntity as HeroDef).stats.currentLife}/
+                        {(selectedEntity as HeroDef).stats.maximumLife}
+                      </span>
+                      <span className="rounded-lg bg-sky-500/15 px-2.5 py-1 font-semibold text-sky-300">
+                        Speed {(selectedEntity as HeroDef).stats.speed}
+                      </span>
+                      {(selectedEntity as HeroDef).universeId && (
+                        <EntityLink
+                          entityRef={{
+                            collection: 'universes',
+                            id: (selectedEntity as HeroDef).universeId,
+                          }}
+                          db={db}
+                          variant="pill"
+                          onNavigate={navigateTo}
+                        />
+                      )}
+                    </div>
+                  )}
+
+                  {selectedRef.collection === 'minions' && (
+                    <div className="mt-2.5 flex flex-wrap gap-2 text-xs">
+                      <span className="rounded-lg bg-emerald-500/15 px-2.5 py-1 font-semibold text-emerald-300">
+                        HP {(selectedEntity as MinionDef).stats.currentLife}/
+                        {(selectedEntity as MinionDef).stats.maximumLife}
+                      </span>
+                      <span className="rounded-lg bg-sky-500/15 px-2.5 py-1 font-semibold text-sky-300">
+                        Speed {(selectedEntity as MinionDef).stats.speed}
+                      </span>
+                    </div>
+                  )}
+
+                  {(selectedRef.collection === 'buffs' ||
+                    selectedRef.collection === 'barriers' ||
+                    selectedRef.collection === 'items' ||
+                    selectedRef.collection === 'fields') && (
+                    <div className="mt-2.5 flex flex-wrap gap-2 text-xs">
+                      <span className="rounded-lg bg-slate-800 px-2.5 py-1 font-semibold text-slate-200">
+                        {(selectedEntity as ElementDef).permanent
+                          ? 'Permanent'
+                          : `${(selectedEntity as ElementDef).duration} Turn(s)`}
+                      </span>
+                      <span className="rounded-lg bg-slate-800 px-2.5 py-1 text-slate-300">
+                        {(selectedEntity as ElementDef).stackable ? 'Stackable' : 'Non-stacking'}
+                      </span>
+                      {(selectedEntity as ElementDef).unique && (
+                        <span className="rounded-lg bg-amber-500/15 px-2.5 py-1 font-semibold text-amber-300">
+                          Unique
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {selectedRef.collection === 'skills' &&
+                    (selectedEntity as SkillDef).decisionBounds > 0 && (
+                      <div className="mt-2.5 flex flex-wrap gap-2 text-xs">
+                        <span className="rounded-lg bg-amber-500/15 px-2.5 py-1 font-semibold text-amber-300">
+                          {(selectedEntity as SkillDef).decisionBounds} Player Decisions
+                        </span>
+                        {(selectedEntity as SkillDef).decisionLabels?.map((dl, i) => (
+                          <span
+                            key={i}
+                            className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-slate-300"
+                          >
+                            #{i + 1}: {dl}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                </div>
+              </div>
+
+              {/* Balance Meter */}
+              {balanceReport && (
+                <BalanceMeter title={`${selectedMeta.singular} Balance`} report={balanceReport} />
+              )}
+
+              {/* Description / Lore */}
+              {selectedEntity.text && (
+                <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+                  <div className="mb-1.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-400">
+                    <BookOpen className="h-3.5 w-3.5" />
+                    Overview & Lore
+                  </div>
+                  <div className="text-sm leading-relaxed text-slate-200">
+                    <RichEntityText
+                      text={selectedEntity.text}
+                      db={db}
+                      excludeRef={selectedRef}
+                      preferredRefs={outgoingRefs}
+                      onNavigate={navigateTo}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* HERO KIT BREAKDOWN */}
+              {selectedRef.collection === 'heroes' && (() => {
+                const hero = selectedEntity as HeroDef;
+                const kitSlots: Array<{
+                  badge: string;
+                  title: string;
+                  ref: EntityRef;
+                }> = [
+                  {
+                    badge: 'TRAIT',
+                    title: 'Passive / Battle-Start Trait',
+                    ref: { collection: 'traits', id: hero.traitId },
+                  },
+                  {
+                    badge: 'Q',
+                    title: SKILL_SLOT_META.Q.label,
+                    ref: { collection: 'skills', id: hero.qSkillId },
+                  },
+                  {
+                    badge: 'W',
+                    title: SKILL_SLOT_META.W.label,
+                    ref: { collection: 'skills', id: hero.wSkillId },
+                  },
+                  {
+                    badge: 'E',
+                    title: SKILL_SLOT_META.E.label,
+                    ref: { collection: 'skills', id: hero.eSkillId },
+                  },
+                  {
+                    badge: 'R',
+                    title: SKILL_SLOT_META.R.label,
+                    ref: { collection: 'skills', id: hero.rSkillId },
+                  },
+                ];
+
+                return (
+                  <div className="space-y-3">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-amber-300">
+                      Hero Abilities Kit
+                    </h3>
+                    <div className="space-y-3">
+                      {kitSlots.map((slot) => {
+                        const ability = resolveEntity(db, slot.ref) as
+                          | SkillDef
+                          | TraitDef
+                          | undefined;
+                        if (!ability) return null;
+                        const refs = collectEntityReferences(ability, slot.ref.collection, db);
+                        const mechanics = describeSkillOrTrait(ability, db);
+                        return (
+                          <div
+                            key={slot.badge}
+                            className="rounded-xl border border-slate-800 bg-slate-950/70 p-4"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-3">
+                                <img
+                                  src={resolveAssetUrl(ability.icon)}
+                                  alt={ability.name}
+                                  className="h-11 w-11 rounded-lg border border-slate-700 object-cover"
+                                />
+                                <div>
+                                  <div className="flex items-center gap-2">
+                                    <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-black text-amber-300">
+                                      {slot.badge}
+                                    </span>
+                                    <span className="text-[11px] font-medium text-slate-400">
+                                      {slot.title}
+                                    </span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => navigateTo(slot.ref)}
+                                    className="mt-0.5 text-left text-base font-bold text-white hover:text-amber-300 hover:underline"
+                                  >
+                                    {ability.name}
+                                  </button>
+                                </div>
+                              </div>
+
+                              <EntityLink
+                                entityRef={slot.ref}
+                                db={db}
+                                variant="pill"
+                                label="Inspect Full Skill"
+                                showCollectionBadge={false}
+                                onNavigate={navigateTo}
+                              />
+                            </div>
+
+                            {ability.text && (
+                              <div className="mt-2.5 text-xs leading-relaxed text-slate-300">
+                                <RichEntityText
+                                  text={ability.text}
+                                  db={db}
+                                  excludeRef={slot.ref}
+                                  preferredRefs={refs}
+                                  onNavigate={navigateTo}
+                                />
+                              </div>
+                            )}
+
+                            <div className="mt-2.5 rounded-lg border border-indigo-500/25 bg-indigo-950/20 p-3 text-xs leading-relaxed text-indigo-100">
+                              <RichEntityText
+                                text={mechanics}
+                                db={db}
+                                excludeRef={slot.ref}
+                                preferredRefs={refs}
+                                onNavigate={navigateTo}
+                              />
+                            </div>
+
+                            {refs.length > 0 && (
+                              <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                                  Linked Elements:
+                                </span>
+                                {refs.map((r) => (
+                                  <EntityLink
+                                    key={`${r.collection}:${r.id}`}
+                                    entityRef={r}
+                                    db={db}
+                                    variant="pill"
+                                    onNavigate={navigateTo}
+                                  />
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* SKILL / TRAIT MECHANICS */}
+              {(selectedRef.collection === 'skills' || selectedRef.collection === 'traits') && (
+                <div className="space-y-4">
+                  <div className="rounded-xl border border-indigo-500/30 bg-indigo-950/25 p-4">
+                    <h4 className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-indigo-300">
+                      <Sparkles className="h-3.5 w-3.5" />
+                      Programmatic Rules Summary
+                    </h4>
+                    <div className="text-xs leading-relaxed text-indigo-100">
+                      <RichEntityText
+                        text={describeSkillOrTrait(selectedEntity as SkillDef | TraitDef, db)}
+                        db={db}
+                        excludeRef={selectedRef}
+                        preferredRefs={outgoingRefs}
+                        onNavigate={navigateTo}
+                      />
+                    </div>
+                  </div>
+
+                  {(selectedEntity as SkillDef | TraitDef).actions.length > 0 && (
+                    <div className="space-y-2.5">
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                        Actions ({(selectedEntity as SkillDef | TraitDef).actions.length})
+                      </h4>
+                      {(selectedEntity as SkillDef | TraitDef).actions.map((act, idx) =>
+                        renderActionDetail(act, idx, selectedRef)
+                      )}
+                    </div>
+                  )}
+
+                  {selectedRef.collection === 'traits' &&
+                    renderTriggersList((selectedEntity as TraitDef).triggers ?? [], selectedRef)}
+                </div>
+              )}
+
+              {/* ELEMENT MECHANICS */}
+              {(selectedRef.collection === 'buffs' ||
+                selectedRef.collection === 'barriers' ||
+                selectedRef.collection === 'items' ||
+                selectedRef.collection === 'fields') && (
+                <div className="space-y-4">
+                  <div className="rounded-xl border border-indigo-500/30 bg-indigo-950/25 p-4">
+                    <h4 className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-indigo-300">
+                      <Sparkles className="h-3.5 w-3.5" />
+                      Element Behavior Summary
+                    </h4>
+                    <div className="text-xs leading-relaxed text-indigo-100">
+                      <RichEntityText
+                        text={describeElement(selectedEntity as ElementDef, db)}
+                        db={db}
+                        excludeRef={selectedRef}
+                        preferredRefs={outgoingRefs}
+                        onNavigate={navigateTo}
+                      />
+                    </div>
+                  </div>
+
+                  {(selectedEntity as ElementDef).effects.length > 0 && (
+                    <div className="space-y-2">
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                        Static / Periodic Effects ({(selectedEntity as ElementDef).effects.length})
+                      </h4>
+                      <div className="space-y-1.5">
+                        {(selectedEntity as ElementDef).effects.map((eff, i) => (
+                          <div
+                            key={eff.id || i}
+                            className="rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs text-slate-200"
+                          >
+                            <RichEntityText
+                              text={describeEffect(eff, db)}
+                              db={db}
+                              excludeRef={selectedRef}
+                              preferredRefs={outgoingRefs}
+                              onNavigate={navigateTo}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {renderTriggersList((selectedEntity as ElementDef).triggers, selectedRef)}
+                </div>
+              )}
+
+              {/* MINION ACTION */}
+              {selectedRef.collection === 'minions' && (
+                <div className="space-y-2.5">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                    Minion Signature Ability
+                  </h4>
+                  {renderActionDetail((selectedEntity as MinionDef).action, 0, selectedRef)}
+                </div>
+              )}
+
+              {/* OUTGOING REFERENCES + INCOMING BACKLINKS */}
+              <div className="grid grid-cols-1 gap-4 border-t border-slate-800 pt-4 md:grid-cols-2">
+                <div>
+                  <h4 className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-400">
+                    <Link2 className="h-3.5 w-3.5" />
+                    Referenced Entries ({outgoingRefs.length})
+                  </h4>
+                  {outgoingRefs.length === 0 ? (
+                    <p className="text-xs text-slate-500">No outgoing references.</p>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {outgoingRefs.map((ref) => (
+                        <EntityLink
+                          key={`${ref.collection}:${ref.id}`}
+                          entityRef={ref}
+                          db={db}
+                          variant="pill"
+                          onNavigate={navigateTo}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <h4 className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-400">
+                    <Link2 className="h-3.5 w-3.5 rotate-180" />
+                    Used By ({backlinks.length})
+                  </h4>
+                  {backlinks.length === 0 ? (
+                    <p className="text-xs text-slate-500">Not referenced by any other entry yet.</p>
+                  ) : (
+                    <div className="flex flex-wrap gap-2">
+                      {backlinks.map((b) => (
+                        <div
+                          key={`${b.ref.collection}:${b.ref.id}`}
+                          className="flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-950/60 p-1 pr-2"
+                        >
+                          <EntityLink
+                            entityRef={b.ref}
+                            db={db}
+                            variant="pill"
+                            onNavigate={navigateTo}
+                          />
+                          <span className="text-[10px] text-slate-400">({b.via})</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

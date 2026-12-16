@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Image as ImageIcon, Link2, Upload, X } from 'lucide-react';
 import { ASSET_GALLERY } from '../../data/seedDatabase';
+import { resolveAssetUrl } from '../../utils/assets';
 
 interface IconPickerModalProps {
   currentIcon: string;
@@ -129,7 +130,7 @@ export function IconPickerModal({ currentIcon, onSelect, onClose }: IconPickerMo
                         }`}
                       >
                         <img
-                          src={item.path}
+                          src={resolveAssetUrl(item.path)}
                           alt={item.label}
                           className="h-14 w-14 rounded-lg object-cover"
                         />
@@ -178,11 +179,11 @@ export function IconPickerModal({ currentIcon, onSelect, onClose }: IconPickerMo
               {urlInput && (
                 <div className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
                   <img
-                    src={urlInput}
+                    src={resolveAssetUrl(urlInput)}
                     alt="Preview"
                     className="h-16 w-16 rounded-lg object-cover"
                     onError={(e) => {
-                      (e.currentTarget as HTMLImageElement).src = './assets/images/Empty.png';
+                      (e.currentTarget as HTMLImageElement).src = resolveAssetUrl('assets/images/Empty.png');
                     }}
                   />
                   <span className="text-xs text-slate-400">Live preview</span>

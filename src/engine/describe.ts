@@ -85,13 +85,15 @@ export function describeEffect(
     case 'Item':
     case 'Field':
     case 'Minion': {
-      const verb = elementVerb(fx.type, fx.operation ?? 'Add');
+      const op = fx.operation ?? 'Add';
+      const verb = elementVerb(fx.type, op);
       const selector = fx.elementSelector && fx.elementSelector !== 'Static'
         ? `[${fx.elementSelector}] ${fx.type.toLowerCase()}`
         : lookupEntityName(db, fx.type, fx.entityId);
       const charges = fx.type === 'Minion' ? '' : `${amount}x `;
       const dur = fx.durationInTurns && fx.durationInTurns > 0 ? ` for +${fx.durationInTurns}t` : '';
-      core = `${verb.charAt(0).toUpperCase() + verb.slice(1)} ${charges}${selector} on ${targetStr}${dur}`;
+      const prep = op === 'Remove' || op === 'Steal' ? 'from' : 'on';
+      core = `${verb.charAt(0).toUpperCase() + verb.slice(1)} ${charges}${selector} ${prep} ${targetStr}${dur}`;
       break;
     }
     case 'Denial':

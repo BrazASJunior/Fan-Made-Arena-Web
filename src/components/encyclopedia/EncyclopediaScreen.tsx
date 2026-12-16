@@ -1,9 +1,10 @@
-import { BookOpen, Flame, Layers, Shield, Swords } from 'lucide-react';
+import { BookOpen, Boxes, Flame, Layers, Shield, Swords } from 'lucide-react';
 import {
   ACTION_TAXONOMY,
   ALL_DENIALS,
   ALL_PROTECTIONS,
   ATOMIC_FORCES,
+  CORE_ENTITIES_ENCYCLOPEDIA,
   DENIAL_META,
   FORCE_META,
   GROUP_FORCES,
@@ -20,15 +21,67 @@ export function EncyclopediaScreen() {
           Fan-Made Arena Mechanics Encyclopedia
         </h1>
         <p className="mt-1 text-sm text-slate-300">
-          Every action, force, denial, protection, and trigger follows a clean unified taxonomy. Use this guide when designing custom heroes in the Forge!
+          Complete reference for Heroes, Minions, Elements, glossary verbs, Action Taxonomy, Forces, Denials, and Protections.
         </p>
       </div>
 
-      {/* Action Taxonomy Matrix */}
+      {/* 1. Core Entities & Element Operations Glossary */}
+      <section className="rounded-2xl border border-slate-800 bg-slate-900/75 p-5">
+        <h2 className="mb-2 flex items-center gap-2 text-base font-bold text-emerald-300">
+          <Boxes className="h-4 w-4" />
+          1. Core Entities & Element Operations Glossary
+        </h2>
+        <p className="mb-4 text-xs text-slate-400">
+          Each entity type has a distinct tactical role and its own rescued glossary verbs for <strong>Add / Remove / Steal / Give Away / Replace</strong>:
+        </p>
+
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {CORE_ENTITIES_ENCYCLOPEDIA.map((entry) => (
+            <div
+              key={entry.key}
+              className={`flex flex-col justify-between rounded-xl border p-4 ${entry.accent}`}
+            >
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-base font-extrabold text-white">{entry.title}</h3>
+                  <span className="rounded-full bg-black/30 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider">
+                    {entry.key}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-xs font-semibold opacity-90">{entry.tagline}</p>
+                <p className="mt-2.5 text-xs leading-relaxed text-slate-200">{entry.definingTrait}</p>
+                <p className="mt-1.5 text-[11px] leading-relaxed text-slate-400">{entry.lifecycle}</p>
+              </div>
+
+              {entry.operations.length > 0 && (
+                <div className="mt-3 border-t border-white/10 pt-2.5">
+                  <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Specific Operations
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {entry.operations.map((op) => (
+                      <span
+                        key={op.op}
+                        title={`${op.op}: ${op.hint}`}
+                        className="rounded-md bg-slate-950/80 px-2 py-0.5 text-[11px] font-semibold text-white ring-1 ring-white/10"
+                      >
+                        {op.label}
+                        <span className="ml-1 text-[10px] font-normal text-slate-400">({op.op})</span>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* 2. Action Taxonomy Matrix */}
       <section className="rounded-2xl border border-slate-800 bg-slate-900/75 p-5">
         <h2 className="mb-3 flex items-center gap-2 text-base font-bold text-amber-300">
           <Swords className="h-4 w-4" />
-          1. Action Taxonomy & Counterplay Matrix
+          2. Action Taxonomy & Counterplay Matrix
         </h2>
         <p className="mb-4 text-xs text-slate-400">
           Every Action has a <strong>Class</strong>, <strong>Subtype</strong>, and <strong>Style</strong>. Plus universal rules: <strong>Sabotage / Hostility</strong> apply to Ally-targeted actions; <strong>Fear / Hiding</strong> apply to Enemy-targeted actions.
@@ -63,11 +116,11 @@ export function EncyclopediaScreen() {
         </div>
       </section>
 
-      {/* Forces & Scaling Formula */}
+      {/* 3. Forces & Scaling Formula */}
       <section className="rounded-2xl border border-slate-800 bg-slate-900/75 p-5">
         <h2 className="mb-3 flex items-center gap-2 text-base font-bold text-orange-300">
           <Flame className="h-4 w-4" />
-          2. The 16 Forces, 5 Groups & Damage/Heal Formula
+          3. The 16 Forces, 5 Groups & Damage/Heal Formula
         </h2>
         <div className="mb-4 rounded-xl border border-amber-500/30 bg-amber-950/20 p-3 text-xs text-amber-100">
           <strong>Formula:</strong>{' '}
@@ -103,12 +156,12 @@ export function EncyclopediaScreen() {
         </div>
       </section>
 
-      {/* Denials & Protections */}
+      {/* 4 & 5. Denials & Protections */}
       <section className="grid gap-4 md:grid-cols-2">
         <div className="rounded-2xl border border-slate-800 bg-slate-900/75 p-5">
           <h2 className="mb-3 flex items-center gap-2 text-base font-bold text-rose-300">
             <Shield className="h-4 w-4" />
-            3. All 20 Denials (Caster Locks)
+            4. All 20 Denials (Caster Locks)
           </h2>
           <div className="grid grid-cols-2 gap-2">
             {ALL_DENIALS.map((d) => (
@@ -123,7 +176,7 @@ export function EncyclopediaScreen() {
         <div className="rounded-2xl border border-slate-800 bg-slate-900/75 p-5">
           <h2 className="mb-3 flex items-center gap-2 text-base font-bold text-sky-300">
             <Shield className="h-4 w-4" />
-            4. All 20 Protections (Target Guards)
+            5. All 20 Protections (Target Guards)
           </h2>
           <div className="grid grid-cols-2 gap-2">
             {ALL_PROTECTIONS.map((p) => (
@@ -136,13 +189,13 @@ export function EncyclopediaScreen() {
         </div>
       </section>
 
-      {/* Element Lifecycle */}
+      {/* 6. Element Effect Timings */}
       <section className="rounded-2xl border border-slate-800 bg-slate-900/75 p-5">
-        <h2 className="mb-2 flex items-center gap-2 text-base font-bold text-emerald-300">
+        <h2 className="mb-2 flex items-center gap-2 text-base font-bold text-indigo-300">
           <Layers className="h-4 w-4" />
-          5. Elements (Buffs, Barriers, Items, Fields) & Effect Timings
+          6. Effect Timings (Instant, Periodic, Modifier & Triggering)
         </h2>
-        <div className="grid gap-3 sm:grid-cols-4 text-xs">
+        <div className="grid gap-3 text-xs sm:grid-cols-4">
           <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
             <div className="font-bold text-amber-300">Instant</div>
             <p className="mt-1 text-slate-400">Fires immediately when applied or cast (scales by total element stacks).</p>

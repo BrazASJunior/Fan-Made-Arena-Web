@@ -1,4 +1,5 @@
 import { Plus, Save, Wand2 } from 'lucide-react';
+import { evaluateSkillBalance, evaluateTraitBalance } from '../../engine/balance';
 import { describeSkillOrTrait } from '../../engine/describe';
 import type {
   ActionDefinition,
@@ -7,7 +8,9 @@ import type {
   SkillDef,
   TraitDef,
 } from '../../types/game';
+import { resolveAssetUrl } from '../../utils/assets';
 import { ActionCardEditor, createBlankEffect } from './ActionCardEditor';
+import { BalanceMeter } from './BalanceMeter';
 
 interface SkillTraitEditorProps {
   mode: 'skill' | 'trait';
@@ -47,6 +50,9 @@ export function SkillTraitEditor({
   const isSkill = mode === 'skill';
   const skill = isSkill ? (entity as SkillDef) : null;
   const generatedSummary = describeSkillOrTrait(entity, db);
+  const balanceReport = isSkill
+    ? evaluateSkillBalance(entity as SkillDef, db)
+    : evaluateTraitBalance(entity as TraitDef, db);
 
   return (
     <div className="space-y-5">
@@ -58,7 +64,7 @@ export function SkillTraitEditor({
             onClick={() => onPickIcon(entity.icon, (icon) => onChange({ ...entity, icon }))}
             className="group relative h-20 w-20 shrink-0 overflow-hidden rounded-2xl border-2 border-slate-600 hover:border-amber-400"
           >
-            <img src={entity.icon || './assets/images/Empty.png'} alt={entity.name} className="h-full w-full object-cover" />
+            <img src={resolveAssetUrl(entity.icon)} alt={entity.name} className="h-full w-full object-cover" />
             <span className="absolute inset-x-0 bottom-0 bg-black/70 py-0.5 text-[10px] font-semibold text-amber-300 opacity-0 transition group-hover:opacity-100">
               Change
             </span>
@@ -114,6 +120,14 @@ export function SkillTraitEditor({
             <Save className="h-4 w-4" />
             Save
           </button>
+        </div>
+
+        {/* Skill / Trait Power Balance Meter */}
+        <div className="mt-4 border-t border-slate-800 pt-4">
+          <BalanceMeter
+            title={isSkill ? 'Skill Power Balance (vs 60-pt Turn Baseline)' : 'Trait Power Balance (vs 40-pt Passive Baseline)'}
+            report={balanceReport}
+          />
         </div>
 
         {/* Multi-Choice Decisions (Skills only) */}
