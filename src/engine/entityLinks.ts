@@ -9,13 +9,22 @@ import type {
   HeroDef,
   MinionDef,
   SkillDef,
+  TalentDef,
   TraitDef,
   TriggerRule,
   ValueFormula,
 } from '../types/game';
+import {
+  TALENT_RARITY_META,
+  getTalentHeroIds,
+  getTalentMaxRank,
+  isTalentBoundToHero,
+  isTalentUniversal,
+} from './talents';
 
 export const ENTITY_COLLECTION_ORDER: EntityCollection[] = [
   'heroes',
+  'talents',
   'skills',
   'traits',
   'buffs',
@@ -117,6 +126,15 @@ export const COLLECTION_META: Record<EntityCollection, CollectionDisplayMeta> = 
     badgeClass: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40',
     cardAccentClass: 'border-indigo-500/40',
   },
+  talents: {
+    collection: 'talents',
+    label: 'Talents',
+    singular: 'Talent',
+    chipClass:
+      'border-violet-400/40 bg-violet-500/10 text-violet-200 hover:bg-violet-500/25 hover:border-violet-300',
+    badgeClass: 'bg-violet-500/20 text-violet-300 border-violet-500/40',
+    cardAccentClass: 'border-violet-500/40',
+  },
 };
 
 /** Higher priority wins if two distinct entities ever share the same name. */
@@ -128,6 +146,7 @@ const TOKEN_COLLECTION_PRIORITY: Record<EntityCollection, number> = {
   minions: 5,
   skills: 4,
   traits: 3,
+  talents: 2.5,
   heroes: 2,
   universes: 1,
 };
@@ -150,7 +169,7 @@ export function findRefById(
       ]
     : ENTITY_COLLECTION_ORDER;
   for (const col of order) {
-    const list = db[col] as FMThingBase[];
+    const list = (db[col] ?? []) as FMThingBase[];
     if (list.some((item) => item.id === id)) {
       return { collection: col, id };
     }
@@ -196,6 +215,20 @@ export function getEntitySubtitle(
     }
     case 'universes':
       return 'Universe Setting';
+    case 'talents': {
+      const tal = entity as TalentDef;
+      const baseRarity = TALENT_RARITY_META[tal.tier ?? 'common']?.label ?? 'Common';
+      const maxR = getTalentMaxRank(tal);
+      const ids = getTalentHeroIds(tal);
+      const scope = isTalentUniversal(tal)
+        ? 'Universal'
+        : ids.length > 0
+        ? ids.map((id) => db.heroes.find((h) => h.id === id)?.name ?? id).join(', ')
+        : tal.requiredTags && tal.requiredTags.length > 0
+        ? `Tags: ${tal.requiredTags.join(', ')}`
+        : 'Hero-Bound';
+      return `${baseRarity} Talent · ${scope} · ${maxR} Rank${maxR === 1 ? '' : 's'}`;
+    }
   }
 }
 
@@ -292,6 +325,14 @@ export function collectEntityReferences(
     pushRef({ collection: 'skills', id: h.wSkillId });
     pushRef({ collection: 'skills', id: h.eSkillId });
     pushRef({ collection: 'skills', id: h.rSkillId });
+    for (const talId of h.talentIds ?? []) {
+      pushRef({ collection: 'talents', id: talId });
+    }
+    for (const tal of db.talents ?? []) {
+      if (!isTalentUniversal(tal) && isTalentBoundToHero(tal, h)) {
+        pushRef({ collection: 'talents', id: tal.id });
+      }
+    }
   } else if (collection === 'skills') {
     const s = entity as SkillDef;
     s.actions.forEach(scanAction);
@@ -311,6 +352,36 @@ export function collectEntityReferences(
   } else if (collection === 'minions') {
     const m = entity as MinionDef;
     scanAction(m.action);
+  } else if (collection === 'talents') {
+    const tal = entity as TalentDef;
+    for (const hId of getTalentHeroIds(tal)) {
+      pushRef({ collection: 'heroes', id: hId });
+    }
+    for (const h of db.heroes) {
+      if (isTalentBoundToHero(tal, h)) {
+        pushRef({ collection: 'heroes', id: h.id });
+      }
+    }
+    for (const req of tal.requiredTalents ?? []) {
+      pushRef({ collection: 'talents', id: req.talentId });
+    }
+    for (const blkId of tal.blockedTalentIds ?? []) {
+      pushRef({ collection: 'talents', id: blkId });
+    }
+    for (const p of tal.patches) {
+      if ('targetSkillId' in p && p.targetSkillId) {
+        pushRef({ collection: 'skills', id: p.targetSkillId });
+      }
+      if ('targetElementId' in p && p.targetElementId) {
+        pushRef(findRefById(db, p.targetElementId, ['buffs', 'barriers', 'items', 'fields']));
+      }
+      if (p.kind === 'addAction') scanAction(p.action);
+      if (p.kind === 'addEffect') scanEffects([p.effect]);
+      if (p.kind === 'modifyEffect' && p.entityId) {
+        pushRef(findRefById(db, p.entityId, ['buffs', 'barriers', 'items', 'fields', 'minions']));
+      }
+      if (p.kind === 'addTrigger') scanTriggers([p.trigger]);
+    }
   }
 
   for (const link of entity.links ?? []) {
@@ -331,7 +402,7 @@ export function collectBacklinks(target: EntityRef, db: GameDatabase): EntityBac
   const results: EntityBacklink[] = [];
 
   for (const col of ENTITY_COLLECTION_ORDER) {
-    const list = db[col] as FMThingBase[];
+    const list = (db[col] ?? []) as FMThingBase[];
     for (const item of list) {
       if (col === target.collection && item.id === target.id) continue;
       const refs = collectEntityReferences(item, col, db);
@@ -348,9 +419,12 @@ export function collectBacklinks(target: EntityRef, db: GameDatabase): EntityBac
         else if (target.collection === 'skills' && h.wSkillId === target.id) via = 'W · Signature';
         else if (target.collection === 'skills' && h.eSkillId === target.id) via = 'E · Auxiliary';
         else if (target.collection === 'skills' && h.rSkillId === target.id) via = 'R · Alternative';
+        else if (target.collection === 'talents') via = 'Talent Pool';
         else via = 'Linked';
       } else if (col === 'skills' || col === 'traits' || col === 'minions') {
         via = 'Effect / Action';
+      } else if (col === 'talents') {
+        via = target.collection === 'talents' ? 'Prereq / Choice' : 'Talent Mod';
       } else if (col !== 'universes') {
         via = 'Element / Trigger';
       }
@@ -403,7 +477,7 @@ export function tokenizeRichText(
   const byLowerName = new Map<string, Candidate>();
 
   for (const col of collections) {
-    const list = db[col] as FMThingBase[];
+    const list = (db[col] ?? []) as FMThingBase[];
     for (const item of list) {
       if (
         options?.excludeRef &&

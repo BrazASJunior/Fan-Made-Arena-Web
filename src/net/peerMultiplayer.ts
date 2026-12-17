@@ -1,11 +1,23 @@
 import Peer, { type DataConnection } from 'peerjs';
 import type { HeroBundle } from '../db/bundle';
-import type { PlayerOrder } from '../types/game';
+import type { HeroTalentAllocation, PlayerOrder } from '../types/game';
 
 export type NetMessage =
   | { type: 'HELLO'; username: string }
-  | { type: 'TEAM_SUBMIT'; heroIds: string[]; bundle: HeroBundle }
-  | { type: 'MATCH_START'; seed: number; hostHeroIds: string[]; guestHeroIds: string[] }
+  | {
+      type: 'TEAM_SUBMIT';
+      heroIds: string[];
+      bundle: HeroBundle;
+      talents?: HeroTalentAllocation[][];
+    }
+  | {
+      type: 'MATCH_START';
+      seed: number;
+      hostHeroIds: string[];
+      guestHeroIds: string[];
+      hostTalents?: HeroTalentAllocation[][];
+      guestTalents?: HeroTalentAllocation[][];
+    }
   | { type: 'TURN_ORDERS'; turn: number; orders: PlayerOrder[] }
   | { type: 'REMATCH' }
   | { type: 'LEAVE' };

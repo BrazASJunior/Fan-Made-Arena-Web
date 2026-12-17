@@ -1,4 +1,5 @@
 import { normalizeBalanceConfig } from '../engine/balanceConfig';
+import { getTalentHeroIds, isTalentBoundToHero } from '../engine/talents';
 import type {
   ActionDefinition,
   EffectDefinition,
@@ -6,6 +7,7 @@ import type {
   EntityCollection,
   FMThingBase,
   GameDatabase,
+  TalentDef,
 } from '../types/game';
 import { ALL_COLLECTIONS } from './types';
 
@@ -16,7 +18,11 @@ export interface HeroBundle {
   entities: Partial<Record<EntityCollection, FMThingBase[]>>;
 }
 
-export function exportHeroBundle(heroIds: string[], db: GameDatabase): HeroBundle {
+export function exportHeroBundle(
+  heroIds: string[],
+  db: GameDatabase,
+  extraTalentIds: string[] = []
+): HeroBundle {
   const picked: Record<EntityCollection, Map<string, FMThingBase>> = {
     universes: new Map(),
     heroes: new Map(),
@@ -27,9 +33,18 @@ export function exportHeroBundle(heroIds: string[], db: GameDatabase): HeroBundl
     items: new Map(),
     fields: new Map(),
     minions: new Map(),
+    talents: new Map(),
   };
 
   const visited = new Set<string>();
+
+  const collectAnyElementById = (elId?: string) => {
+    if (!elId) return;
+    if (db.buffs.some((x) => x.id === elId)) collectEntityRef('buffs', elId);
+    else if (db.barriers.some((x) => x.id === elId)) collectEntityRef('barriers', elId);
+    else if (db.items.some((x) => x.id === elId)) collectEntityRef('items', elId);
+    else if (db.fields.some((x) => x.id === elId)) collectEntityRef('fields', elId);
+  };
 
   const collectEntityRef = (col: EntityCollection, id?: string) => {
     if (!id) return;
@@ -37,7 +52,8 @@ export function exportHeroBundle(heroIds: string[], db: GameDatabase): HeroBundl
     if (visited.has(key)) return;
     visited.add(key);
 
-    const item = (db[col] as FMThingBase[]).find((x) => x.id === id);
+    const list = (db[col] ?? []) as FMThingBase[];
+    const item = list.find((x) => x.id === id);
     if (!item) return;
     picked[col].set(id, structuredClone(item));
 
@@ -54,6 +70,12 @@ export function exportHeroBundle(heroIds: string[], db: GameDatabase): HeroBundl
         collectEntityRef('skills', h.wSkillId);
         collectEntityRef('skills', h.eSkillId);
         collectEntityRef('skills', h.rSkillId);
+        for (const tid of h.talentIds ?? []) {
+          collectEntityRef('talents', tid);
+        }
+        for (const tal of db.talents ?? []) {
+          if (isTalentBoundToHero(tal, h)) collectEntityRef('talents', tal.id);
+        }
       }
     } else if (col === 'traits' || col === 'skills') {
       const st = db[col].find((x) => x.id === id);
@@ -80,6 +102,26 @@ export function exportHeroBundle(heroIds: string[], db: GameDatabase): HeroBundl
           }
         }
       }
+    } else if (col === 'talents') {
+      const t = (db.talents ?? []).find((x) => x.id === id) as TalentDef | undefined;
+      if (t) {
+        for (const hId of getTalentHeroIds(t)) collectEntityRef('heroes', hId);
+        for (const req of t.requiredTalents ?? []) collectEntityRef('talents', req.talentId);
+        for (const blkId of t.blockedTalentIds ?? []) collectEntityRef('talents', blkId);
+        for (const p of t.patches) {
+          if ('targetSkillId' in p && p.targetSkillId) collectEntityRef('skills', p.targetSkillId);
+          if ('targetElementId' in p && p.targetElementId) collectAnyElementById(p.targetElementId);
+          if (p.kind === 'addAction') collectAction(p.action);
+          if (p.kind === 'addEffect') collectEffect(p.effect);
+          if (p.kind === 'modifyEffect' && p.entityId) collectAnyElementById(p.entityId);
+          if (p.kind === 'addTrigger') {
+            for (const react of p.trigger.reactions) {
+              if (react.kind === 'dispatchEffect') collectEffect(react.effect);
+              else if (react.kind === 'generateAction') collectAction(react.action);
+            }
+          }
+        }
+      }
     }
   };
 
@@ -98,6 +140,9 @@ export function exportHeroBundle(heroIds: string[], db: GameDatabase): HeroBundl
 
   for (const heroId of heroIds) {
     collectEntityRef('heroes', heroId);
+  }
+  for (const talId of extraTalentIds) {
+    collectEntityRef('talents', talId);
   }
 
   const entities: HeroBundle['entities'] = {};
@@ -127,6 +172,7 @@ export function mergeBundleIntoDatabase(
   for (const col of ALL_COLLECTIONS) {
     const incoming = sourceEntities[col];
     if (!incoming) continue;
+    if (!next[col]) (next[col] as unknown as FMThingBase[]) = [];
     const list = next[col] as FMThingBase[];
     for (const item of incoming) {
       const idx = list.findIndex((existing) => existing.id === item.id);

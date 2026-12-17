@@ -22,6 +22,7 @@ import type {
   HeroDef,
   MinionDef,
   SkillDef,
+  TalentDef,
   TraitDef,
   UniverseDef,
 } from '../../types/game';
@@ -31,6 +32,7 @@ import { ElementEditor } from './ElementEditor';
 import { HeroEditor } from './HeroEditor';
 import { MinionEditor } from './MinionEditor';
 import { createBlankAction, SkillTraitEditor } from './SkillTraitEditor';
+import { TalentEditor } from './TalentEditor';
 
 interface CreatorWorkshopProps {
   initialTarget?: EntityRef | null;
@@ -40,6 +42,7 @@ interface CreatorWorkshopProps {
 
 const COLLECTION_TABS: Array<{ col: EntityCollection; label: string }> = [
   { col: 'heroes', label: 'Heroes' },
+  { col: 'talents', label: 'Talents' },
   { col: 'skills', label: 'Skills' },
   { col: 'traits', label: 'Traits' },
   { col: 'buffs', label: 'Buffs' },
@@ -133,6 +136,27 @@ function createBlankEntity(col: EntityCollection, db: GameDatabase): FMThingBase
         icon: './assets/images/Tittle.png',
         links: [],
       } as UniverseDef;
+    case 'talents':
+      return {
+        id: uid,
+        name: 'New Talent',
+        title: 'Hero Upgrade',
+        text: 'Modifies hero stats, skills, decisions, or elements by rank.',
+        icon: './assets/images/Tittle.png',
+        links: [],
+        heroIds: db.heroes[0]?.id ? [db.heroes[0].id] : [],
+        isUniversal: false,
+        maxRank: 5,
+        tier: 'common',
+        patches: [
+          {
+            id: `tp_${Date.now()}`,
+            kind: 'modifyHeroStat',
+            stat: 'Maximum_Life',
+            amountExpr: '10 * rank',
+          },
+        ],
+      } as TalentDef;
   }
 }
 
@@ -179,7 +203,7 @@ export function CreatorWorkshop({
     apply: (icon: string) => void;
   } | null>(null);
 
-  const list = db[activeCol] as FMThingBase[];
+  const list = (db[activeCol] ?? []) as FMThingBase[];
   const filteredList = useMemo(
     () =>
       list.filter(
@@ -312,7 +336,7 @@ export function CreatorWorkshop({
               key={t.col}
               onClick={() => {
                 setNavStack([]);
-                const first = (db[t.col] as FMThingBase[])[0];
+                const first = ((db[t.col] ?? []) as FMThingBase[])[0];
                 selectItem(t.col, first?.id ?? '');
               }}
               className={`rounded-lg px-2 py-1.5 text-[11px] font-semibold transition ${
@@ -468,6 +492,55 @@ export function CreatorWorkshop({
             }}
             onTestHeroInArena={onTestHeroInArena}
             onOpenInDatabase={onOpenInDatabase}
+            onCreateHeroTalent={() => {
+              void (async () => {
+                const currentHero = draft as HeroDef;
+                const fresh = createBlankEntity('talents', db) as TalentDef;
+                fresh.heroIds = [currentHero.id];
+                fresh.isUniversal = false;
+                await upsertEntity('talents', fresh);
+                const updatedHero = structuredClone(currentHero);
+                updatedHero.talentIds = Array.from(
+                  new Set([...(updatedHero.talentIds ?? []), fresh.id])
+                );
+                await upsertEntity('heroes', updatedHero);
+                setNavStack((prev) => [
+                  ...prev,
+                  { col: 'heroes', id: selectedId, draft: updatedHero },
+                ]);
+                setActiveCol('talents');
+                setSelectedId(fresh.id);
+                setDraft(structuredClone(fresh));
+                showToast(`Created talent "${fresh.name}" for ${currentHero.name}`);
+              })();
+            }}
+            onAttachTalent={(talentId) => {
+              const currentHero = draft as HeroDef;
+              const next = structuredClone(currentHero);
+              next.talentIds = Array.from(new Set([...(next.talentIds ?? []), talentId]));
+              setDraft(next);
+            }}
+            onDetachTalent={(talentId) => {
+              const currentHero = draft as HeroDef;
+              const next = structuredClone(currentHero);
+              const remaining = (next.talentIds ?? []).filter((id) => id !== talentId);
+              next.talentIds = remaining.length > 0 ? remaining : undefined;
+              setDraft(next);
+              const linkedTalent = (db.talents ?? []).find((t) => t.id === talentId);
+              if (
+                linkedTalent &&
+                (linkedTalent.heroId === currentHero.id ||
+                  (linkedTalent.heroIds ?? []).includes(currentHero.id))
+              ) {
+                const updatedTalent: TalentDef = {
+                  ...structuredClone(linkedTalent),
+                  heroId:
+                    linkedTalent.heroId === currentHero.id ? undefined : linkedTalent.heroId,
+                  heroIds: (linkedTalent.heroIds ?? []).filter((id) => id !== currentHero.id),
+                };
+                void upsertEntity('talents', updatedTalent);
+              }
+            }}
           />
         ) : activeCol === 'skills' || activeCol === 'traits' ? (
           <SkillTraitEditor
@@ -487,6 +560,20 @@ export function CreatorWorkshop({
         ) : activeCol === 'minions' ? (
           <MinionEditor
             minion={draft as MinionDef}
+            db={db}
+            onChange={(next) => setDraft(next)}
+            onSave={handleSave}
+            onPickIcon={(current, apply) => setIconPickerState({ current, apply })}
+            onCreateLinkedEntity={(col, assign) =>
+              void handleCreateNew(col, (newId, prevDraft) => {
+                assign(newId);
+                return prevDraft;
+              })
+            }
+          />
+        ) : activeCol === 'talents' ? (
+          <TalentEditor
+            talent={draft as TalentDef}
             db={db}
             onChange={(next) => setDraft(next)}
             onSave={handleSave}

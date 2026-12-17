@@ -144,12 +144,12 @@ export function SkillTraitEditor({
           />
         </div>
 
-        {/* Decisions 2.0 (Skills only) */}
+        {/* Decisions (Skills only) */}
         {skill && (
           <div className="mt-4 space-y-3 border-t border-slate-800 pt-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <div className="text-xs font-bold text-slate-200">Skill Decisions 2.0</div>
+                <div className="text-xs font-bold text-slate-200">Skill Decisions</div>
                 <p className="text-[11px] text-slate-400">
                   Let players customize this skill on the fly — branch Actions/Effects, slide a number, or pick a stored Buff/Trait.
                 </p>

@@ -34,6 +34,20 @@ import {
 } from '../../engine/entityLinks';
 import { SKILL_SLOT_META } from '../../engine/taxonomy';
 import { getEffectiveDecisionConfig } from '../../engine/decisions';
+import {
+  TALENT_RARITY_META,
+  TALENT_SLOT_LABELS,
+  describeTalent,
+  describeTalentPatch,
+  evaluateTalentBalanceDelta,
+  getEffectiveRarityAtRank,
+  getTalentHeroIds,
+  getTalentInitialCost,
+  getTalentMaxRank,
+  getTalentRankCost,
+  isTalentUniversal,
+  getEligibleTalentsForHero,
+} from '../../engine/talents';
 import type {
   ActionDefinition,
   ElementDef,
@@ -43,6 +57,7 @@ import type {
   HeroDef,
   MinionDef,
   SkillDef,
+  TalentDef,
   TraitDef,
   TriggerRule,
 } from '../../types/game';
@@ -77,6 +92,7 @@ export function DatabaseViewer({
   const [history, setHistory] = useState<EntityRef[]>([]);
   const [search, setSearch] = useState('');
   const [searchAllCollections, setSearchAllCollections] = useState(false);
+  const [talentPreviewRank, setTalentPreviewRank] = useState(1);
 
   useEffect(() => {
     if (initialRef && resolveEntity(db, initialRef)) {
@@ -118,7 +134,7 @@ export function DatabaseViewer({
 
     const entries: Array<{ ref: EntityRef; entity: FMThingBase }> = [];
     for (const col of colsToScan) {
-      for (const item of db[col] as FMThingBase[]) {
+      for (const item of (db[col] ?? []) as FMThingBase[]) {
         if (q) {
           const hay = `${item.name} ${item.title ?? ''} ${item.text ?? ''} ${item.id}`.toLowerCase();
           if (!hay.includes(q)) continue;
@@ -152,10 +168,15 @@ export function DatabaseViewer({
         return evaluateElementBalance(selectedEntity as ElementDef, db);
       case 'minions':
         return evaluateMinionBalance(selectedEntity as MinionDef, db);
+      case 'talents': {
+        const tal = selectedEntity as TalentDef;
+        const r = Math.max(1, Math.min(tal.maxRank || 1, talentPreviewRank));
+        return evaluateTalentBalanceDelta(tal, r, db);
+      }
       default:
         return null;
     }
-  }, [selectedEntity, selectedRef, db]);
+  }, [selectedEntity, selectedRef, db, talentPreviewRank]);
 
   const outgoingRefs = useMemo(() => {
     if (!selectedEntity) return [];
@@ -656,8 +677,26 @@ export function DatabaseViewer({
                   },
                 ];
 
+                const eligibleTalents = getEligibleTalentsForHero(hero.id, db);
                 return (
                   <div className="space-y-3">
+                    {eligibleTalents.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-violet-500/30 bg-violet-950/15 px-3 py-2">
+                        <span className="text-xs font-bold uppercase tracking-wider text-violet-300">
+                          Available Talents:
+                        </span>
+                        {eligibleTalents.map((t) => (
+                          <EntityLink
+                            key={t.id}
+                            entityRef={{ collection: 'talents', id: t.id }}
+                            db={db}
+                            variant="pill"
+                            label={`${t.name} (${TALENT_RARITY_META[t.tier ?? 'common'].label} · R${getTalentMaxRank(t)})`}
+                            onNavigate={navigateTo}
+                          />
+                        ))}
+                      </div>
+                    )}
                     <h3 className="text-xs font-bold uppercase tracking-wider text-amber-300">
                       Hero Abilities Kit
                     </h3>
@@ -735,6 +774,231 @@ export function DatabaseViewer({
                         );
                       })}
                     </div>
+                  </div>
+                );
+              })()}
+
+              {/* TALENT MECHANICS */}
+              {selectedRef.collection === 'talents' && (() => {
+                const tal = selectedEntity as TalentDef;
+                const maxR = getTalentMaxRank(tal);
+                const r = Math.max(1, Math.min(maxR, talentPreviewRank));
+                const effRarity = getEffectiveRarityAtRank(tal.tier, r);
+                const effMeta = TALENT_RARITY_META[effRarity];
+                const baseMeta = TALENT_RARITY_META[tal.tier ?? 'common'];
+                const heroIds = getTalentHeroIds(tal);
+                const univ = isTalentUniversal(tal);
+                const boundHeroEntities = heroIds
+                  .map((id) => db.heroes.find((h) => h.id === id))
+                  .filter((h): h is HeroDef => Boolean(h));
+                const poolHeroEntities = db.heroes.filter(
+                  (h) => (h.talentIds ?? []).includes(tal.id) && !heroIds.includes(h.id)
+                );
+                const allBoundHeroes = [...boundHeroEntities, ...poolHeroEntities];
+                const symmetricBlockedIds = Array.from(
+                  new Set([
+                    ...(tal.blockedTalentIds ?? []),
+                    ...(db.talents ?? [])
+                      .filter((other) => (other.blockedTalentIds ?? []).includes(tal.id))
+                      .map((other) => other.id),
+                  ])
+                );
+
+                return (
+                  <div className="space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs font-bold text-violet-300">Rank:</span>
+                        {Array.from({ length: maxR }, (_, i) => i + 1).map((rankNum) => {
+                          const rankMeta =
+                            TALENT_RARITY_META[getEffectiveRarityAtRank(tal.tier, rankNum)];
+                          return (
+                            <button
+                              key={rankNum}
+                              type="button"
+                              onClick={() => setTalentPreviewRank(rankNum)}
+                              className={`rounded-lg border px-2.5 py-1 text-xs font-bold transition ${
+                                r === rankNum
+                                  ? 'border-violet-400 bg-violet-500 text-white'
+                                  : `${rankMeta.badgeClass} opacity-80 hover:opacity-100`
+                              }`}
+                            >
+                              R{rankNum} · {rankMeta.label} ({getTalentRankCost(tal, rankNum)}pt)
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className={`rounded-lg border px-2.5 py-1 text-xs font-semibold ${baseMeta.badgeClass}`}>
+                          Base: {baseMeta.label} · Unlock {getTalentInitialCost(tal.tier)}pt · Max R{maxR}
+                        </span>
+                        {univ ? (
+                          <span className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-xs font-semibold text-emerald-200">
+                            Universal Talent
+                          </span>
+                        ) : (
+                          <span className="rounded-lg border border-violet-500/40 bg-violet-500/15 px-2.5 py-1 text-xs font-semibold text-violet-200">
+                            Scoped Talent
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {!univ && (allBoundHeroes.length > 0 || (tal.requiredTags?.length ?? 0) > 0) && (
+                      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2">
+                        {allBoundHeroes.length > 0 && (
+                          <>
+                            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                              Heroes:
+                            </span>
+                            {allBoundHeroes.map((h) => (
+                              <EntityLink
+                                key={h.id}
+                                entityRef={{ collection: 'heroes', id: h.id }}
+                                db={db}
+                                variant="pill"
+                                onNavigate={navigateTo}
+                              />
+                            ))}
+                          </>
+                        )}
+                        {(tal.requiredTags?.length ?? 0) > 0 && (
+                          <>
+                            <span className="text-[11px] font-bold uppercase tracking-wider text-cyan-400">
+                              Tags:
+                            </span>
+                            {tal.requiredTags!.map((tag) => (
+                              <span
+                                key={tag}
+                                className="rounded-md border border-cyan-500/30 bg-cyan-500/15 px-2 py-0.5 text-[11px] font-semibold text-cyan-200"
+                              >
+                                {tag}
+                              </span>
+                            ))}
+                          </>
+                        )}
+                      </div>
+                    )}
+
+                    {((tal.slotRequirements?.length ?? 0) > 0 ||
+                      (tal.requiredTalents?.length ?? 0) > 0 ||
+                      symmetricBlockedIds.length > 0) && (
+                      <div className="flex flex-wrap gap-3 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2">
+                        {(tal.slotRequirements?.length ?? 0) > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[11px] font-bold uppercase tracking-wider text-cyan-300">
+                              Slot Requirements:
+                            </span>
+                            {tal.slotRequirements!.map((sr, sIdx) => {
+                              const bits = [TALENT_SLOT_LABELS[sr.slot] ?? sr.slot];
+                              if (sr.requiresActionClass) bits.push(sr.requiresActionClass);
+                              if (sr.requiresNonPermanentDuration) bits.push('Timed');
+                              if (sr.requiresDamage) bits.push('Damage');
+                              if (sr.requiresHeal) bits.push('Heal');
+                              return (
+                                <span
+                                  key={sIdx}
+                                  className="rounded-md border border-cyan-500/35 bg-cyan-500/15 px-2 py-0.5 text-[11px] font-semibold text-cyan-200"
+                                >
+                                  {bits.join(' · ')}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        )}
+                        {(tal.requiredTalents?.length ?? 0) > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                              Requires:
+                            </span>
+                            {tal.requiredTalents!.map((req) => (
+                              <EntityLink
+                                key={req.talentId}
+                                entityRef={{ collection: 'talents', id: req.talentId }}
+                                db={db}
+                                variant="pill"
+                                label={`${(db.talents ?? []).find((t) => t.id === req.talentId)?.name ?? req.talentId}${
+                                  (req.minRank ?? 1) > 1 ? ` R${req.minRank}` : ''
+                                }`}
+                                onNavigate={navigateTo}
+                              />
+                            ))}
+                          </div>
+                        )}
+                        {symmetricBlockedIds.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[11px] font-bold uppercase tracking-wider text-rose-300">
+                              Exclusive With:
+                            </span>
+                            {symmetricBlockedIds.map((bId) => (
+                              <EntityLink
+                                key={bId}
+                                entityRef={{ collection: 'talents', id: bId }}
+                                db={db}
+                                variant="pill"
+                                onNavigate={navigateTo}
+                              />
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="rounded-xl border border-violet-500/30 bg-violet-950/25 p-4">
+                      <div className="mb-2 flex items-center justify-between gap-2">
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-violet-300">
+                          Effect at Rank {r}
+                        </h4>
+                        <span className={`rounded border px-2 py-0.5 text-[10px] font-bold ${effMeta.badgeClass}`}>
+                          {effMeta.label} Tier
+                        </span>
+                      </div>
+                      <div className="text-sm text-slate-100">
+                        <RichEntityText
+                          text={describeTalent(tal, db, r)}
+                          db={db}
+                          excludeRef={selectedRef}
+                          preferredRefs={outgoingRefs}
+                          onNavigate={navigateTo}
+                        />
+                      </div>
+                    </div>
+
+                    {tal.patches.length > 0 && (
+                      <div className="space-y-2">
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                          Patches ({tal.patches.length})
+                        </h4>
+                        {tal.patches.map((p, i) => {
+                          const activeAtRank =
+                            (p.minRank === undefined || r >= p.minRank) &&
+                            (p.maxRank === undefined || r <= p.maxRank);
+                          return (
+                            <div
+                              key={p.id || i}
+                              className={`rounded-xl border px-3 py-2 text-xs ${
+                                activeAtRank
+                                  ? 'border-slate-800 bg-slate-950/70 text-slate-200'
+                                  : 'border-slate-800/50 bg-slate-950/30 text-slate-500 opacity-65'
+                              }`}
+                            >
+                              {(p.minRank !== undefined || p.maxRank !== undefined) && (
+                                <span className="mr-2 rounded bg-violet-500/20 px-1.5 py-0.5 text-[10px] font-bold text-violet-300">
+                                  R{p.minRank ?? 1}–{p.maxRank ?? maxR}
+                                </span>
+                              )}
+                              <RichEntityText
+                                text={describeTalentPatch(p, db, r)}
+                                db={db}
+                                excludeRef={selectedRef}
+                                preferredRefs={outgoingRefs}
+                                onNavigate={navigateTo}
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 );
               })()}

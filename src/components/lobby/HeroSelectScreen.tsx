@@ -9,14 +9,30 @@ import {
   Play,
   Plus,
   Shuffle,
+  Sparkles,
   Users,
   Wifi,
   WifiOff,
 } from 'lucide-react';
 import { useDatabase } from '../../context/DatabaseContext';
 import { exportHeroBundle, mergeBundleIntoDatabase } from '../../db/bundle';
+import {
+  TALENT_RARITY_META,
+  allocateAiTalents,
+  compileMatchDatabaseWithTalents,
+  describeTalent,
+  evaluateTalentAvailability,
+  evaluateTalentBalanceDelta,
+  getAllocationsPointCost,
+  getEffectiveRarityAtRank,
+  getEligibleTalentsForHero,
+  getTalentInitialCost,
+  getTalentMaxRank,
+  isTalentUniversal,
+  pruneInvalidTalentAllocations,
+} from '../../engine/talents';
 import { generateRoomCode, PeerSession, type PeerConnectionStatus } from '../../net/peerMultiplayer';
-import type { GameDatabase, HeroDef } from '../../types/game';
+import type { GameDatabase, HeroDef, HeroTalentAllocation } from '../../types/game';
 import { resolveAssetUrl } from '../../utils/assets';
 import { playSfx } from '../../utils/sound';
 import { DetailsModal } from '../common/DetailsModal';
@@ -54,6 +70,11 @@ export function HeroSelectScreen({ initialMode, onLaunchBattle }: HeroSelectScre
     db.heroes.slice(0, 3).map((h) => h.id)
   );
 
+  const [talentBudget, setTalentBudget] = useState<number>(3);
+  const [p1Talents, setP1Talents] = useState<HeroTalentAllocation[][]>([]);
+  const [p2Talents, setP2Talents] = useState<HeroTalentAllocation[][]>([]);
+  const [editingTalentSlot, setEditingTalentSlot] = useState<number | null>(null);
+
   const [inspectHero, setInspectHero] = useState<HeroDef | null>(null);
 
   // Online PeerJS state
@@ -65,6 +86,7 @@ export function HeroSelectScreen({ initialMode, onLaunchBattle }: HeroSelectScre
   const [localLocked, setLocalLocked] = useState(false);
   const [remoteLocked, setRemoteLocked] = useState<{
     heroIds: string[];
+    talents?: HeroTalentAllocation[][];
     mergedDb: GameDatabase;
     username?: string;
   } | null>(null);
@@ -108,21 +130,64 @@ export function HeroSelectScreen({ initialMode, onLaunchBattle }: HeroSelectScre
 
   const activeSquad = activeDraftSide === 'p1' ? p1Squad : p2Squad;
   const setActiveSquad = activeDraftSide === 'p1' ? setP1Squad : setP2Squad;
+  const activeSideTalents = activeDraftSide === 'p1' ? p1Talents : p2Talents;
+  const setActiveSideTalents = activeDraftSide === 'p1' ? setP1Talents : setP2Talents;
+
+  const trimAllocationsToBudget = (
+    allocs: HeroTalentAllocation[],
+    budget: number
+  ): HeroTalentAllocation[] => pruneInvalidTalentAllocations(allocs, budget, db);
+
+  const countSpentPoints = (allocs: HeroTalentAllocation[] = []): number =>
+    getAllocationsPointCost(allocs, db);
+
+  const adjustSlotTalentRank = (slotIdx: number, talentId: string, delta: -1 | 1) => {
+    playSfx('minor');
+    const tal = (db.talents ?? []).find((t) => t.id === talentId);
+    if (!tal) return;
+    setActiveSideTalents((prev) => {
+      const nextAll = [...prev];
+      const slotList = trimAllocationsToBudget(nextAll[slotIdx] ?? [], talentBudget);
+      const existing = slotList.find((a) => a.talentId === talentId);
+      const curRank = existing?.rank ?? 0;
+
+      if (delta > 0) {
+        const avail = evaluateTalentAvailability(tal, slotList, talentBudget, db);
+        if (!avail.canIncrease) return prev;
+        if (existing) {
+          nextAll[slotIdx] = slotList.map((a) =>
+            a.talentId === talentId ? { ...a, rank: curRank + 1 } : a
+          );
+        } else {
+          nextAll[slotIdx] = [...slotList, { talentId, rank: 1 }];
+        }
+      } else {
+        if (curRank <= 0) return prev;
+        const reduced = slotList
+          .map((a) => (a.talentId === talentId ? { ...a, rank: curRank - 1 } : a))
+          .filter((a) => a.rank > 0);
+        nextAll[slotIdx] = pruneInvalidTalentAllocations(reduced, talentBudget, db);
+      }
+      return nextAll;
+    });
+  };
 
   const toggleHeroInSquad = (heroId: string) => {
     playSfx('pop');
+    const sizedBefore = ensureSize(activeSquad, groupSize);
+    if (sizedBefore.includes(heroId)) return;
     setActiveSquad((prev) => {
       const sized = ensureSize(prev, groupSize);
-      const existingIdx = sized.indexOf(heroId);
-      if (existingIdx >= 0) {
-        // Rotate or keep if only 1
-        return sized;
-      }
-      // Put in first slot not yet edited or shift
       const copy = [...sized];
       copy.shift();
       copy.push(heroId);
       return copy;
+    });
+    setActiveSideTalents((prev) => {
+      const sized = Array.from({ length: groupSize }, (_, i) => prev[i] ?? []);
+      sized.shift();
+      sized.push([]);
+      return sized;
     });
   };
 
@@ -133,27 +198,52 @@ export function HeroSelectScreen({ initialMode, onLaunchBattle }: HeroSelectScre
       copy[slotIdx] = heroId;
       return copy;
     });
+    setActiveSideTalents((prev) => {
+      const copy = [...prev];
+      copy[slotIdx] = [];
+      return copy;
+    });
   };
 
   const handleStartOffline = () => {
     playSfx('major');
+    const seed = Date.now() >>> 0;
     const allyHeroIds = ensureSize(p1Squad, groupSize);
+    const allyTalents = allyHeroIds.map((_, idx) =>
+      trimAllocationsToBudget(p1Talents[idx] ?? [], talentBudget)
+    );
+
     let enemyHeroIds: string[];
+    let enemyTalents: HeroTalentAllocation[][];
     if (mode === 'ai' && randomEnemies) {
       enemyHeroIds = Array.from({ length: groupSize }, () => {
         const pick = db.heroes[Math.floor(Math.random() * db.heroes.length)];
         return pick.id;
       });
+      enemyTalents = enemyHeroIds.map((hId, idx) =>
+        allocateAiTalents(hId, talentBudget, db, seed + idx * 17)
+      );
     } else {
       enemyHeroIds = ensureSize(p2Squad, groupSize);
+      enemyTalents = enemyHeroIds.map((_, idx) =>
+        trimAllocationsToBudget(p2Talents[idx] ?? [], talentBudget)
+      );
     }
+
+    const compiled = compileMatchDatabaseWithTalents(
+      allyHeroIds,
+      enemyHeroIds,
+      allyTalents,
+      enemyTalents,
+      db
+    );
 
     onLaunchBattle({
       mode,
-      seed: Date.now() >>> 0,
-      allyHeroIds,
-      enemyHeroIds,
-      matchDb: structuredClone(db),
+      seed,
+      allyHeroIds: compiled.allyHeroIds,
+      enemyHeroIds: compiled.enemyHeroIds,
+      matchDb: compiled.matchDb,
     });
   };
 
@@ -180,16 +270,29 @@ export function HeroSelectScreen({ initialMode, onLaunchBattle }: HeroSelectScre
         } else if (msg.type === 'TEAM_SUBMIT') {
           const merged = mergeBundleIntoDatabase(msg.bundle, db);
           remoteMergedDbRef.current = merged;
-          setRemoteLocked({ heroIds: msg.heroIds, mergedDb: merged, username: remoteUsernameRef.current });
+          setRemoteLocked({
+            heroIds: msg.heroIds,
+            talents: msg.talents,
+            mergedDb: merged,
+            username: remoteUsernameRef.current,
+          });
         } else if (msg.type === 'MATCH_START') {
           if (!sessionRef.current) return;
           matchLaunchedRef.current = true;
+          const baseDb = remoteMergedDbRef.current ?? structuredClone(db);
+          const compiled = compileMatchDatabaseWithTalents(
+            msg.hostHeroIds,
+            msg.guestHeroIds,
+            msg.hostTalents ?? [],
+            msg.guestTalents ?? [],
+            baseDb
+          );
           onLaunchBattle({
             mode: 'online',
             seed: msg.seed,
-            allyHeroIds: msg.hostHeroIds,
-            enemyHeroIds: msg.guestHeroIds,
-            matchDb: remoteMergedDbRef.current ?? structuredClone(db),
+            allyHeroIds: compiled.allyHeroIds,
+            enemyHeroIds: compiled.enemyHeroIds,
+            matchDb: compiled.matchDb,
             localRole: sessionRef.current.role,
             peerSession: sessionRef.current,
             localUsername: username,
@@ -210,20 +313,32 @@ export function HeroSelectScreen({ initialMode, onLaunchBattle }: HeroSelectScre
       return;
     }
     const hostHeroIds = ensureSize(p1Squad, groupSize);
+    const hostTalents = hostHeroIds.map((_, idx) =>
+      trimAllocationsToBudget(p1Talents[idx] ?? [], talentBudget)
+    );
     const guestHeroIds = remoteLocked.heroIds;
+    const guestTalents = remoteLocked.talents ?? [];
     const seed = (Date.now() ^ Math.floor(Math.random() * 999999)) >>> 0;
-    const myBundle = exportHeroBundle(hostHeroIds, db);
+    const hostTalentIds = hostTalents.flatMap((l) => l.map((a) => a.talentId));
+    const myBundle = exportHeroBundle(hostHeroIds, db, hostTalentIds);
     const combinedDb = mergeBundleIntoDatabase(myBundle, remoteLocked.mergedDb);
+    const compiled = compileMatchDatabaseWithTalents(
+      hostHeroIds,
+      guestHeroIds,
+      hostTalents,
+      guestTalents,
+      combinedDb
+    );
 
-    sess.send({ type: 'MATCH_START', seed, hostHeroIds, guestHeroIds });
+    sess.send({ type: 'MATCH_START', seed, hostHeroIds, guestHeroIds, hostTalents, guestTalents });
     matchLaunchedRef.current = true;
     playSfx('major');
     onLaunchBattle({
       mode: 'online',
       seed,
-      allyHeroIds: hostHeroIds,
-      enemyHeroIds: guestHeroIds,
-      matchDb: combinedDb,
+      allyHeroIds: compiled.allyHeroIds,
+      enemyHeroIds: compiled.enemyHeroIds,
+      matchDb: compiled.matchDb,
       localRole: 'host',
       peerSession: sess,
       localUsername: username,
@@ -235,8 +350,12 @@ export function HeroSelectScreen({ initialMode, onLaunchBattle }: HeroSelectScre
     const sess = sessionRef.current;
     if (!sess || peerStatus !== 'connected') return;
     const myHeroes = ensureSize(p1Squad, groupSize);
-    const bundle = exportHeroBundle(myHeroes, db);
-    sess.send({ type: 'TEAM_SUBMIT', heroIds: myHeroes, bundle });
+    const myTalents = myHeroes.map((_, idx) =>
+      trimAllocationsToBudget(p1Talents[idx] ?? [], talentBudget)
+    );
+    const talentIds = myTalents.flatMap((l) => l.map((a) => a.talentId));
+    const bundle = exportHeroBundle(myHeroes, db, talentIds);
+    sess.send({ type: 'TEAM_SUBMIT', heroIds: myHeroes, bundle, talents: myTalents });
     setLocalLocked(true);
     playSfx('mid');
   };
@@ -271,21 +390,46 @@ export function HeroSelectScreen({ initialMode, onLaunchBattle }: HeroSelectScre
           ))}
         </div>
 
-        <div className="flex items-center gap-3">
-          <span className="text-xs font-medium text-slate-400">Squad Size:</span>
-          <button
-            onClick={() => changeGroupSize(-1)}
-            className="rounded-lg border border-slate-700 bg-slate-800 p-1.5 text-white hover:bg-slate-700"
-          >
-            <Minus className="h-4 w-4" />
-          </button>
-          <span className="w-6 text-center text-sm font-black text-amber-300">{groupSize}</span>
-          <button
-            onClick={() => changeGroupSize(1)}
-            className="rounded-lg border border-slate-700 bg-slate-800 p-1.5 text-white hover:bg-slate-700"
-          >
-            <Plus className="h-4 w-4" />
-          </button>
+        <div className="flex flex-wrap items-center gap-4">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-medium text-slate-400">Talents / Hero:</span>
+            <div className="flex rounded-lg border border-slate-700 bg-slate-950 p-0.5 text-[11px]">
+              {[0, 1, 3, 5, 8, 10].map((pts) => (
+                <button
+                  key={pts}
+                  type="button"
+                  onClick={() => {
+                    setTalentBudget(pts);
+                    if (pts === 0) setEditingTalentSlot(null);
+                  }}
+                  className={`rounded-md px-2 py-1 font-bold transition ${
+                    talentBudget === pts
+                      ? 'bg-violet-500 text-white'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {pts}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <span className="text-xs font-medium text-slate-400">Squad Size:</span>
+            <button
+              onClick={() => changeGroupSize(-1)}
+              className="rounded-lg border border-slate-700 bg-slate-800 p-1.5 text-white hover:bg-slate-700"
+            >
+              <Minus className="h-4 w-4" />
+            </button>
+            <span className="w-6 text-center text-sm font-black text-amber-300">{groupSize}</span>
+            <button
+              onClick={() => changeGroupSize(1)}
+              className="rounded-lg border border-slate-700 bg-slate-800 p-1.5 text-white hover:bg-slate-700"
+            >
+              <Plus className="h-4 w-4" />
+            </button>
+          </div>
         </div>
       </div>
 
@@ -438,10 +582,200 @@ export function HeroSelectScreen({ initialMode, onLaunchBattle }: HeroSelectScre
                     ))}
                   </select>
                 </div>
+                {talentBudget > 0 && (() => {
+                  const slotAllocs = trimAllocationsToBudget(
+                    activeSideTalents[idx] ?? [],
+                    talentBudget
+                  );
+                  const spent = countSpentPoints(slotAllocs);
+                  const isOpen = editingTalentSlot === idx;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => setEditingTalentSlot(isOpen ? null : idx)}
+                      className={`mt-2 flex w-full items-center justify-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
+                        isOpen
+                          ? 'border-violet-400 bg-violet-500 text-white'
+                          : 'border-violet-500/40 bg-violet-500/15 text-violet-200 hover:bg-violet-500/25'
+                      }`}
+                    >
+                      <Sparkles className="h-3 w-3" />
+                      Talents {spent}/{talentBudget}
+                    </button>
+                  );
+                })()}
               </div>
             );
           })}
         </div>
+
+        {/* Expanded Slot Talent Loadout Panel */}
+        {talentBudget > 0 && editingTalentSlot !== null && (() => {
+          const sized = ensureSize(activeSquad, groupSize);
+          if (editingTalentSlot >= sized.length) return null;
+          const slotHeroId = sized[editingTalentSlot];
+          const slotHero = db.heroes.find((h) => h.id === slotHeroId);
+          if (!slotHero) return null;
+          const eligible = getEligibleTalentsForHero(slotHero.id, db);
+          const slotAllocs = trimAllocationsToBudget(
+            activeSideTalents[editingTalentSlot] ?? [],
+            talentBudget
+          );
+          const spent = countSpentPoints(slotAllocs);
+
+          return (
+            <div className="mt-4 space-y-3 rounded-xl border border-violet-500/40 bg-slate-950/85 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-violet-400" />
+                  <span className="text-xs font-bold text-white">
+                    {slotHero.name} (Slot #{editingTalentSlot + 1}) — Talent Loadout ({spent}/{talentBudget} pts)
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEditingTalentSlot(null)}
+                  className="text-xs text-slate-400 hover:text-white"
+                >
+                  Close
+                </button>
+              </div>
+
+              {eligible.length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  No talents available for {slotHero.name}. Create one in the Character Forge!
+                </p>
+              ) : (
+                <div className="grid gap-2.5 md:grid-cols-2">
+                  {eligible.map((tal) => {
+                    const rank = slotAllocs.find((a) => a.talentId === tal.id)?.rank ?? 0;
+                    const maxR = getTalentMaxRank(tal);
+                    const avail = evaluateTalentAvailability(tal, slotAllocs, talentBudget, db);
+                    const effRarity = getEffectiveRarityAtRank(tal.tier, Math.max(1, rank));
+                    const rarityMeta = TALENT_RARITY_META[effRarity];
+                    const delta = evaluateTalentBalanceDelta(tal, Math.max(1, rank), db, slotHero).score;
+                    const locked =
+                      avail.blockedBy.length > 0 || avail.lockedByPrereqs.length > 0;
+                    const lockTooltip =
+                      avail.blockedBy.length > 0
+                        ? `Blocked by: ${avail.blockedBy.map((b) => b.talentName).join(', ')}`
+                        : avail.lockedByPrereqs.length > 0
+                          ? `Requires: ${avail.lockedByPrereqs
+                              .map((r) => `${r.talentName} R${r.requiredRank}`)
+                              .join(', ')}`
+                          : rank >= maxR
+                            ? 'Max rank reached'
+                            : spent + avail.nextRankCost > talentBudget
+                              ? `Needs ${avail.nextRankCost} pt${avail.nextRankCost === 1 ? '' : 's'} (${Math.max(0, talentBudget - spent)} left)`
+                              : undefined;
+                    const initCost = getTalentInitialCost(tal.tier ?? 'common');
+                    const costChip =
+                      rank >= maxR
+                        ? 'MAX'
+                        : rank === 0
+                          ? `Unlock ${initCost}pt`
+                          : 'Next +1pt';
+                    const scopeLabel = isTalentUniversal(tal)
+                      ? (tal.slotRequirements?.length ?? 0) > 0
+                        ? 'Slot'
+                        : 'Univ'
+                      : (tal.requiredTags?.length ?? 0) > 0
+                        ? 'Tag'
+                        : 'Hero';
+
+                    return (
+                      <div
+                        key={tal.id}
+                        className={`flex items-start gap-2.5 rounded-xl border p-2.5 transition ${
+                          rank > 0
+                            ? 'border-violet-400 bg-violet-500/15'
+                            : locked
+                              ? 'border-slate-800/70 bg-slate-900/40 opacity-65'
+                              : 'border-slate-800 bg-slate-900/70'
+                        }`}
+                      >
+                        <img
+                          src={resolveAssetUrl(tal.icon)}
+                          alt={tal.name}
+                          className="h-10 w-10 shrink-0 rounded-lg border border-slate-700 object-cover"
+                        />
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center justify-between gap-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-xs font-bold text-white">{tal.name}</span>
+                              <span className={`rounded border px-1.5 py-0.5 text-[9px] font-bold uppercase ${rarityMeta.badgeClass}`}>
+                                {rarityMeta.label}
+                              </span>
+                              <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-slate-300">
+                                {scopeLabel}
+                              </span>
+                              <span
+                                className={`rounded border px-1.5 py-0.5 text-[9px] font-bold ${
+                                  rank >= maxR
+                                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                                    : rank === 0 && spent + initCost > talentBudget
+                                      ? 'border-rose-500/40 bg-rose-500/15 text-rose-300'
+                                      : 'border-violet-500/40 bg-violet-500/15 text-violet-200'
+                                }`}
+                              >
+                                {costChip}
+                              </span>
+                              <span className="font-mono text-[10px] text-amber-300">
+                                {delta >= 0 ? `+${delta}` : delta} bal
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={rank <= 0}
+                                onClick={() =>
+                                  adjustSlotTalentRank(editingTalentSlot, tal.id, -1)
+                                }
+                                className="rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-xs font-bold text-white disabled:opacity-30"
+                              >
+                                -
+                              </button>
+                              <span className="min-w-[34px] text-center font-mono text-[11px] font-bold text-violet-200">
+                                {rank}/{maxR}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={!avail.canIncrease}
+                                title={lockTooltip}
+                                onClick={() =>
+                                  adjustSlotTalentRank(editingTalentSlot, tal.id, 1)
+                                }
+                                className="rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-xs font-bold text-white disabled:opacity-30"
+                              >
+                                +
+                              </button>
+                            </div>
+                          </div>
+                          {avail.lockedByPrereqs.length > 0 && (
+                            <div className="text-[10px] font-semibold text-amber-300">
+                              Requires:{' '}
+                              {avail.lockedByPrereqs
+                                .map((r) => `${r.talentName} R${r.requiredRank}`)
+                                .join(', ')}
+                            </div>
+                          )}
+                          {avail.blockedBy.length > 0 && (
+                            <div className="text-[10px] font-semibold text-rose-300">
+                              Blocked by: {avail.blockedBy.map((b) => b.talentName).join(', ')}
+                            </div>
+                          )}
+                          <p className="text-[11px] leading-snug text-slate-300">
+                            {describeTalent(tal, db, Math.max(1, rank))}
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })()}
       </div>
 
       {/* Hero Roster Grid */}

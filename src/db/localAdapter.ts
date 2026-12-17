@@ -50,6 +50,7 @@ export function readLocalDatabase(): GameDatabase {
       if (parsed && Array.isArray(parsed.heroes) && parsed.heroes.length > 0) {
         return {
           ...parsed,
+          talents: Array.isArray(parsed.talents) ? parsed.talents : createSeedDatabase().talents,
           balanceConfig: normalizeBalanceConfig(parsed.balanceConfig),
         };
       }

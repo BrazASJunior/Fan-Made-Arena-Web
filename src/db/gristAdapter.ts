@@ -16,6 +16,7 @@ const TABLE_NAMES: Record<EntityCollection, string> = {
   items: 'FMA_Items',
   fields: 'FMA_Fields',
   minions: 'FMA_Minions',
+  talents: 'FMA_Talents',
 };
 
 function cleanBaseUrl(url: string): string {
@@ -124,6 +125,7 @@ export function createGristAdapter(config: GristConfig): DatabaseAdapter {
         items: [],
         fields: [],
         minions: [],
+        talents: [],
       };
 
       for (const col of ALL_COLLECTIONS) {

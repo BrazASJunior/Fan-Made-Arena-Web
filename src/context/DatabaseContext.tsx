@@ -93,6 +93,7 @@ export function DatabaseProvider({ children }: { children: React.ReactNode }) {
       const nextEntity: T = { ...entity, updatedAt: new Date().toISOString() };
       setDb((prev) => {
         const next = structuredClone(prev);
+        if (!next[collection]) (next[collection] as unknown as FMThingBase[]) = [];
         const list = next[collection] as FMThingBase[];
         const idx = list.findIndex((item) => item.id === nextEntity.id);
         if (idx >= 0) list[idx] = nextEntity;

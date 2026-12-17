@@ -71,6 +71,7 @@ export function createSupabaseAdapter(config: SupabaseConfig): DatabaseAdapter {
         items: [],
         fields: [],
         minions: [],
+        talents: [],
       };
 
       for (const row of data ?? []) {

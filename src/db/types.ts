@@ -45,4 +45,5 @@ export const ALL_COLLECTIONS: EntityCollection[] = [
   'items',
   'fields',
   'minions',
+  'talents',
 ];

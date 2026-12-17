@@ -518,7 +518,8 @@ export type EntityCollection =
   | 'barriers'
   | 'items'
   | 'fields'
-  | 'minions';
+  | 'minions'
+  | 'talents';
 
 export interface EntityRef {
   collection: EntityCollection;
@@ -583,6 +584,169 @@ export interface HeroDef extends FMThingBase {
   wSkillId: string;
   eSkillId: string;
   rSkillId: string;
+  tags?: string[];
+  talentIds?: string[];
+}
+
+export const TALENT_RARITY_LADDER = [
+  'common',
+  'uncommon',
+  'rare',
+  'epic',
+  'legendary',
+] as const;
+
+export type TalentTier = (typeof TALENT_RARITY_LADDER)[number];
+
+export type TalentTargetScope = 'skill' | 'trait' | 'element';
+
+export type TalentSkillSlot = 'Q' | 'W' | 'E' | 'R' | 'ALL_SKILLS' | 'TRAIT';
+export type TalentEffectFilter = 'all' | 'damage' | 'heal' | 'element' | 'timed';
+
+export interface TalentSlotRequirement {
+  slot: TalentSkillSlot;
+  requiresNonPermanentDuration?: boolean;
+  requiresDamage?: boolean;
+  requiresHeal?: boolean;
+  requiresActionClass?: ActionClass;
+}
+
+export interface TalentPatchBase {
+  id: string;
+  minRank?: number;
+  maxRank?: number;
+}
+
+export type TalentPatch = TalentPatchBase &
+  (
+    | {
+        kind: 'modifyHeroIdentity';
+        name?: string;
+        title?: string;
+        icon?: string;
+        addTags?: string[];
+      }
+    | {
+        kind: 'modifyHeroStat';
+        stat: StatusKey;
+        amountExpr: string; // e.g. "10 * rank"
+      }
+    | {
+        kind: 'modifyAction';
+        targetType: 'skill' | 'trait';
+        targetSkillId?: string;
+        targetActionId: string;
+        priorityDeltaExpr?: string;
+        priorityFormula?: ValueFormula;
+        actionClass?: ActionClass;
+        actionType?: ActionType;
+        actionStyle?: ActionStyle;
+        targetOverride?: TargetResolver;
+      }
+    | {
+        kind: 'addAction';
+        targetType: 'skill' | 'trait';
+        targetSkillId?: string;
+        action: ActionDefinition;
+      }
+    | {
+        kind: 'removeAction';
+        targetType: 'skill' | 'trait';
+        targetSkillId?: string;
+        targetActionId: string;
+      }
+    | {
+        kind: 'modifyEffect';
+        targetType: TalentTargetScope;
+        targetSkillId?: string;
+        targetElementId?: string;
+        targetActionId?: string;
+        targetEffectId: string;
+        intensityDeltaExpr?: string;
+        intensityFormula?: ValueFormula;
+        durationDeltaExpr?: string;
+        accuracyDeltaExpr?: string;
+        chanceDeltaExpr?: string;
+        force?: Force;
+        secondaryForce?: Force;
+        targetOverride?: TargetResolver;
+        elementSelector?: DynamicElementSelector;
+        entityId?: string;
+        decisionBound?: number;
+      }
+    | {
+        kind: 'addEffect';
+        targetType: TalentTargetScope;
+        targetSkillId?: string;
+        targetElementId?: string;
+        targetActionId?: string;
+        effect: EffectDefinition;
+      }
+    | {
+        kind: 'removeEffect';
+        targetType: TalentTargetScope;
+        targetSkillId?: string;
+        targetElementId?: string;
+        targetActionId?: string;
+        targetEffectId: string;
+      }
+    | {
+        kind: 'modifyDecisions';
+        targetSkillId: string;
+        operation: 'setConfig' | 'addOption' | 'removeOption';
+        decisionConfig?: SkillDecisionConfig;
+        option?: SkillDecisionOption;
+        removeValue?: number;
+      }
+    | {
+        kind: 'addTrigger';
+        targetType: 'trait' | 'element';
+        targetElementId?: string;
+        trigger: TriggerRule;
+      }
+    | {
+        kind: 'scaleSlotEffects';
+        targetSlot: TalentSkillSlot;
+        effectFilter?: TalentEffectFilter;
+        intensityMultiplierExpr?: string;
+        intensityDeltaExpr?: string;
+        durationMultiplierExpr?: string;
+        durationDeltaExpr?: string;
+        priorityDeltaExpr?: string;
+        accuracyDeltaExpr?: string;
+        chanceDeltaExpr?: string;
+      }
+    | {
+        kind: 'echoSlotActions';
+        targetSlot: TalentSkillSlot;
+        extraCastsExpr: string;
+        intensityMultiplierExpr?: string;
+        priorityOffset?: number;
+        actionClassFilter?: ActionClass;
+      }
+  );
+
+export interface TalentPrerequisite {
+  talentId: string;
+  minRank?: number; // Defaults to 1
+}
+
+export interface TalentDef extends FMThingBase {
+  heroId?: string; // Legacy single-hero field; normalized into heroIds
+  heroIds?: string[]; // Multiple specific heroes allowed
+  requiredTags?: string[]; // Tag-based access (e.g. ['Zerg', 'Support'])
+  isUniversal?: boolean; // Explicit universal flag (true = every hero)
+  slotRequirements?: TalentSlotRequirement[]; // Semi-agnostic hero slot capability filters
+  blockedTalentIds?: string[]; // Mutually exclusive choices (symmetric)
+  requiredTalents?: TalentPrerequisite[]; // Prerequisites that must be met
+  maxRank: number; // Derived from TALENT_RARITY_LADDER for the base tier
+  tier?: TalentTier;
+  patches: TalentPatch[];
+}
+
+export interface HeroTalentAllocation {
+  talentId: string;
+  rank: number;
 }
 
 export interface GameDatabase {
@@ -597,6 +761,7 @@ export interface GameDatabase {
   items: ElementDef[];
   fields: ElementDef[];
   minions: MinionDef[];
+  talents?: TalentDef[];
 }
 
 // ---------- Runtime Battle State Types ----------

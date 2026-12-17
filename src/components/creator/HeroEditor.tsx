@@ -1,10 +1,20 @@
-import { Edit3, Play, Plus, Save } from 'lucide-react';
+import { useState } from 'react';
+import { Edit3, Play, Plus, Save, Sparkles, Unlink } from 'lucide-react';
 import { evaluateHeroBalance, evaluateSkillBalance, evaluateTraitBalance } from '../../engine/balance';
 import { collectEntityReferences } from '../../engine/entityLinks';
 import { buildStartingLifePresetsForMaxHp, getPresetsFromDb } from '../../engine/presets';
+import {
+  getTalentHeroIds,
+  getTalentMaxRank,
+  heroSatisfiesTalentRequirements,
+  isTalentBoundToHero,
+  isTalentUniversal,
+  TALENT_RARITY_META,
+} from '../../engine/talents';
 import type { EntityCollection, EntityRef, GameDatabase, HeroDef, SkillDef, TraitDef } from '../../types/game';
 import { resolveAssetUrl } from '../../utils/assets';
 import { RichEntityText } from '../common/RichEntityText';
+import { SearchableSelect } from '../common/SearchableSelect';
 import { SkillMechanicsView } from '../common/SkillMechanicsView';
 import { BalanceMeter } from './BalanceMeter';
 import { QuickNumberInput } from './QuickNumberInput';
@@ -22,6 +32,9 @@ interface HeroEditorProps {
   ) => void;
   onTestHeroInArena: (heroId: string) => void;
   onOpenInDatabase?: (ref: EntityRef) => void;
+  onCreateHeroTalent?: () => void;
+  onAttachTalent?: (talentId: string) => void;
+  onDetachTalent?: (talentId: string) => void;
 }
 
 export function HeroEditor({
@@ -34,7 +47,11 @@ export function HeroEditor({
   onCreateSubEntity,
   onTestHeroInArena,
   onOpenInDatabase,
+  onCreateHeroTalent,
+  onAttachTalent,
+  onDetachTalent,
 }: HeroEditorProps) {
+  const [selectedTalentToAdd, setSelectedTalentToAdd] = useState<string>('');
   const slots: Array<{
     key: 'traitId' | 'qSkillId' | 'wSkillId' | 'eSkillId' | 'rSkillId';
     badge: string;
@@ -89,17 +106,18 @@ export function HeroEditor({
             <div className="sm:col-span-2">
               <label className="mb-1 block text-xs font-medium text-slate-400">Universe</label>
               <div className="flex gap-2">
-                <select
+                <SearchableSelect
+                  className="flex-1"
+                  buttonClassName="py-2"
                   value={hero.universeId}
-                  onChange={(e) => onChange({ ...hero, universeId: e.target.value })}
-                  className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
-                >
-                  {db.universes.map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.name} — {u.title}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => onChange({ ...hero, universeId: val })}
+                  options={db.universes.map((u) => ({
+                    value: u.id,
+                    label: `${u.name} — ${u.title}`,
+                    keywords: u.text,
+                  }))}
+                  searchPlaceholder="Search universes..."
+                />
                 <button
                   type="button"
                   onClick={() => onCreateSubEntity('universes', 'universeId')}
@@ -117,6 +135,24 @@ export function HeroEditor({
                 value={hero.text}
                 onChange={(e) => onChange({ ...hero, text: e.target.value })}
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs leading-relaxed text-slate-200"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-medium text-slate-400">
+                Hero Tags / Archetypes (comma-separated, e.g. Zerg, Support, Evolutionary)
+              </label>
+              <input
+                type="text"
+                value={(hero.tags ?? []).join(', ')}
+                onChange={(e) => {
+                  const tags = e.target.value
+                    .split(',')
+                    .map((s) => s.trim())
+                    .filter(Boolean);
+                  onChange({ ...hero, tags: tags.length > 0 ? tags : undefined });
+                }}
+                placeholder="Zerg, Support, Assassin..."
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200"
               />
             </div>
           </div>
@@ -258,17 +294,19 @@ export function HeroEditor({
                       alt={item?.name || slot.badge}
                       className="h-12 w-12 shrink-0 rounded-xl border border-slate-700 object-cover"
                     />
-                    <select
+                    <SearchableSelect
+                      className="flex-1"
+                      buttonClassName="py-2 font-semibold"
                       value={currentId}
-                      onChange={(e) => onChange({ ...hero, [slot.key]: e.target.value })}
-                      className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs font-semibold text-white"
-                    >
-                      {pool.map((opt) => (
-                        <option key={opt.id} value={opt.id}>
-                          {opt.name}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(val) => onChange({ ...hero, [slot.key]: val })}
+                      options={pool.map((opt) => ({
+                        value: opt.id,
+                        label: opt.name,
+                        subtitle: opt.title || undefined,
+                        keywords: opt.text,
+                      }))}
+                      searchPlaceholder={`Search ${slot.collection}...`}
+                    />
                   </div>
                 </div>
 
@@ -300,6 +338,172 @@ export function HeroEditor({
           })}
         </div>
       </div>
+
+      {/* Hero Talent Pool */}
+      {(() => {
+        const heroTags = new Set((hero.tags ?? []).map((tag) => tag.toLowerCase()));
+        const explicitIds = new Set(hero.talentIds ?? []);
+        const boundTalents = (db.talents ?? []).filter(
+          (t) =>
+            !isTalentUniversal(t) &&
+            isTalentBoundToHero(t, hero) &&
+            heroSatisfiesTalentRequirements(t, hero, db)
+        );
+        const universalTalents = (db.talents ?? []).filter(
+          (t) => isTalentUniversal(t) && heroSatisfiesTalentRequirements(t, hero, db)
+        );
+        const attachableTalents = (db.talents ?? []).filter(
+          (t) => !isTalentUniversal(t) && !isTalentBoundToHero(t, hero)
+        );
+
+        const handleAttach = () => {
+          const targetId = selectedTalentToAdd || attachableTalents[0]?.id;
+          if (!targetId) return;
+          if (onAttachTalent) {
+            onAttachTalent(targetId);
+          } else {
+            const nextIds = Array.from(new Set([...(hero.talentIds ?? []), targetId]));
+            onChange({ ...hero, talentIds: nextIds });
+          }
+          setSelectedTalentToAdd('');
+        };
+
+        const handleDetach = (talentId: string) => {
+          if (onDetachTalent) {
+            onDetachTalent(talentId);
+          } else {
+            const nextIds = (hero.talentIds ?? []).filter((id) => id !== talentId);
+            onChange({ ...hero, talentIds: nextIds.length > 0 ? nextIds : undefined });
+          }
+        };
+
+        return (
+          <div className="rounded-2xl border border-violet-500/30 bg-slate-900/90 p-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-violet-300">
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Hero Talent Pool ({boundTalents.length} hero/tag-bound · {universalTalents.length} universal)
+                </h4>
+                <p className="text-[11px] text-slate-400">
+                  Attach talents directly here, scope talents to this hero, or match via Hero Tags.
+                </p>
+              </div>
+              {onCreateHeroTalent && (
+                <button
+                  type="button"
+                  onClick={onCreateHeroTalent}
+                  className="inline-flex items-center gap-1 rounded-lg bg-violet-500/20 px-2.5 py-1.5 text-[11px] font-semibold text-violet-200 hover:bg-violet-500/30"
+                >
+                  <Plus className="h-3 w-3" /> New Bound Talent
+                </button>
+              )}
+            </div>
+
+            {attachableTalents.length > 0 && (
+              <div className="mb-3 flex flex-wrap items-center gap-2">
+                <SearchableSelect
+                  className="min-w-[220px] flex-1"
+                  value={selectedTalentToAdd || attachableTalents[0]?.id || ''}
+                  onChange={(val) => setSelectedTalentToAdd(val)}
+                  options={attachableTalents.map((t) => ({
+                    value: t.id,
+                    label: t.name,
+                    subtitle: `${TALENT_RARITY_META[t.tier ?? 'common'].label} · Max R${getTalentMaxRank(t)}`,
+                    keywords: t.text,
+                  }))}
+                  searchPlaceholder="Search talents to attach..."
+                />
+                <button
+                  type="button"
+                  onClick={handleAttach}
+                  className="inline-flex items-center gap-1 rounded-lg border border-violet-500/40 bg-violet-500/15 px-3 py-1.5 text-xs font-semibold text-violet-200 hover:bg-violet-500/25"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Attach Talent
+                </button>
+              </div>
+            )}
+
+            {boundTalents.length === 0 ? (
+              <p className="rounded-lg border border-dashed border-slate-800 px-3 py-3 text-center text-xs text-slate-500">
+                No hero-specific or tag-matched talents yet. Attach one above or create a new bound talent.
+              </p>
+            ) : (
+              <div className="grid gap-2 md:grid-cols-2">
+                {boundTalents.map((t) => {
+                  const rarityMeta = TALENT_RARITY_META[t.tier ?? 'common'];
+                  const maxRank = getTalentMaxRank(t);
+                  const viaDirectHero = explicitIds.has(t.id) || getTalentHeroIds(t).includes(hero.id);
+                  const matchingTags = (t.requiredTags ?? []).filter((tag) =>
+                    heroTags.has(tag.toLowerCase())
+                  );
+                  return (
+                    <div
+                      key={t.id}
+                      className="flex items-start justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/70 p-2.5"
+                    >
+                      <div className="flex min-w-0 items-start gap-2.5">
+                        <img
+                          src={resolveAssetUrl(t.icon)}
+                          alt=""
+                          className="h-9 w-9 shrink-0 rounded-lg border border-slate-700 object-cover"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="truncate text-xs font-bold text-white">{t.name}</span>
+                            <span className={`rounded border px-1.5 py-0.5 text-[9px] font-bold ${rarityMeta.badgeClass}`}>
+                              {rarityMeta.label} · Max R{maxRank}
+                            </span>
+                          </div>
+                          <div className="mt-1 flex flex-wrap gap-1 text-[10px]">
+                            {viaDirectHero && (
+                              <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">
+                                Hero Bound
+                              </span>
+                            )}
+                            {matchingTags.map((tag) => (
+                              <span
+                                key={tag}
+                                className="rounded bg-cyan-500/15 px-1.5 py-0.5 text-cyan-200"
+                              >
+                                Tag: {tag}
+                              </span>
+                            ))}
+                          </div>
+                          {t.text && (
+                            <p className="mt-1 line-clamp-2 text-[11px] italic text-slate-400">
+                              {t.text}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 flex-col gap-1">
+                        <button
+                          type="button"
+                          onClick={() => onEditSubEntity('talents', t.id)}
+                          className="inline-flex items-center gap-1 rounded bg-slate-800 px-2 py-1 text-[10px] text-slate-200 hover:bg-slate-700"
+                        >
+                          <Edit3 className="h-3 w-3" /> Edit
+                        </button>
+                        {viaDirectHero && (
+                          <button
+                            type="button"
+                            onClick={() => handleDetach(t.id)}
+                            title="Remove this hero from the talent's direct binding"
+                            className="inline-flex items-center gap-1 rounded bg-rose-500/15 px-2 py-1 text-[10px] text-rose-300 hover:bg-rose-500/25"
+                          >
+                            <Unlink className="h-3 w-3" /> Detach
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })()}
     </div>
   );
 }
