@@ -9,6 +9,7 @@ export type NetMessage =
       heroIds: string[];
       bundle: HeroBundle;
       talents?: HeroTalentAllocation[][];
+      items?: string[][];
     }
   | {
       type: 'MATCH_START';
@@ -17,6 +18,8 @@ export type NetMessage =
       guestHeroIds: string[];
       hostTalents?: HeroTalentAllocation[][];
       guestTalents?: HeroTalentAllocation[][];
+      hostItems?: string[][];
+      guestItems?: string[][];
     }
   | { type: 'TURN_ORDERS'; turn: number; orders: PlayerOrder[] }
   | { type: 'REMATCH' }

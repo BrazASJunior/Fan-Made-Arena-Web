@@ -534,11 +534,11 @@ export const CORE_ENTITIES_ENCYCLOPEDIA: CoreEntityGuideEntry[] = [
   {
     key: 'Item',
     title: 'Items',
-    tagline: 'Everlasting carried effects',
+    tagline: 'Equippable, battle-persistent gear & artifacts',
     definingTrait:
-      'Designed as permanent carried gear/artifacts (e.g., Warblade of Azzinoth) stored separately from Buffs so Buff-dispels cannot strip them.',
+      'Persistent gear equipped into a Hero’s limited item slots (3 slots by default) and swappable between allies outside combat. Unlike temporary Buffs, Items carry over across battles and recharge per-battle trigger charges after every fight.',
     lifecycle:
-      'Everlasting until explicitly Broken or Stolen; supports stackable charges, Modifiers, Periodic effects, and Triggers.',
+      'Can grant passive stat/combat Modifiers, Periodic ticks, or finite-use Triggers (e.g. once per battle) that recharge next fight. Can also be conjured, Broken, or Stolen in combat (conjured-only items like Warblade of Azzinoth are not pre-equipped).',
     operations: ELEMENT_OPERATION_LABELS.Item,
     accent: 'border-purple-500/40 bg-purple-950/20 text-purple-300',
   },

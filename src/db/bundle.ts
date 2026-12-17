@@ -21,7 +21,8 @@ export interface HeroBundle {
 export function exportHeroBundle(
   heroIds: string[],
   db: GameDatabase,
-  extraTalentIds: string[] = []
+  extraTalentIds: string[] = [],
+  extraItemIds: string[] = []
 ): HeroBundle {
   const picked: Record<EntityCollection, Map<string, FMThingBase>> = {
     universes: new Map(),
@@ -75,6 +76,9 @@ export function exportHeroBundle(
         }
         for (const tal of db.talents ?? []) {
           if (isTalentBoundToHero(tal, h)) collectEntityRef('talents', tal.id);
+        }
+        for (const itemId of h.defaultItemIds ?? []) {
+          collectEntityRef('items', itemId);
         }
       }
     } else if (col === 'traits' || col === 'skills') {
@@ -143,6 +147,9 @@ export function exportHeroBundle(
   }
   for (const talId of extraTalentIds) {
     collectEntityRef('talents', talId);
+  }
+  for (const itemId of extraItemIds) {
+    collectEntityRef('items', itemId);
   }
 
   const entities: HeroBundle['entities'] = {};

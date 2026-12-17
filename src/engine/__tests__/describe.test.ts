@@ -281,7 +281,7 @@ describe('Smart Description Engine', () => {
 
     const warblade = db.items.find((i) => i.id === 'item_warblade')!;
     expect(describeElement(warblade, db)).toBe(
-      'When dealing life damage, heal yourself for 25% of it × stacks (Fire+Soul). Lasts for the rest of the battle. Only one of these can be active at a time.'
+      'When dealing life damage, heal yourself for 25% of it × stacks (Fire+Soul). Lasts for the rest of the battle. Conjured in battle only. Only one of these can be active at a time.'
     );
 
     const aegis = db.barriers.find((b) => b.id === 'barrier_aegis')!;

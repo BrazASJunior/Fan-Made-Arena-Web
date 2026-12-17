@@ -499,6 +499,18 @@ export interface CharacterBaseStats {
 
 export type ElementCategory = 'Buff' | 'Barrier' | 'Item' | 'Field';
 
+export type ItemSlotType = 'Weapon' | 'Armor' | 'Accessory' | 'Consumable' | 'Any';
+
+export interface ItemConfig {
+  equippable?: boolean; // Default true for Item category; false = in-battle conjured only
+  slotType?: ItemSlotType; // Default 'Any'
+  slotCost?: number; // Default 1
+  rarity?: TalentTier;
+  usesPerBattle?: number; // 0/undefined = unlimited passive; >0 = finite triggers per battle (recharges next battle)
+  consumeOnExhaust?: boolean; // If true and usesPerBattle > 0, fades for rest of current battle on 0 uses
+  startingCharges?: number; // Default 1
+}
+
 export interface FMThingBase {
   id: string;
   name: string;
@@ -536,6 +548,7 @@ export interface ElementDef extends FMThingBase {
   unique: boolean;
   effects: EffectDefinition[];
   triggers: TriggerRule[];
+  itemConfig?: ItemConfig;
 }
 
 export interface MinionDef extends FMThingBase {
@@ -586,6 +599,9 @@ export interface HeroDef extends FMThingBase {
   rSkillId: string;
   tags?: string[];
   talentIds?: string[];
+  itemSlots?: number; // Default 3 equippable item slots
+  defaultItemIds?: string[]; // Hero's default starting gear loadout
+  equippedItemIds?: string[]; // Runtime/match snapshot override
 }
 
 export const TALENT_RARITY_LADDER = [
@@ -791,6 +807,9 @@ export interface ActiveElementInstance {
   }>;
   triggers: TriggerRule[];
   periodicEffects: EffectDefinition[];
+  equipped?: boolean;
+  usesRemaining?: number;
+  maxUsesPerBattle?: number;
 }
 
 export interface BattleCharacter {
@@ -819,6 +838,7 @@ export interface BattleCharacter {
   buffs: ActiveElementInstance[];
   barriers: ActiveElementInstance[];
   items: ActiveElementInstance[];
+  maxItemSlots?: number;
 
   // Hero-specific kit snapshot
   heroKit?: {

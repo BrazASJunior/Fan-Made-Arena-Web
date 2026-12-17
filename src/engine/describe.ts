@@ -26,6 +26,7 @@ import {
 } from './balance';
 import { getBalanceConfig } from './balanceConfig';
 import { getDecisionOptionLabel } from './decisions';
+import { getItemSlotCost, isItemEquippable } from './items';
 import { TRIGGER_EVENT_SEMANTICS, elementVerb } from './taxonomy';
 
 function lookupEntityName(
@@ -914,6 +915,24 @@ export function describeElement(el: ElementDef, db: GameDatabase): string {
       parts.push('Lasts for the rest of the battle');
     } else if (el.duration > 0) {
       parts.push(`Lasts ${el.duration} turn${el.duration === 1 ? '' : 's'}`);
+    }
+  }
+
+  if (el.category === 'Item') {
+    if (!isItemEquippable(el)) {
+      parts.push('Conjured in battle only');
+    } else {
+      const slotName = el.itemConfig?.slotType === 'Any' || !el.itemConfig?.slotType ? 'Gear' : el.itemConfig.slotType;
+      const cost = getItemSlotCost(el);
+      parts.push(`Equippable ${slotName} (${cost} slot${cost === 1 ? '' : 's'})`);
+    }
+    if (el.itemConfig?.usesPerBattle && el.itemConfig.usesPerBattle > 0) {
+      const uses = el.itemConfig.usesPerBattle;
+      parts.push(
+        `${uses === 1 ? 'Once' : `${uses}x`} per battle${
+          el.itemConfig.consumeOnExhaust ? ' (breaks until next battle)' : ' (recharges next battle)'
+        }`
+      );
     }
   }
 

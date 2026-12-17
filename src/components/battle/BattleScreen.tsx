@@ -82,8 +82,12 @@ export function BattleScreen({ config, onExit }: BattleScreenProps) {
   const foeCanonicalTeam: TeamSide = myCanonicalTeam === 'allies' ? 'enemies' : 'allies';
 
   const initialBattle = useMemo(
-    () => createBattleState(config.allyHeroIds, config.enemyHeroIds, db, config.seed),
-    [config.allyHeroIds, config.enemyHeroIds, db, config.seed]
+    () =>
+      createBattleState(config.allyHeroIds, config.enemyHeroIds, db, config.seed, {
+        allyItems: config.allyItems,
+        enemyItems: config.enemyItems,
+      }),
+    [config.allyHeroIds, config.enemyHeroIds, config.allyItems, config.enemyItems, db, config.seed]
   );
 
   const [battleState, setBattleState] = useState<BattleState>(initialBattle.state);
@@ -251,7 +255,10 @@ export function BattleScreen({ config, onExit }: BattleScreenProps) {
 
   const handleRematch = () => {
     const newSeed = Date.now() >>> 0;
-    const init = createBattleState(config.allyHeroIds, config.enemyHeroIds, db, newSeed);
+    const init = createBattleState(config.allyHeroIds, config.enemyHeroIds, db, newSeed, {
+      allyItems: config.allyItems,
+      enemyItems: config.enemyItems,
+    });
     setBattleState(init.state);
     setStepQueue(init.steps);
     setCursor(0);
@@ -398,30 +405,65 @@ export function BattleScreen({ config, onExit }: BattleScreenProps) {
         {/* Active Buffs / Barriers / Items Tray */}
         {elements.length > 0 && (
           <div className="mt-2.5 flex flex-wrap gap-1.5">
-            {elements.map((el) => (
-              <button
-                key={el.instanceId}
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  const col =
-                    el.category === 'Buff'
-                      ? 'buffs'
-                      : el.category === 'Barrier'
-                      ? 'barriers'
-                      : el.category === 'Item'
-                      ? 'items'
-                      : 'fields';
-                  setInspectRef({ ref: { collection: col, id: el.defId } });
-                }}
-                title={`${el.name} (${el.charges}x${el.permanent ? ', Permanent' : `, ${el.duration}t`})`}
-                className="relative flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950/80 px-1.5 py-1 text-[10px] text-slate-200 hover:border-amber-400"
-              >
-                <img src={resolveAssetUrl(el.icon)} alt={el.name} className="h-4 w-4 rounded object-cover" />
-                <span className="font-bold text-amber-300">{el.charges}</span>
-                {!el.permanent && <span className="text-slate-400">({el.duration}t)</span>}
-              </button>
-            ))}
+            {elements.map((el) => {
+              const isItem = el.category === 'Item';
+              const hasFiniteUses =
+                isItem && el.maxUsesPerBattle !== undefined && el.maxUsesPerBattle > 0;
+              const isSpent = hasFiniteUses && (el.usesRemaining ?? 0) <= 0;
+              const titleText = isItem
+                ? `${el.name} (Equipped Item${
+                    hasFiniteUses
+                      ? isSpent
+                        ? ' · Spent for this battle — recharges next fight'
+                        : ` · ${el.usesRemaining}/${el.maxUsesPerBattle} uses left`
+                      : ' · Passive'
+                  })`
+                : `${el.name} (${el.charges}x${el.permanent ? ', Permanent' : `, ${el.duration}t`})`;
+
+              return (
+                <button
+                  key={el.instanceId}
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const col =
+                      el.category === 'Buff'
+                        ? 'buffs'
+                        : el.category === 'Barrier'
+                        ? 'barriers'
+                        : el.category === 'Item'
+                        ? 'items'
+                        : 'fields';
+                    setInspectRef({ ref: { collection: col, id: el.defId } });
+                  }}
+                  title={titleText}
+                  className={`relative flex items-center gap-1 rounded-lg border px-1.5 py-1 text-[10px] transition hover:border-amber-400 ${
+                    isItem
+                      ? isSpent
+                        ? 'border-slate-700 bg-slate-950/60 text-slate-500 opacity-65'
+                        : 'border-purple-500/45 bg-purple-950/40 text-purple-100'
+                      : 'border-slate-700 bg-slate-950/80 text-slate-200'
+                  }`}
+                >
+                  <img src={resolveAssetUrl(el.icon)} alt={el.name} className="h-4 w-4 rounded object-cover" />
+                  <span className={`font-bold ${isItem ? 'text-purple-300' : 'text-amber-300'}`}>
+                    {el.charges}
+                  </span>
+                  {hasFiniteUses && (
+                    <span
+                      className={`rounded px-1 text-[9px] font-bold ${
+                        isSpent
+                          ? 'bg-slate-800 text-slate-400'
+                          : 'bg-amber-500/20 text-amber-200'
+                      }`}
+                    >
+                      {isSpent ? 'SPENT' : `${el.usesRemaining}/${el.maxUsesPerBattle}`}
+                    </span>
+                  )}
+                  {!isItem && !el.permanent && <span className="text-slate-400">({el.duration}t)</span>}
+                </button>
+              );
+            })}
           </div>
         )}
 

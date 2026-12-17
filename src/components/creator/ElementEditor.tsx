@@ -1,8 +1,17 @@
 import { useState } from 'react';
-import { Plus, Save } from 'lucide-react';
+import { Package, Plus, Save } from 'lucide-react';
 import { evaluateElementBalance } from '../../engine/balance';
 import { getPresetsFromDb } from '../../engine/presets';
-import type { ElementDef, EntityCollection, GameDatabase } from '../../types/game';
+import { TALENT_RARITY_META } from '../../engine/talents';
+import {
+  TALENT_RARITY_LADDER,
+  type ElementDef,
+  type EntityCollection,
+  type GameDatabase,
+  type ItemConfig,
+  type ItemSlotType,
+  type TalentTier,
+} from '../../types/game';
 import { resolveAssetUrl } from '../../utils/assets';
 import { BalanceMeter } from './BalanceMeter';
 import { EffectBlockEditor } from './EffectBlockEditor';
@@ -149,6 +158,128 @@ export function ElementEditor({
         <div className="mt-4">
           <BalanceMeter title={`${element.category} Power Value`} report={balanceReport} compact />
         </div>
+
+        {/* Item Equipment & Persistence Settings */}
+        {element.category === 'Item' && (() => {
+          const ic: ItemConfig = element.itemConfig ?? {};
+          const patchIc = (patch: Partial<ItemConfig>) =>
+            onChange({
+              ...element,
+              itemConfig: { ...ic, ...patch },
+            });
+          return (
+            <div className="mt-4 space-y-3 rounded-xl border border-purple-500/30 bg-purple-950/15 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-purple-300">
+                  <Package className="h-3.5 w-3.5" />
+                  Equipment & Persistence Rules
+                </h4>
+                <label className="flex items-center gap-2 text-xs text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={ic.equippable !== false}
+                    onChange={(e) => patchIc({ equippable: e.target.checked })}
+                    className="rounded border-slate-600 bg-slate-950 text-purple-400"
+                  />
+                  <span>Equippable in Hero Gear Slots (uncheck for in-battle conjured items)</span>
+                </label>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                <div>
+                  <label className="mb-1 block text-[11px] text-slate-400">Slot Category</label>
+                  <select
+                    value={ic.slotType ?? 'Any'}
+                    onChange={(e) => patchIc({ slotType: e.target.value as ItemSlotType })}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                  >
+                    <option value="Weapon">Weapon</option>
+                    <option value="Armor">Armor</option>
+                    <option value="Accessory">Accessory</option>
+                    <option value="Consumable">Consumable</option>
+                    <option value="Any">Any Gear</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-slate-400">Rarity</label>
+                  <select
+                    value={ic.rarity ?? 'common'}
+                    onChange={(e) => patchIc({ rarity: e.target.value as TalentTier })}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                  >
+                    {TALENT_RARITY_LADDER.map((tier) => (
+                      <option key={tier} value={tier}>
+                        {TALENT_RARITY_META[tier].label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-slate-400">Slot Cost</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={4}
+                    value={ic.slotCost ?? 1}
+                    onChange={(e) =>
+                      patchIc({ slotCost: Math.max(1, Math.min(4, Number(e.target.value) || 1)) })
+                    }
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label
+                    className="mb-1 block text-[11px] text-slate-400"
+                    title="0 = unlimited passive triggers; > 0 = triggers up to N times per battle, then recharges next fight"
+                  >
+                    Uses / Battle (0 = Passive)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={10}
+                    value={ic.usesPerBattle ?? 0}
+                    onChange={(e) =>
+                      patchIc({
+                        usesPerBattle: Math.max(0, Math.min(10, Number(e.target.value) || 0)),
+                      })
+                    }
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-slate-400">Starting Charges</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={10}
+                    value={ic.startingCharges ?? 1}
+                    onChange={(e) =>
+                      patchIc({
+                        startingCharges: Math.max(1, Math.min(10, Number(e.target.value) || 1)),
+                      })
+                    }
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                  />
+                </div>
+              </div>
+
+              {(ic.usesPerBattle ?? 0) > 0 && (
+                <label className="flex items-center gap-2 text-xs text-amber-200">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(ic.consumeOnExhaust)}
+                    onChange={(e) => patchIc({ consumeOnExhaust: e.target.checked })}
+                    className="rounded border-slate-600 bg-slate-950 text-amber-400"
+                  />
+                  <span>
+                    Break for remainder of this battle when spent (item still returns recharged next battle)
+                  </span>
+                </label>
+              )}
+            </div>
+          );
+        })()}
       </div>
 
       {/* Tabs: Effects vs Triggers */}

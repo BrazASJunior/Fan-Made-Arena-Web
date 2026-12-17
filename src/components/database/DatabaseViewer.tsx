@@ -48,6 +48,11 @@ import {
   isTalentUniversal,
   getEligibleTalentsForHero,
 } from '../../engine/talents';
+import {
+  ITEM_SLOT_TYPE_META,
+  getItemSlotCost,
+  isItemEquippable,
+} from '../../engine/items';
 import type {
   ActionDefinition,
   ElementDef,
@@ -1024,6 +1029,36 @@ export function DatabaseViewer({
                 selectedRef.collection === 'items' ||
                 selectedRef.collection === 'fields') && (
                 <div className="space-y-4">
+                  {selectedRef.collection === 'items' && (() => {
+                    const el = selectedEntity as ElementDef;
+                    const ic = el.itemConfig ?? {};
+                    const slotMeta = ITEM_SLOT_TYPE_META[ic.slotType ?? 'Any'];
+                    const rarMeta = TALENT_RARITY_META[ic.rarity ?? 'common'];
+                    return (
+                      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-purple-500/30 bg-purple-950/20 px-3 py-2 text-xs">
+                        <span className={`rounded border px-2 py-0.5 font-bold ${rarMeta.badgeClass}`}>
+                          {rarMeta.label}
+                        </span>
+                        <span className={`rounded border px-2 py-0.5 font-semibold ${slotMeta.badgeClass}`}>
+                          {slotMeta.label}
+                        </span>
+                        {isItemEquippable(el) ? (
+                          <span className="rounded bg-slate-800 px-2 py-0.5 font-semibold text-slate-200">
+                            Equippable ({getItemSlotCost(el)} slot{getItemSlotCost(el) > 1 ? 's' : ''})
+                          </span>
+                        ) : (
+                          <span className="rounded bg-slate-800 px-2 py-0.5 font-semibold text-amber-200">
+                            Conjured In-Battle Only
+                          </span>
+                        )}
+                        <span className="rounded bg-slate-800 px-2 py-0.5 font-semibold text-purple-200">
+                          {ic.usesPerBattle && ic.usesPerBattle > 0
+                            ? `${ic.usesPerBattle === 1 ? 'Once' : `${ic.usesPerBattle}x`} / Battle · Recharges Next Fight`
+                            : 'Unlimited Passive'}
+                        </span>
+                      </div>
+                    );
+                  })()}
                   <div className="rounded-xl border border-indigo-500/30 bg-indigo-950/25 p-4">
                     <h4 className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-indigo-300">
                       <Sparkles className="h-3.5 w-3.5" />

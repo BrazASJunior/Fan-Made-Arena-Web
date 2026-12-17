@@ -33,6 +33,7 @@ import type {
 } from '../types/game';
 import { clampDecisionForSkill, resolveRuntimeDecisionChoices } from './decisions';
 import { evaluateExpression } from './formulaExpr';
+import { getHeroMaxItemSlots, pruneHeroEquipment } from './items';
 import { createRng, type SeededRng } from './rng';
 import {
   ALL_DENIALS,
@@ -871,6 +872,13 @@ function fireTriggers(tc: TurnContext, ctx: TriggerContext) {
       const ruleKey = `${el.instanceId}:${rule.id}`;
       // Cycle guard: allow arbitrarily long trigger chains, break only if THIS rule already exists on the chain
       if (baseChain.includes(ruleKey) || tc.activeTriggerStack.includes(ruleKey)) continue;
+      if (
+        el.maxUsesPerBattle !== undefined &&
+        el.maxUsesPerBattle > 0 &&
+        (el.usesRemaining ?? 0) <= 0
+      ) {
+        continue;
+      }
 
       if (ctx.event !== 'ActionGenerating' && el.holderId !== 'FIELD') {
         const ownerId = el.holderId;
@@ -1314,6 +1322,23 @@ function fireTriggers(tc: TurnContext, ctx: TriggerContext) {
             }
           }
         }
+        if (el.maxUsesPerBattle !== undefined && el.maxUsesPerBattle > 0) {
+          el.usesRemaining = Math.max(0, (el.usesRemaining ?? 1) - 1);
+          if (el.usesRemaining <= 0) {
+            recordStep(
+              tc,
+              'effect',
+              (ctx.triggeringEffect?.priority ?? ctx.triggeringAction?.priority ?? 10) + 1,
+              el.icon,
+              `"${el.name}" spent all uses for this battle (recharges next battle).`,
+              { casterId: el.holderId !== 'FIELD' ? el.holderId : undefined }
+            );
+            const itemDef = findElementDef(tc.db, el.category, el.defId);
+            if (itemDef?.itemConfig?.consumeOnExhaust) {
+              fadeElement(tc, el, (ctx.triggeringEffect?.priority ?? 10) + 1);
+            }
+          }
+        }
       } finally {
         tc.activeTriggerStack.pop();
       }
@@ -1638,7 +1663,8 @@ function addElementToTarget(
   target: BattleCharacter,
   charges: number,
   extraDuration: number,
-  priority: number
+  priority: number,
+  extraMeta?: { equipped?: boolean }
 ): ActiveElementInstance {
   const list = getElementList(tc.state, target, def.category);
 
@@ -1680,6 +1706,11 @@ function addElementToTarget(
     return existing;
   }
 
+  const usesPerBattle =
+    def.category === 'Item' && def.itemConfig?.usesPerBattle && def.itemConfig.usesPerBattle > 0
+      ? def.itemConfig.usesPerBattle
+      : undefined;
+
   const instance: ActiveElementInstance = {
     instanceId: nextId(tc.state, 'el'),
     defId: def.id,
@@ -1699,6 +1730,9 @@ function addElementToTarget(
     appliedModifiers: [],
     triggers: structuredClone(def.triggers),
     periodicEffects: def.effects.filter((e) => e.classification === 'Periodic'),
+    equipped: extraMeta?.equipped,
+    maxUsesPerBattle: usesPerBattle,
+    usesRemaining: usesPerBattle,
   };
 
   list.push(instance);
@@ -2648,6 +2682,7 @@ function createHeroCharacter(
     buffs: [],
     barriers: [],
     items: [],
+    maxItemSlots: getHeroMaxItemSlots(def),
     heroKit: {
       traitId: def.traitId,
       qSkillId: def.qSkillId,
@@ -2668,11 +2703,17 @@ function checkWinner(state: BattleState): TeamSide | 'draw' | null {
   return null;
 }
 
+export interface CreateBattleOptions {
+  allyItems?: string[][];
+  enemyItems?: string[][];
+}
+
 export function createBattleState(
   allyHeroIds: string[],
   enemyHeroIds: string[],
   db: GameDatabase,
-  seed: number = Date.now()
+  seed: number = Date.now(),
+  options?: CreateBattleOptions
 ): { state: BattleState; steps: BattleStep[] } {
   const state: BattleState = {
     seed,
@@ -2687,20 +2728,28 @@ export function createBattleState(
     log: [],
   };
 
-  for (const hId of allyHeroIds) {
+  const spawnedSlots: Array<{ ch: BattleCharacter; def: HeroDef; rawItems: string[] }> = [];
+
+  for (let i = 0; i < allyHeroIds.length; i++) {
+    const hId = allyHeroIds[i];
     const def = db.heroes.find((h) => h.id === hId) ?? db.heroes[0];
     if (!def) continue;
     const c = createHeroCharacter(state, def, 'allies');
     state.characters[c.instanceId] = c;
     state.livingIds.push(c.instanceId);
+    const rawItems = options?.allyItems?.[i] ?? def.equippedItemIds ?? def.defaultItemIds ?? [];
+    spawnedSlots.push({ ch: c, def, rawItems });
   }
 
-  for (const hId of enemyHeroIds) {
+  for (let i = 0; i < enemyHeroIds.length; i++) {
+    const hId = enemyHeroIds[i];
     const def = db.heroes.find((h) => h.id === hId) ?? db.heroes[0];
     if (!def) continue;
     const c = createHeroCharacter(state, def, 'enemies');
     state.characters[c.instanceId] = c;
     state.livingIds.push(c.instanceId);
+    const rawItems = options?.enemyItems?.[i] ?? def.equippedItemIds ?? def.defaultItemIds ?? [];
+    spawnedSlots.push({ ch: c, def, rawItems });
   }
 
   // Default aim: first living enemy hero
@@ -2724,6 +2773,25 @@ export function createBattleState(
     eventsProcessed: 0,
     activeTriggerStack: [],
   };
+
+  // Equip persistent gear items on Battle Start (before Traits)
+  for (const slot of spawnedSlots) {
+    const equippedIds = pruneHeroEquipment(slot.def, slot.rawItems, db);
+    for (const itemId of equippedIds) {
+      const itemDef = db.items.find((it) => it.id === itemId);
+      if (!itemDef) continue;
+      addElementToTarget(
+        tc,
+        itemDef,
+        slot.ch,
+        slot.ch,
+        Math.max(1, itemDef.itemConfig?.startingCharges ?? 1),
+        0,
+        5000,
+        { equipped: true }
+      );
+    }
+  }
 
   // Run Traits at Battle Start
   for (const id of state.livingIds) {

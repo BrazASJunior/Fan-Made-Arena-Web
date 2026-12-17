@@ -1,7 +1,16 @@
 import { useState } from 'react';
-import { Edit3, Play, Plus, Save, Sparkles, Unlink } from 'lucide-react';
+import { Edit3, Package, Play, Plus, Save, Sparkles, Trash2, Unlink } from 'lucide-react';
 import { evaluateHeroBalance, evaluateSkillBalance, evaluateTraitBalance } from '../../engine/balance';
+import { describeElement } from '../../engine/describe';
 import { collectEntityReferences } from '../../engine/entityLinks';
+import {
+  ITEM_SLOT_TYPE_META,
+  canEquipItem,
+  getEquippedSlotUsage,
+  getHeroMaxItemSlots,
+  getItemSlotCost,
+  isItemEquippable,
+} from '../../engine/items';
 import { buildStartingLifePresetsForMaxHp, getPresetsFromDb } from '../../engine/presets';
 import {
   getTalentHeroIds,
@@ -52,6 +61,7 @@ export function HeroEditor({
   onDetachTalent,
 }: HeroEditorProps) {
   const [selectedTalentToAdd, setSelectedTalentToAdd] = useState<string>('');
+  const [selectedItemToAdd, setSelectedItemToAdd] = useState<string>('');
   const slots: Array<{
     key: 'traitId' | 'qSkillId' | 'wSkillId' | 'eSkillId' | 'rSkillId';
     badge: string;
@@ -210,6 +220,29 @@ export function HeroEditor({
             presets={presets.heroSpeed}
             onChange={(v) => onChange({ ...hero, stats: { ...hero.stats, speed: v } })}
           />
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-slate-800/70 pt-3">
+          <label className="flex items-center gap-2 text-xs text-slate-300">
+            <Package className="h-3.5 w-3.5 text-purple-300" />
+            <span className="font-medium text-slate-400">Gear Item Slots:</span>
+            <input
+              type="number"
+              min={0}
+              max={8}
+              value={getHeroMaxItemSlots(hero)}
+              onChange={(e) =>
+                onChange({
+                  ...hero,
+                  itemSlots: Math.max(0, Math.min(8, Number(e.target.value) || 0)),
+                })
+              }
+              className="w-16 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-center text-xs font-bold text-white"
+            />
+          </label>
+          <span className="text-[11px] text-slate-500">
+            Maximum persistent equipment slots this Hero can carry across battles (default 3).
+          </span>
         </div>
 
         <div className="mt-4">
@@ -495,6 +528,128 @@ export function HeroEditor({
                             <Unlink className="h-3 w-3" /> Detach
                           </button>
                         )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
+      {/* Default Equipped Gear */}
+      {(() => {
+        const defaultIds = hero.defaultItemIds ?? [];
+        const maxSlots = getHeroMaxItemSlots(hero);
+        const usedSlots = getEquippedSlotUsage(defaultIds, db);
+        const equippablePool = db.items.filter((it) => isItemEquippable(it));
+        const pickId = selectedItemToAdd || equippablePool[0]?.id || '';
+        const pickedDef = db.items.find((it) => it.id === pickId);
+        const equipCheck = pickedDef
+          ? canEquipItem(hero, defaultIds, pickedDef, db)
+          : { ok: false, reason: 'No equippable items in database' };
+
+        return (
+          <div className="rounded-2xl border border-purple-500/30 bg-slate-900/90 p-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-purple-300">
+                  <Package className="h-3.5 w-3.5" />
+                  Default Equipped Items ({usedSlots}/{maxSlots} slots used)
+                </h4>
+                <p className="text-[11px] text-slate-400">
+                  Optional starting gear automatically equipped when this Hero is drafted.
+                </p>
+              </div>
+            </div>
+
+            {equippablePool.length > 0 && (
+              <div className="mb-3 flex flex-wrap items-center gap-2">
+                <SearchableSelect
+                  className="min-w-[220px] flex-1"
+                  value={pickId}
+                  onChange={(val) => setSelectedItemToAdd(val)}
+                  options={equippablePool.map((it) => ({
+                    value: it.id,
+                    label: it.name,
+                    subtitle: `${ITEM_SLOT_TYPE_META[it.itemConfig?.slotType ?? 'Any'].label} · ${getItemSlotCost(it)} slot${getItemSlotCost(it) > 1 ? 's' : ''}`,
+                    keywords: it.text,
+                  }))}
+                  searchPlaceholder="Search equippable items..."
+                />
+                <button
+                  type="button"
+                  disabled={!equipCheck.ok}
+                  title={equipCheck.reason}
+                  onClick={() => {
+                    if (!pickedDef || !equipCheck.ok) return;
+                    onChange({
+                      ...hero,
+                      defaultItemIds: [...defaultIds, pickedDef.id],
+                    });
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-purple-500/40 bg-purple-500/15 px-3 py-1.5 text-xs font-semibold text-purple-200 hover:bg-purple-500/25 disabled:opacity-40"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Equip Default Item
+                </button>
+              </div>
+            )}
+
+            {defaultIds.length === 0 ? (
+              <p className="rounded-lg border border-dashed border-slate-800 px-3 py-3 text-center text-xs text-slate-500">
+                No default items assigned. Equip items in the Match Lobby or attach defaults here.
+              </p>
+            ) : (
+              <div className="grid gap-2 md:grid-cols-2">
+                {defaultIds.map((itemId, idx) => {
+                  const it = db.items.find((x) => x.id === itemId);
+                  if (!it) return null;
+                  const slotMeta = ITEM_SLOT_TYPE_META[it.itemConfig?.slotType ?? 'Any'];
+                  return (
+                    <div
+                      key={`${itemId}_${idx}`}
+                      className="flex items-start justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/70 p-2.5"
+                    >
+                      <div className="flex min-w-0 items-start gap-2.5">
+                        <img
+                          src={resolveAssetUrl(it.icon)}
+                          alt=""
+                          className="h-9 w-9 shrink-0 rounded-lg border border-slate-700 object-cover"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="truncate text-xs font-bold text-white">{it.name}</span>
+                            <span className={`rounded border px-1.5 py-0.5 text-[9px] font-bold ${slotMeta.badgeClass}`}>
+                              {slotMeta.label} · {getItemSlotCost(it)}sl
+                            </span>
+                          </div>
+                          <p className="mt-1 text-[11px] leading-snug text-slate-300">
+                            {describeElement(it, db)}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 flex-col gap-1">
+                        <button
+                          type="button"
+                          onClick={() => onEditSubEntity('items', it.id)}
+                          className="inline-flex items-center gap-1 rounded bg-slate-800 px-2 py-1 text-[10px] text-slate-200 hover:bg-slate-700"
+                        >
+                          <Edit3 className="h-3 w-3" /> Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = defaultIds.filter((_, i) => i !== idx);
+                            onChange({
+                              ...hero,
+                              defaultItemIds: next.length > 0 ? next : undefined,
+                            });
+                          }}
+                          className="inline-flex items-center gap-1 rounded bg-rose-500/15 px-2 py-1 text-[10px] text-rose-300 hover:bg-rose-500/25"
+                        >
+                          <Trash2 className="h-3 w-3" /> Remove
+                        </button>
                       </div>
                     </div>
                   );

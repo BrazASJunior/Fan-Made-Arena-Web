@@ -205,6 +205,15 @@ export function getEntitySubtitle(
     case 'items':
     case 'fields': {
       const el = entity as ElementDef;
+      if (collection === 'items') {
+        const eq = el.itemConfig?.equippable !== false ? el.itemConfig?.slotType ?? 'Gear' : 'Conjured';
+        const cost = el.itemConfig?.equippable !== false ? `${Math.max(1, el.itemConfig?.slotCost ?? 1)} slot` : 'In-Battle';
+        const uses =
+          el.itemConfig?.usesPerBattle && el.itemConfig.usesPerBattle > 0
+            ? `${el.itemConfig.usesPerBattle}x/Battle`
+            : 'Passive';
+        return `Item · ${eq} (${cost}) · ${uses}`;
+      }
       const dur = el.permanent ? 'Permanent' : `${el.duration} turn${el.duration === 1 ? '' : 's'}`;
       const stack = el.stackable ? 'Stackable' : 'Non-stacking';
       return `${el.category} · ${dur} · ${stack}`;
@@ -333,6 +342,9 @@ export function collectEntityReferences(
         pushRef({ collection: 'talents', id: tal.id });
       }
     }
+    for (const itemId of h.defaultItemIds ?? []) {
+      pushRef({ collection: 'items', id: itemId });
+    }
   } else if (collection === 'skills') {
     const s = entity as SkillDef;
     s.actions.forEach(scanAction);
@@ -420,6 +432,9 @@ export function collectBacklinks(target: EntityRef, db: GameDatabase): EntityBac
         else if (target.collection === 'skills' && h.eSkillId === target.id) via = 'E · Auxiliary';
         else if (target.collection === 'skills' && h.rSkillId === target.id) via = 'R · Alternative';
         else if (target.collection === 'talents') via = 'Talent Pool';
+        else if (target.collection === 'items' && (h.defaultItemIds ?? []).includes(target.id)) {
+          via = 'Default Gear';
+        }
         else via = 'Linked';
       } else if (col === 'skills' || col === 'traits' || col === 'minions') {
         via = 'Effect / Action';
