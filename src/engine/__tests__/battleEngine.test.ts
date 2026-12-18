@@ -164,8 +164,8 @@ describe('Fan-Made Arena Combat & Trigger Engine', () => {
     ).state;
 
     expect(st.characters[illidanId].status.Maximum_Life).toBe(105);
-    expect(st.characters[illidanId].power.Fire).toBe(1);
-    expect(st.characters[illidanId].power.Soul).toBe(1);
+    expect(st.characters[illidanId].power.Fire).toBe(10);
+    expect(st.characters[illidanId].power.Soul).toBe(10);
 
     // Advance 3 more turns (Evasion/Heal) until duration 4 -> 3 -> 2 -> 1 -> 0 (fades at end of Turn 4)
     for (let t = 0; t < 3; t++) {

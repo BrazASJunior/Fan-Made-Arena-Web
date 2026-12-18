@@ -1,7 +1,7 @@
 import type {
   ActionDefinition,
   ActiveElementInstance,
-  AtomicForce,
+  BaseForceStats,
   BattleCharacter,
   BattleSnapshot,
   BattleState,
@@ -22,6 +22,7 @@ import type {
   Protection,
   QueuedAction,
   QueuedEffect,
+  StatForceKey,
   StatusKey,
   TargetResolver,
   TeamSide,
@@ -31,6 +32,7 @@ import type {
   TriggerEvent,
   ValueFormula,
 } from '../types/game';
+import { generateAiOrderForCharacter } from './ai';
 import { clampDecisionForSkill, resolveRuntimeDecisionChoices } from './decisions';
 import { evaluateExpression } from './formulaExpr';
 import { getHeroMaxItemSlots, pruneHeroEquipment } from './items';
@@ -38,20 +40,42 @@ import { createRng, type SeededRng } from './rng';
 import {
   ALL_DENIALS,
   ALL_PROTECTIONS,
-  ATOMIC_FORCES,
   DENIAL_META,
   elementVerb,
   expandForce,
   getBlockingTaxonomy,
   isPassiveTrigger,
+  STAT_FORCE_KEYS,
 } from './taxonomy';
 
+export const ATB_THRESHOLD = 1000;
+export const DEFAULT_BASE_SPEED = 100;
+export const WORLD_TARGET_ID = '__WORLD__';
 const MAX_EVENTS_PER_TURN = 500;
 
-function emptyForceRecord(): Record<AtomicForce, number> {
-  const rec = {} as Record<AtomicForce, number>;
-  for (const f of ATOMIC_FORCES) rec[f] = 0;
+export function symmetricalMultiplier(points: number): number {
+  if (points >= 0) return 1 + points / 100;
+  return 100 / (100 - points);
+}
+
+export function effectiveAtbSpeed(speed: number): number {
+  return Math.max(1, speed);
+}
+
+function emptyForceRecord(): Record<StatForceKey, number> {
+  const rec = {} as Record<StatForceKey, number>;
+  for (const f of STAT_FORCE_KEYS) rec[f] = 0;
   return rec;
+}
+
+function applyInitialBaseForces(ch: BattleCharacter, baseForces?: BaseForceStats) {
+  if (!baseForces) return;
+  for (const f of STAT_FORCE_KEYS) {
+    if (baseForces.bonus?.[f]) ch.bonus[f] += baseForces.bonus[f] ?? 0;
+    if (baseForces.power?.[f]) ch.power[f] += baseForces.power[f] ?? 0;
+    if (baseForces.resistance?.[f]) ch.resistance[f] += baseForces.resistance[f] ?? 0;
+    if (baseForces.vulnerability?.[f]) ch.vulnerability[f] += baseForces.vulnerability[f] ?? 0;
+  }
 }
 
 function emptyDenialRecord(): Record<Denial, number> {
@@ -83,6 +107,8 @@ function takeSnapshot(state: BattleState): BattleSnapshot {
   return {
     turn: state.turn,
     winner: state.winner,
+    world: structuredClone(state.world),
+    awaitingOrderForId: state.awaitingOrderForId ?? null,
     characters: chars,
     allyIds,
     enemyIds,
@@ -139,6 +165,8 @@ function resolveTargets(
       return extra?.triggerTarget ? [extra.triggerTarget] : [aim];
     case 'StoredTarget':
       return extra?.storedTarget ? [extra.storedTarget] : [aim];
+    case 'World':
+      return [];
     case 'All':
     case 'Random':
       pool = [...alliedHeroes, ...enemyHeroes, ...alliedMinions, ...enemyMinions];
@@ -282,6 +310,36 @@ function resolveDynamicElementDefId(
   }
 }
 
+export function getActionCastTime(
+  actionDef: ActionDefinition,
+  state?: BattleState,
+  caster?: BattleCharacter,
+  aim?: BattleCharacter,
+  decision: number = 0
+): number {
+  if (actionDef.castTimeFormula && state && caster) {
+    return Math.max(
+      0,
+      Math.round(
+        evaluateFormula(state, actionDef.castTimeFormula, undefined, 0, caster, aim ?? caster, {
+          holderOverride: caster,
+          decision,
+        })
+      )
+    );
+  }
+  if (typeof actionDef.castTime === 'number') {
+    return Math.max(0, actionDef.castTime);
+  }
+  // Legacy priority fallback conversion (500->0 Instant, 200->250 Quick, 100->500 Normal, 50->1000 Heavy, 10->2000 Massive)
+  const p = actionDef.priority ?? 100;
+  if (p >= 500) return 0;
+  if (p >= 200) return 250;
+  if (p >= 100) return 500;
+  if (p >= 50) return 1000;
+  return Math.max(0, Math.round(2500 - p * 5));
+}
+
 function buildActionQueueItems(
   state: BattleState,
   rng: SeededRng,
@@ -292,14 +350,19 @@ function buildActionQueueItems(
   sourceName: string,
   sourceDefId: string,
   act?: 'Q' | 'W' | 'E' | 'R',
-  meta?: { triggerChain?: string[]; triggerContextSnapshot?: TriggerContextSnapshot }
+  meta?: { triggerChain?: string[]; triggerContextSnapshot?: TriggerContextSnapshot; atbPriorityOverride?: number }
 ): QueuedAction[] {
   const results: QueuedAction[] = [];
   const resolvedCasters = resolveTargets(state, rng, actionDef.caster, caster, caster, aim);
 
   for (const fxCaster of resolvedCasters) {
-    const resolvedTargets = resolveTargets(state, rng, actionDef.target, caster, fxCaster, aim);
-    for (const fxTarget of resolvedTargets) {
+    const resolvedTargetIds =
+      actionDef.target === 'World'
+        ? [WORLD_TARGET_ID]
+        : resolveTargets(state, rng, actionDef.target, caster, fxCaster, aim).map((t) => t.instanceId);
+
+    for (const fxTargetId of resolvedTargetIds) {
+      const fxTarget = state.characters[fxTargetId] ?? aim;
       const eligible = actionDef.effects
         .filter((fx) => {
           if (fx.decisionBound === 0 || decision === 0) return true;
@@ -316,14 +379,12 @@ function buildActionQueueItems(
       let sharedCursor = 0;
 
       const actInstId = nextId(state, 'act');
-      const speedMult = Math.max(1, fxCaster.status.Speed + 10);
-      const baseActionPriority = actionDef.priorityFormula
-        ? evaluateFormula(state, actionDef.priorityFormula, undefined, 0, fxCaster, fxTarget, {
-            holderOverride: fxCaster,
-            decision,
-          })
-        : actionDef.priority;
-      const priority = Math.floor(baseActionPriority * speedMult * rng.rangeFloat(0.9, 1.1));
+      const ct = getActionCastTime(actionDef, state, fxCaster, fxTarget, decision);
+      const speed = effectiveAtbSpeed(fxCaster.status.Speed);
+      const computedPriority =
+        meta?.atbPriorityOverride !== undefined
+          ? meta.atbPriorityOverride
+          : Math.floor(10000 - ((ct / speed) * 100) + rng.rangeFloat(0, 5));
 
       const queuedEffects: QueuedEffect[] = [];
       for (const fxBase of eligible) {
@@ -339,12 +400,16 @@ function buildActionQueueItems(
         if (!include) continue;
 
         const fxCasters = resolveTargets(state, rng, fxBase.caster, fxCaster, fxCaster, fxTarget);
-        const fxTargets = resolveTargets(state, rng, fxBase.target, fxCaster, fxCaster, fxTarget);
+        const fxTargetIds =
+          fxBase.target === 'World'
+            ? [WORLD_TARGET_ID]
+            : resolveTargets(state, rng, fxBase.target, fxCaster, fxCaster, fxTarget).map((t) => t.instanceId);
 
         for (const c of fxCasters) {
-          for (const t of fxTargets) {
+          for (const tId of fxTargetIds) {
+            const tChar = state.characters[tId] ?? fxTarget;
             const fxPriorityVal = fxBase.priorityFormula
-              ? evaluateFormula(state, fxBase.priorityFormula, undefined, 0, c, t, {
+              ? evaluateFormula(state, fxBase.priorityFormula, undefined, 0, c, tChar, {
                   holderOverride: c,
                   decision,
                 })
@@ -362,8 +427,8 @@ function buildActionQueueItems(
               decision,
               effect: fxBase,
               casterId: c.instanceId,
-              targetId: t.instanceId,
-              priority: fxBase.absolutePriority ? fxPriorityVal : priority + fxPriorityVal,
+              targetId: tId,
+              priority: fxBase.absolutePriority ? fxPriorityVal : computedPriority + fxPriorityVal,
               intensity: fxBase.intensity,
               failed: false,
               triggerChain: meta?.triggerChain,
@@ -383,8 +448,8 @@ function buildActionQueueItems(
         actionType: actionDef.actionType,
         actionStyle: actionDef.actionStyle,
         casterId: fxCaster.instanceId,
-        targetId: fxTarget.instanceId,
-        priority,
+        targetId: fxTargetId,
+        priority: computedPriority,
         act,
         decision,
         denied: false,
@@ -628,7 +693,7 @@ function recordStep(
     casterId: opts?.casterId,
     targetId: opts?.targetId,
     casterName: caster?.name,
-    targetName: target?.name,
+    targetName: opts?.targetId === WORLD_TARGET_ID ? 'World Turn Clock' : target?.name,
     summary,
     failed: opts?.failed,
     snapshot: takeSnapshot(tc.state),
@@ -1347,9 +1412,9 @@ function fireTriggers(tc: TurnContext, ctx: TriggerContext) {
 }
 
 function applyForceStatOperation(
-  mapTarget: Record<AtomicForce, number>,
-  mapCaster: Record<AtomicForce, number>,
-  targetOtherReverse: Record<AtomicForce, number>,
+  mapTarget: Record<StatForceKey, number>,
+  mapCaster: Record<StatForceKey, number>,
+  targetOtherReverse: Record<StatForceKey, number>,
   force: Force,
   secondaryForce: Force | undefined,
   op: ElementChanger,
@@ -1485,6 +1550,9 @@ function applyStatusOp(
   op: ElementChanger,
   intensity: number
 ) {
+  const prevTargetMomentum = target.status.Momentum;
+  const prevCasterMomentum = caster.status.Momentum;
+
   switch (op) {
     case 'Add':
       target.status[key1] += key1 !== key2 ? Math.floor((target.status[key2] * intensity) / 100) : intensity;
@@ -1529,6 +1597,59 @@ function applyStatusOp(
       ch.status.Current_Life = ch.status.Maximum_Life;
     }
   }
+
+  // If Momentum changed while a character is mid-cast, shift their Cast Bar elapsed progress proportionally
+  if (key1 === 'Momentum' || key2 === 'Momentum') {
+    if (target.activeCast && target.status.Momentum !== prevTargetMomentum) {
+      target.activeCast.elapsed = Math.max(0, target.activeCast.elapsed + (target.status.Momentum - prevTargetMomentum));
+    }
+    if (caster !== target && caster.activeCast && caster.status.Momentum !== prevCasterMomentum) {
+      caster.activeCast.elapsed = Math.max(0, caster.activeCast.elapsed + (caster.status.Momentum - prevCasterMomentum));
+    }
+  }
+}
+
+function applyWorldStatusOp(
+  state: BattleState,
+  caster: BattleCharacter,
+  key1: StatusKey,
+  op: ElementChanger,
+  intensity: number
+) {
+  const worldKey: 'momentum' | 'speed' = key1 === 'Speed' ? 'speed' : 'momentum';
+  switch (op) {
+    case 'Add':
+      state.world[worldKey] += intensity;
+      break;
+    case 'Remove':
+      state.world[worldKey] -= intensity;
+      break;
+    case 'Steal': {
+      const amt = Math.min(Math.max(0, state.world[worldKey]), intensity);
+      state.world[worldKey] -= amt;
+      caster.status[key1] += amt;
+      break;
+    }
+    case 'GiveAway': {
+      const amt = Math.min(Math.max(0, caster.status[key1]), intensity);
+      caster.status[key1] -= amt;
+      state.world[worldKey] += amt;
+      break;
+    }
+    case 'Replace':
+      state.world[worldKey] = intensity;
+      break;
+    case 'Swap': {
+      const tmp = state.world[worldKey];
+      state.world[worldKey] = caster.status[key1];
+      caster.status[key1] = tmp;
+      break;
+    }
+    case 'Invert':
+      state.world[worldKey] *= -1;
+      break;
+  }
+  if (state.world.speed < 10) state.world.speed = 10;
 }
 
 function fadeElement(tc: TurnContext, el: ActiveElementInstance, priority: number) {
@@ -1755,7 +1876,7 @@ function createCharacterFromMinion(
   aim: BattleCharacter
 ): BattleCharacter {
   const id = nextId(state, 'min');
-  return {
+  const ch: BattleCharacter = {
     instanceId: id,
     kind: 'Minion',
     defId: def.id,
@@ -1774,6 +1895,7 @@ function createCharacterFromMinion(
       Current_Life: def.stats.currentLife,
       Minimum_Life: def.stats.minimumLife,
       Speed: def.stats.speed,
+      Momentum: 0,
     },
     bonus: emptyForceRecord(),
     power: emptyForceRecord(),
@@ -1786,6 +1908,8 @@ function createCharacterFromMinion(
     items: [],
     minionAction: structuredClone(def.action),
   };
+  applyInitialBaseForces(ch, def.baseForces);
+  return ch;
 }
 
 function resolveNextAction(tc: TurnContext) {
@@ -1793,8 +1917,9 @@ function resolveNextAction(tc: TurnContext) {
   const act = tc.orderedActions.shift();
   if (!act) return;
 
+  const isWorldAction = act.targetId === WORLD_TARGET_ID;
   const caster = tc.state.characters[act.casterId];
-  const initialTarget = tc.state.characters[act.targetId];
+  const initialTarget = isWorldAction ? caster : tc.state.characters[act.targetId];
   if (!caster || !caster.alive || !initialTarget) return;
 
   // Fire projection triggers (may modify intensity, cancel, redirect, ignoreProtection)
@@ -1815,10 +1940,11 @@ function resolveNextAction(tc: TurnContext) {
 
   const target = tc.state.characters[act.targetId];
   const effectiveCaster = tc.state.characters[act.casterId] ?? caster;
+  const isWorldAction2 = act.targetId === WORLD_TARGET_ID;
 
   // Check caster Denials
   if (!act.denied) {
-    const isAllyTarget = effectiveCaster.team === target.team;
+    const isAllyTarget = isWorldAction2 ? true : effectiveCaster.team === (target?.team ?? effectiveCaster.team);
     if (effectiveCaster.denial.Sabotage > 0 && isAllyTarget) {
       act.denied = true;
       act.failReason = 'Sabotage';
@@ -1838,7 +1964,7 @@ function resolveNextAction(tc: TurnContext) {
   }
 
   // Check target alive & target Protections
-  if (!act.denied) {
+  if (!act.denied && !isWorldAction2) {
     if (!target || !target.alive) {
       act.denied = true;
       act.failReason = 'Death';
@@ -1951,6 +2077,109 @@ function resolveNextAction(tc: TurnContext) {
   }
 }
 
+export function computeCriticalParams(
+  caster: BattleCharacter,
+  target?: BattleCharacter
+): { critChancePct: number; critBonusMultiplier: number } {
+  const critChancePct = (caster.bonus.Critical ?? 0) - (target?.resistance.Critical ?? 0);
+  const critScale = symmetricalMultiplier((caster.power.Critical ?? 0) + (target?.vulnerability.Critical ?? 0));
+  const critBonusMultiplier = 0.5 * critScale;
+  return { critChancePct, critBonusMultiplier };
+}
+
+function maybeApplyCrit(
+  tc: TurnContext,
+  ev: QueuedEffect,
+  caster: BattleCharacter,
+  target: BattleCharacter | undefined,
+  baseAmount: number
+): { amount: number; critTier: number } {
+  if (
+    ev.critTier !== undefined ||
+    ev.isFadingReversal ||
+    ev.effect.canCrit === false ||
+    baseAmount <= 0 ||
+    ev.effect.operation === 'Invert' ||
+    ev.effect.operation === 'Swap'
+  ) {
+    return { amount: baseAmount, critTier: ev.critTier ?? 0 };
+  }
+  const { critChancePct, critBonusMultiplier } = computeCriticalParams(caster, target);
+  if (critChancePct <= 0) {
+    return { amount: baseAmount, critTier: 0 };
+  }
+  const guaranteedTiers = Math.floor(critChancePct / 100);
+  const remainderPct = critChancePct % 100;
+  const bonusTier = remainderPct > 0 && tc.rng.rangeInt(0, 99) < remainderPct ? 1 : 0;
+  const tier = guaranteedTiers + bonusTier;
+  if (tier <= 0) {
+    return { amount: baseAmount, critTier: 0 };
+  }
+  const totalMult = Math.max(1, 1 + tier * critBonusMultiplier);
+  const critAmount = Math.max(baseAmount, Math.round(baseAmount * totalMult));
+  ev.critTier = tier;
+  ev.intensity = critAmount;
+  if (target) {
+    fireTriggers(tc, {
+      event: 'CriticalHitting',
+      triggeringEffect: ev,
+      casterId: ev.casterId,
+      targetId: ev.targetId,
+      intensity: tier,
+    });
+    fireTriggers(tc, {
+      event: 'BeingCriticallyHit',
+      triggeringEffect: ev,
+      casterId: ev.casterId,
+      targetId: ev.targetId,
+      intensity: tier,
+    });
+  }
+  return { amount: critAmount, critTier: tier };
+}
+
+function critTag(ev: QueuedEffect): string {
+  if (!ev.critTier || ev.critTier <= 0) return '';
+  return ev.critTier === 1 ? ' [CRIT!]' : ` [OVER-CRIT x${ev.critTier}!]`;
+}
+
+function maybeInterruptActiveCast(tc: TurnContext, target: BattleCharacter, reason: string, priority: number) {
+  if (!target.activeCast) return;
+  const nextAct = target.activeCast.actions.find((a) => !a.fired);
+  if (!nextAct) return;
+  let blocked = false;
+  const aimChar = tc.state.characters[target.activeCast.aimId];
+  const isAlly = target.instanceId === target.activeCast.aimId || aimChar?.team === target.team;
+  if (target.denial.Sabotage > 0 && isAlly) blocked = true;
+  else if (target.denial.Fear > 0 && !isAlly) blocked = true;
+  else {
+    const { denials } = getBlockingTaxonomy(
+      nextAct.actionDef.actionClass,
+      nextAct.actionDef.actionType,
+      nextAct.actionDef.actionStyle
+    );
+    for (const d of denials) {
+      if (target.denial[d] > 0) {
+        blocked = true;
+        break;
+      }
+    }
+  }
+  if (blocked) {
+    const interruptedSkill = target.activeCast.skillName;
+    target.activeCast = null;
+    target.status.Momentum = 0;
+    recordStep(
+      tc,
+      'cast_interrupt',
+      priority,
+      target.icon,
+      `${target.name}'s cast [${interruptedSkill}] was interrupted (${reason})!`,
+      { targetId: target.instanceId, failed: true }
+    );
+  }
+}
+
 function computeScaledForceAmount(
   baseIntensity: number,
   caster: BattleCharacter,
@@ -1958,23 +2187,26 @@ function computeScaledForceAmount(
   primary: Force = 'Slashing',
   secondary?: Force
 ): number {
-  const f1List = expandForce(primary);
-  const f1 = f1List[0];
-  let bonus = caster.bonus[f1] ?? 0;
-  let power = 1 + (caster.power[f1] ?? 0) / 10;
-  let resistance = target.resistance[f1] ?? 0;
-  let vulnerability = 1 + (target.vulnerability[f1] ?? 0) / 10;
-
+  const forces: StatForceKey[] = [expandForce(primary)[0]];
   if (secondary) {
-    const f2 = expandForce(secondary)[0];
-    bonus += caster.bonus[f2] ?? 0;
-    power += (caster.power[f2] ?? 0) / 10;
-    resistance += target.resistance[f2] ?? 0;
-    vulnerability += (target.vulnerability[f2] ?? 0) / 10;
+    const sec = expandForce(secondary)[0];
+    if (sec && !forces.includes(sec)) forces.push(sec);
+  }
+  let potential = 0;
+  let resistance = 0;
+  let power = 0;
+  let vulnerability = 0;
+
+  for (const f of forces) {
+    potential += caster.bonus[f] ?? 0;
+    resistance += target.resistance[f] ?? 0;
+    power += caster.power[f] ?? 0;
+    vulnerability += target.vulnerability[f] ?? 0;
   }
 
-  const finalAmount = Math.floor((baseIntensity * power + bonus - resistance) * vulnerability);
-  return Math.max(0, finalAmount);
+  const netBase = Math.max(0, baseIntensity + 0.1 * (potential - resistance));
+  const mult = symmetricalMultiplier(power + vulnerability);
+  return Math.max(0, Math.round(netBase * mult));
 }
 
 function resolveNextEffect(tc: TurnContext) {
@@ -1984,9 +2216,10 @@ function resolveNextEffect(tc: TurnContext) {
 
   tc.eventsProcessed += 1;
 
+  const isWorldTarget = ev.targetId === WORLD_TARGET_ID;
   const caster = tc.state.characters[ev.casterId];
-  const target = tc.state.characters[ev.targetId];
-  if (!caster || !target) return;
+  const target = isWorldTarget ? caster : tc.state.characters[ev.targetId];
+  if (!caster || (!isWorldTarget && !target)) return;
 
   // Accuracy check
   if (!ev.failed && ev.effect.accuracy < 100 && !ev.isFadingReversal) {
@@ -2026,18 +2259,38 @@ function resolveNextEffect(tc: TurnContext) {
     return;
   }
 
-  if (!target.alive && ev.effect.type !== 'LifeState' && ev.effect.type !== 'Variable') {
+  if (!isWorldTarget && !target.alive && ev.effect.type !== 'LifeState' && ev.effect.type !== 'Variable') {
     return;
   }
 
   evaluateEffectDefinitionFormula(tc.state, ev);
   const fx = ev.effect;
 
+  // Roll crits for general positive-intensity effects (Damage, BarrierDamage, Heal handle crits post-scaling)
+  if (
+    fx.type !== 'Damage' &&
+    fx.type !== 'BarrierDamage' &&
+    fx.type !== 'Heal' &&
+    fx.type !== 'Action' &&
+    fx.type !== 'LifeState' &&
+    fx.type !== 'Variable' &&
+    fx.type !== 'Storage' &&
+    fx.type !== 'Fading' &&
+    fx.type !== 'Minion'
+  ) {
+    const { critTier } = maybeApplyCrit(tc, ev, caster, isWorldTarget ? undefined : target, ev.intensity);
+    if (critTier > 0 && fx.classification === 'Modifier' && ev.sourceElementInstanceId) {
+      const hostEl = findElementInstanceById(tc.state, ev.sourceElementInstanceId);
+      const modEntry = hostEl?.appliedModifiers.find((m) => m.effect.id === fx.id && m.targetId === ev.targetId);
+      if (modEntry) modEntry.appliedIntensity = ev.intensity;
+    }
+  }
+
   switch (fx.type) {
     case 'Action': {
       fireTriggers(tc, { event: 'Acting', triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: 0 });
       fireTriggers(tc, { event: 'BeingTargeted', triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: 0 });
-      const targetDesc = ev.casterId === ev.targetId ? 'self' : target.name;
+      const targetDesc = isWorldTarget ? 'World Turn Clock' : ev.casterId === ev.targetId ? 'self' : target.name;
       recordStep(tc, 'action', ev.priority, ev.sourceIcon, `${caster.name} used [${ev.sourceName}] on ${targetDesc}.`, {
         casterId: ev.casterId,
         targetId: ev.targetId,
@@ -2046,7 +2299,8 @@ function resolveNextEffect(tc: TurnContext) {
     }
 
     case 'Damage': {
-      const dmg = computeScaledForceAmount(ev.intensity, caster, target, fx.force, fx.secondaryForce);
+      const scaledDmg = computeScaledForceAmount(ev.intensity, caster, target, fx.force, fx.secondaryForce);
+      const { amount: dmg } = maybeApplyCrit(tc, ev, caster, target, scaledDmg);
       ev.intensity = dmg;
       if (dmg <= 0) {
         recordStep(tc, 'effect', ev.priority, ev.sourceIcon, `[${ev.sourceName}] dealt 0 damage to ${target.name}.`, {
@@ -2069,6 +2323,7 @@ function resolveNextEffect(tc: TurnContext) {
           priority: ev.priority + 1,
           intensity: dmg,
           failed: false,
+          critTier: ev.critTier ?? 0,
           triggerChain: ev.triggerChain,
         });
         recordStep(
@@ -2076,7 +2331,7 @@ function resolveNextEffect(tc: TurnContext) {
           'effect',
           ev.priority,
           ev.sourceIcon,
-          `[${ev.sourceName}] struck ${target.name}'s ${topBarrier.name} for ${dmg} (${fx.secondaryForce ? `${fx.force}+${fx.secondaryForce}` : fx.force}) damage.`,
+          `[${ev.sourceName}] struck ${target.name}'s ${topBarrier.name} for ${dmg} (${fx.secondaryForce ? `${fx.force}+${fx.secondaryForce}` : fx.force}) damage.${critTag(ev)}`,
           { casterId: ev.casterId, targetId: ev.targetId }
         );
       } else {
@@ -2111,7 +2366,7 @@ function resolveNextEffect(tc: TurnContext) {
           'effect',
           ev.priority,
           ev.sourceIcon,
-          `[${ev.sourceName}] dealt ${finalDmg} (${fx.secondaryForce ? `${fx.force}+${fx.secondaryForce}` : fx.force}) damage to ${activeTarget.name}.`,
+          `[${ev.sourceName}] dealt ${finalDmg} (${fx.secondaryForce ? `${fx.force}+${fx.secondaryForce}` : fx.force}) damage to ${activeTarget.name}.${critTag(ev)}`,
           { casterId: ev.casterId, targetId: activeTarget.instanceId }
         );
       }
@@ -2119,13 +2374,14 @@ function resolveNextEffect(tc: TurnContext) {
     }
 
     case 'BarrierDamage': {
+      maybeApplyCrit(tc, ev, caster, target, ev.intensity);
       if (target.barriers.length === 0) break;
       const barrier = target.barriers[target.barriers.length - 1];
       if (barrier.charges > ev.intensity) {
         barrier.charges -= ev.intensity;
         fireTriggers(tc, { event: 'DealingBarrierDamage', triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: ev.intensity });
         fireTriggers(tc, { event: 'TakingBarrierDamage', triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: ev.intensity });
-        recordStep(tc, 'effect', ev.priority, barrier.icon, `${barrier.name} on ${target.name} absorbed ${ev.intensity} damage (${barrier.charges} left).`, {
+        recordStep(tc, 'effect', ev.priority, barrier.icon, `${barrier.name} on ${target.name} absorbed ${ev.intensity} damage (${barrier.charges} left).${critTag(ev)}`, {
           casterId: ev.casterId,
           targetId: ev.targetId,
         });
@@ -2148,6 +2404,7 @@ function resolveNextEffect(tc: TurnContext) {
             priority: ev.priority,
             intensity: overflow,
             failed: false,
+            critTier: ev.critTier ?? 0,
             triggerChain: ev.triggerChain,
           };
           // Apply overflow directly as life damage if no more barriers
@@ -2158,13 +2415,13 @@ function resolveNextEffect(tc: TurnContext) {
             fireTriggers(tc, { event: 'TakingLifeDamage', triggeringEffect: overflowEv, casterId: ev.casterId, targetId: ev.targetId, intensity: overflow });
             target.status.Current_Life -= overflowEv.intensity;
             enqueueDeathIfLethal(tc, target, ev.casterId, ev.sourceName, ev.sourceIcon, ev.priority);
-            recordStep(tc, 'effect', ev.priority, ev.sourceIcon, `${barrier.name} shattered! ${overflowEv.intensity} overflow damage hit ${target.name}.`, {
+            recordStep(tc, 'effect', ev.priority, ev.sourceIcon, `${barrier.name} shattered! ${overflowEv.intensity} overflow damage hit ${target.name}.${critTag(ev)}`, {
               casterId: ev.casterId,
               targetId: ev.targetId,
             });
           }
         } else {
-          recordStep(tc, 'effect', ev.priority, barrier.icon, `${caster.name} broke ${target.name}'s ${barrier.name}!`, {
+          recordStep(tc, 'effect', ev.priority, barrier.icon, `${caster.name} broke ${target.name}'s ${barrier.name}!${critTag(ev)}`, {
             casterId: ev.casterId,
             targetId: ev.targetId,
           });
@@ -2174,7 +2431,8 @@ function resolveNextEffect(tc: TurnContext) {
     }
 
     case 'Heal': {
-      const healAmt = computeScaledForceAmount(ev.intensity, caster, target, fx.force, fx.secondaryForce);
+      const scaledHeal = computeScaledForceAmount(ev.intensity, caster, target, fx.force, fx.secondaryForce);
+      const { amount: healAmt } = maybeApplyCrit(tc, ev, caster, target, scaledHeal);
       ev.intensity = healAmt;
       fireTriggers(tc, { event: 'Healing', triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: ev.intensity });
       fireTriggers(tc, { event: 'BeingHealed', triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: ev.intensity });
@@ -2198,7 +2456,7 @@ function resolveNextEffect(tc: TurnContext) {
         'effect',
         ev.priority,
         ev.sourceIcon,
-        `[${ev.sourceName}] healed ${activeTarget.name} for ${gained} (${finalHeal} raw) HP.`,
+        `[${ev.sourceName}] healed ${activeTarget.name} for ${gained} (${finalHeal} raw) HP.${critTag(ev)}`,
         { casterId: ev.casterId, targetId: activeTarget.instanceId }
       );
       break;
@@ -2211,6 +2469,7 @@ function resolveNextEffect(tc: TurnContext) {
       const op = fx.operation ?? 'Add';
       const force = fx.force ?? 'Slashing';
       const mapKey = fx.type.toLowerCase() as 'bonus' | 'power' | 'resistance' | 'vulnerability';
+      const labelType = fx.type === 'Bonus' ? 'Potential' : fx.type;
       const reverseKey =
         fx.type === 'Power'
           ? 'vulnerability'
@@ -2255,7 +2514,7 @@ function resolveNextEffect(tc: TurnContext) {
         'effect',
         ev.priority,
         ev.sourceIcon,
-        `[${ev.sourceName}] ${op === 'Remove' ? 'lowered' : 'modified'} ${target.name}'s ${force} ${fx.type} (${op} ${ev.intensity}).`,
+        `[${ev.sourceName}] ${op === 'Remove' ? 'lowered' : 'modified'} ${target.name}'s ${force} ${labelType} (${op} ${ev.intensity}).${critTag(ev)}`,
         { casterId: ev.casterId, targetId: ev.targetId }
       );
       break;
@@ -2273,9 +2532,12 @@ function resolveNextEffect(tc: TurnContext) {
         'effect',
         ev.priority,
         ev.sourceIcon,
-        `[${ev.sourceName}] ${DENIAL_META[d1].verbPast} ${target.name} (${d1}, ${ev.intensity}t).`,
+        `[${ev.sourceName}] ${DENIAL_META[d1]?.verbPast ?? d1.toLowerCase()} ${target.name} (${d1}, ${ev.intensity}t).${critTag(ev)}`,
         { casterId: ev.casterId, targetId: ev.targetId }
       );
+      if (op === 'Add' || op === 'Replace') {
+        maybeInterruptActiveCast(tc, target, d1, ev.priority + 1);
+      }
       break;
     }
 
@@ -2291,7 +2553,7 @@ function resolveNextEffect(tc: TurnContext) {
         'effect',
         ev.priority,
         ev.sourceIcon,
-        `[${ev.sourceName}] granted ${p1} (${ev.intensity}t) to ${target.name}.`,
+        `[${ev.sourceName}] granted ${p1} (${ev.intensity}t) to ${target.name}.${critTag(ev)}`,
         { casterId: ev.casterId, targetId: ev.targetId }
       );
       break;
@@ -2301,22 +2563,37 @@ function resolveNextEffect(tc: TurnContext) {
       const op = fx.operation ?? 'Add';
       const s1 = fx.statusKey ?? 'Maximum_Life';
       const s2 = fx.secondaryStatusKey ?? s1;
-      applyStatusOp(target, caster, s1, s2, op, ev.intensity);
+      if (isWorldTarget) {
+        applyWorldStatusOp(tc.state, caster, s1, op, ev.intensity);
+        if (!ev.isFadingReversal) {
+          fireTriggers(tc, { event: 'Statusing', triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: ev.intensity });
+        }
+        recordStep(
+          tc,
+          'effect',
+          ev.priority,
+          ev.sourceIcon,
+          `[${ev.sourceName}] shifted World Turn Clock ${s1.replace('_', ' ')} (${op} ${ev.intensity}).${critTag(ev)}`,
+          { casterId: ev.casterId, targetId: ev.targetId }
+        );
+      } else {
+        applyStatusOp(target, caster, s1, s2, op, ev.intensity);
 
-      if (!ev.isFadingReversal) {
-        fireTriggers(tc, { event: 'Statusing', triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: ev.intensity });
-        fireTriggers(tc, { event: 'BeingStatused', triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: ev.intensity });
+        if (!ev.isFadingReversal) {
+          fireTriggers(tc, { event: 'Statusing', triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: ev.intensity });
+          fireTriggers(tc, { event: 'BeingStatused', triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: ev.intensity });
+        }
+        enqueueDeathIfLethal(tc, target, ev.casterId, ev.sourceName, ev.sourceIcon, ev.priority);
+        enqueueDeathIfLethal(tc, caster, ev.casterId, ev.sourceName, ev.sourceIcon, ev.priority);
+        recordStep(
+          tc,
+          'effect',
+          ev.priority,
+          ev.sourceIcon,
+          `[${ev.sourceName}] ${op === 'Remove' ? 'reduced' : 'modified'} ${target.name}'s ${s1.replace('_', ' ')} (${op} ${ev.intensity}).${critTag(ev)}`,
+          { casterId: ev.casterId, targetId: ev.targetId }
+        );
       }
-      enqueueDeathIfLethal(tc, target, ev.casterId, ev.sourceName, ev.sourceIcon, ev.priority);
-      enqueueDeathIfLethal(tc, caster, ev.casterId, ev.sourceName, ev.sourceIcon, ev.priority);
-      recordStep(
-        tc,
-        'effect',
-        ev.priority,
-        ev.sourceIcon,
-        `[${ev.sourceName}] ${op === 'Remove' ? 'reduced' : 'raised'} ${target.name}'s ${s1.replace('_', ' ')} (${op} ${ev.intensity}).`,
-        { casterId: ev.casterId, targetId: ev.targetId }
-      );
       break;
     }
 
@@ -2539,6 +2816,7 @@ function resolveNextEffect(tc: TurnContext) {
           Current_Life: minionDef.stats.currentLife,
           Minimum_Life: minionDef.stats.minimumLife,
           Speed: minionDef.stats.speed,
+          Momentum: target.status.Momentum ?? 0,
         };
         target.minionAction = structuredClone(minionDef.action);
         fireTriggers(tc, { event: 'Transforming', triggeringEffect: ev, casterId: ev.casterId, targetId: target.instanceId, intensity: 1 });
@@ -2654,7 +2932,7 @@ function createHeroCharacter(
   team: TeamSide
 ): BattleCharacter {
   const id = nextId(state, 'hero');
-  return {
+  const ch: BattleCharacter = {
     instanceId: id,
     kind: 'Hero',
     defId: def.id,
@@ -2672,6 +2950,7 @@ function createHeroCharacter(
       Current_Life: def.stats.currentLife,
       Minimum_Life: def.stats.minimumLife,
       Speed: def.stats.speed,
+      Momentum: 0,
     },
     bonus: emptyForceRecord(),
     power: emptyForceRecord(),
@@ -2679,6 +2958,7 @@ function createHeroCharacter(
     vulnerability: emptyForceRecord(),
     denial: emptyDenialRecord(),
     protection: emptyProtectionRecord(),
+    activeCast: null,
     buffs: [],
     barriers: [],
     items: [],
@@ -2691,6 +2971,8 @@ function createHeroCharacter(
       rSkillId: def.rSkillId,
     },
   };
+  applyInitialBaseForces(ch, def.baseForces);
+  return ch;
 }
 
 function checkWinner(state: BattleState): TeamSide | 'draw' | null {
@@ -2721,6 +3003,8 @@ export function createBattleState(
     turn: 0,
     nextSeq: 0,
     winner: null,
+    world: { speed: DEFAULT_BASE_SPEED, momentum: 0, threshold: ATB_THRESHOLD },
+    awaitingOrderForId: null,
     characters: {},
     livingIds: [],
     deadIds: [],
@@ -2833,6 +3117,447 @@ export function getHeroSkillForAct(hero: BattleCharacter, db: GameDatabase) {
   return db.skills.find((s) => s.id === skillId);
 }
 
+function executeWorldTurnTick(tc: TurnContext) {
+  const { state } = tc;
+  recordStep(tc, 'turn_start', 9999, './assets/images/Tittle.png', `--- World Turn ${state.turn} Tick ---`);
+  fireTriggers(tc, { event: 'ActionGenerating', intensity: 0 });
+  drainQueues(tc);
+
+  // Periodic Checking & Duration Decrement
+  let periodicIdx = 0;
+  const elementsToCheck = getAllActiveElements(state);
+  const fadingList: ActiveElementInstance[] = [];
+
+  for (const el of elementsToCheck) {
+    for (const pFx of el.periodicEffects) {
+      const targets =
+        el.category === 'Field'
+          ? state.livingIds.map((id) => state.characters[id]).filter((c) => c && c.alive)
+          : [state.characters[el.holderId]].filter((c) => c && c.alive);
+
+      for (const t of targets) {
+        tc.eventQueue.push({
+          instanceId: nextId(state, 'fx'),
+          sourceName: el.name,
+          sourceIcon: el.icon,
+          sourceDefId: el.defId,
+          sourceElementInstanceId: el.instanceId,
+          effect: pFx,
+          casterId: el.casterId,
+          targetId: t.instanceId,
+          priority: 2 + periodicIdx++,
+          intensity: pFx.intensity * el.charges,
+          failed: false,
+        });
+      }
+    }
+
+    if (!el.permanent && el.duration > 0) {
+      el.duration -= 1;
+      if (el.duration <= 0) {
+        fadingList.push(el);
+      }
+    }
+  }
+
+  drainQueues(tc);
+
+  for (const el of fadingList) {
+    fadeElement(tc, el, 1);
+  }
+  drainQueues(tc);
+
+  // Increment age and decrement Denials/Protections
+  for (const id of state.livingIds) {
+    const ch = state.characters[id];
+    if (!ch || !ch.alive) continue;
+    ch.age += 1;
+    for (const d of ALL_DENIALS) {
+      if (ch.denial[d] > 0) ch.denial[d] -= 1;
+    }
+    for (const p of ALL_PROTECTIONS) {
+      if (ch.protection[p] > 0) ch.protection[p] -= 1;
+    }
+  }
+
+  state.winner = checkWinner(state);
+  if (state.winner) {
+    const msg =
+      state.winner === 'draw'
+        ? 'Battle ended in a Draw!'
+        : state.winner === 'allies'
+        ? 'Victory! Your squad triumphed!'
+        : 'Defeat! The enemy squad prevailed.';
+    recordStep(tc, 'victory', 0, './assets/images/Tittle.png', msg);
+  } else {
+    state.turn += 1;
+    recordStep(tc, 'turn_end', 0, './assets/images/Tittle.png', `World Turn ${state.turn - 1} complete.`);
+  }
+}
+
+function startHeroOrMinionCast(
+  tc: TurnContext,
+  ch: BattleCharacter,
+  order: { aimId: string; act: 'Q' | 'W' | 'E' | 'R'; decision: number }
+) {
+  if (!ch.alive) return;
+  if (tc.state.characters[order.aimId]?.alive) {
+    ch.aimId = order.aimId;
+  }
+  ch.act = order.act;
+  ch.decision = order.decision;
+  const aim = tc.state.characters[ch.aimId]?.alive ? tc.state.characters[ch.aimId] : ch;
+
+  if (ch.kind === 'Minion' && ch.minionAction) {
+    const ct = getActionCastTime(ch.minionAction, tc.state, ch, aim, 0);
+    if (ct <= 0) {
+      tc.orderedActions.push(
+        ...buildActionQueueItems(tc.state, tc.rng, ch.minionAction, ch, aim, 0, ch.name, ch.defId, undefined, {
+          atbPriorityOverride: 9500,
+        })
+      );
+      ch.status.Momentum = Math.max(0, ch.status.Momentum - ATB_THRESHOLD);
+      drainQueues(tc);
+    } else {
+      ch.activeCast = {
+        skillId: ch.defId,
+        skillName: ch.minionAction.name || ch.name,
+        skillIcon: ch.icon,
+        act: 'Q',
+        aimId: aim.instanceId,
+        decision: 0,
+        elapsed: 0,
+        totalCastTime: ct,
+        actions: [
+          {
+            id: ch.minionAction.id,
+            name: ch.minionAction.name,
+            castTime: ct,
+            fired: false,
+            actionDef: structuredClone(ch.minionAction),
+          },
+        ],
+      };
+      recordStep(tc, 'cast_start', 50, ch.icon, `${ch.name} began casting [${ch.activeCast.skillName}] (${ct} cast).`, {
+        casterId: ch.instanceId,
+        targetId: aim.instanceId,
+      });
+    }
+    return;
+  }
+
+  const skill = getHeroSkillForAct(ch, tc.db);
+  if (!skill) {
+    ch.status.Momentum = Math.max(0, ch.status.Momentum - ATB_THRESHOLD);
+    return;
+  }
+  const resolvedDec = resolveRuntimeDecisionChoices(tc.state, ch, aim, skill, tc.db);
+  const decision = clampDecisionForSkill(ch.decision, resolvedDec);
+  ch.decision = decision;
+
+  const matchingActs = skill.actions.filter(
+    (actDef) =>
+      actDef.decisionBound === 0 ||
+      decision === 0 ||
+      (actDef.decisionBound > 0 ? actDef.decisionBound === decision : decision > -actDef.decisionBound)
+  );
+
+  const immediateActs: ActionDefinition[] = [];
+  const timedActs: Array<{ id: string; name: string; castTime: number; fired: boolean; actionDef: ActionDefinition }> = [];
+
+  for (const actDef of matchingActs) {
+    const ct = getActionCastTime(actDef, tc.state, ch, aim, decision);
+    if (ct <= 0) {
+      immediateActs.push(actDef);
+    } else {
+      timedActs.push({
+        id: actDef.id,
+        name: actDef.name || skill.name,
+        castTime: ct,
+        fired: false,
+        actionDef: structuredClone(actDef),
+      });
+    }
+  }
+
+  for (const actDef of immediateActs) {
+    tc.orderedActions.push(
+      ...buildActionQueueItems(tc.state, tc.rng, actDef, ch, aim, decision, skill.name, skill.id, ch.act, {
+        atbPriorityOverride: 9500,
+      })
+    );
+  }
+  if (immediateActs.length > 0) {
+    drainQueues(tc);
+  }
+
+  if (timedActs.length === 0) {
+    ch.activeCast = null;
+    ch.status.Momentum = Math.max(0, ch.status.Momentum - ATB_THRESHOLD);
+    return;
+  }
+
+  timedActs.sort((a, b) => a.castTime - b.castTime);
+  const totalCastTime = Math.max(...timedActs.map((a) => a.castTime));
+  ch.activeCast = {
+    skillId: skill.id,
+    skillName: skill.name,
+    skillIcon: skill.icon,
+    act: ch.act,
+    aimId: aim.instanceId,
+    decision,
+    elapsed: 0,
+    totalCastTime,
+    actions: timedActs,
+  };
+  recordStep(
+    tc,
+    'cast_start',
+    50,
+    skill.icon,
+    `${ch.name} began casting [${skill.name}] (${totalCastTime} cast).`,
+    { casterId: ch.instanceId, targetId: aim.instanceId }
+  );
+}
+
+function advanceAtbLoop(
+  tc: TurnContext,
+  opts?: { stopForAlliesOnly?: boolean; stopForAllHeroes?: boolean; maxIterations?: number }
+) {
+  const { state, db, rng } = tc;
+  const maxIter = opts?.maxIterations ?? 80;
+  const EPS = 1e-6;
+  state.awaitingOrderForId = null;
+
+  for (let iter = 0; iter < maxIter; iter++) {
+    state.winner = checkWinner(state);
+    if (state.winner) break;
+
+    state.livingIds = syncSortIds(state, state.livingIds);
+    const livingChars = state.livingIds.map((id) => state.characters[id]).filter((c) => c && c.alive);
+    if (livingChars.length === 0) break;
+
+    // 1. Check for already-due events (dt <= EPS)
+    // 1a. Active casts whose next action or completion is already reached
+    const readyCastActionChars = livingChars
+      .filter((c) => c.activeCast && c.activeCast.actions.some((a) => !a.fired && c.activeCast!.elapsed >= a.castTime - EPS))
+      .sort((a, b) => b.status.Speed - a.status.Speed);
+    if (readyCastActionChars.length > 0) {
+      for (const caster of readyCastActionChars) {
+        if (!caster.alive || !caster.activeCast) continue;
+        const aim = state.characters[caster.activeCast.aimId]?.alive ? state.characters[caster.activeCast.aimId] : caster;
+        for (const stepAct of caster.activeCast.actions) {
+          if (!stepAct.fired && caster.activeCast.elapsed >= stepAct.castTime - EPS) {
+            stepAct.fired = true;
+            tc.orderedActions.push(
+              ...buildActionQueueItems(
+                state,
+                rng,
+                stepAct.actionDef,
+                caster,
+                aim,
+                caster.activeCast.decision,
+                caster.activeCast.skillName,
+                caster.activeCast.skillId,
+                caster.activeCast.act,
+                { atbPriorityOverride: 9000 + effectiveAtbSpeed(caster.status.Speed) }
+              )
+            );
+          }
+        }
+        drainQueues(tc);
+        if (caster.alive && caster.activeCast && caster.activeCast.elapsed >= caster.activeCast.totalCastTime - EPS && caster.activeCast.actions.every((a) => a.fired)) {
+          caster.activeCast = null;
+          caster.status.Momentum = 0;
+        }
+      }
+      state.winner = checkWinner(state);
+      if (state.winner) break;
+      continue;
+    }
+
+    // 1b. World Turn Clock already >= threshold
+    if (state.world.momentum >= state.world.threshold - EPS) {
+      state.world.momentum = Math.max(0, state.world.momentum - state.world.threshold);
+      executeWorldTurnTick(tc);
+      if (state.winner) break;
+      continue;
+    }
+
+    // 1c. Any character without activeCast whose Momentum >= 1000
+    const readyChars = livingChars
+      .filter((c) => !c.activeCast && c.status.Momentum >= ATB_THRESHOLD - EPS)
+      .sort((a, b) => b.status.Momentum - a.status.Momentum || b.status.Speed - a.status.Speed);
+    if (readyChars.length > 0) {
+      const nextReady = readyChars[0];
+      const stopHuman =
+        nextReady.kind === 'Hero' &&
+        (opts?.stopForAllHeroes || ((opts?.stopForAlliesOnly ?? true) && nextReady.team === 'allies'));
+      if (stopHuman) {
+        state.awaitingOrderForId = nextReady.instanceId;
+        break;
+      }
+      const aiOrder = generateAiOrderForCharacter(state, nextReady, db);
+      if (aiOrder) {
+        startHeroOrMinionCast(tc, nextReady, aiOrder);
+      } else {
+        nextReady.status.Momentum = 0;
+      }
+      continue;
+    }
+
+    // 2. Compute exact time delta to the next earliest event
+    let minDt = (state.world.threshold - state.world.momentum) / Math.max(1, state.world.speed);
+    for (const c of livingChars) {
+      const spd = effectiveAtbSpeed(c.status.Speed);
+      if (c.activeCast) {
+        const nextPending = c.activeCast.actions.find((a) => !a.fired);
+        const targetPos = nextPending ? nextPending.castTime : c.activeCast.totalCastTime;
+        const dtCast = Math.max(0, (targetPos - c.activeCast.elapsed) / spd);
+        if (dtCast < minDt) minDt = dtCast;
+      } else {
+        const dtReady = Math.max(0, (ATB_THRESHOLD - c.status.Momentum) / spd);
+        if (dtReady < minDt) minDt = dtReady;
+      }
+    }
+
+    if (!Number.isFinite(minDt) || minDt <= 0) minDt = 0;
+
+    // Advance World Clock & every living character proportionally
+    state.world.momentum = Math.round((state.world.momentum + Math.max(1, state.world.speed) * minDt) * 1000) / 1000;
+    for (const c of livingChars) {
+      const spd = effectiveAtbSpeed(c.status.Speed);
+      if (c.activeCast) {
+        c.activeCast.elapsed = Math.round((c.activeCast.elapsed + spd * minDt) * 1000) / 1000;
+      } else {
+        c.status.Momentum = Math.round((c.status.Momentum + spd * minDt) * 1000) / 1000;
+      }
+    }
+  }
+}
+
+export function advanceAtbUntilNextHumanTurn(
+  prevState: BattleState,
+  db: GameDatabase,
+  opts?: { stopForAlliesOnly?: boolean; stopForAllHeroes?: boolean }
+): { state: BattleState; steps: BattleStep[] } {
+  if (prevState.winner) return { state: prevState, steps: [] };
+  const state = cloneState(prevState);
+  const rng = createRng(state.rngState);
+  const tc: TurnContext = {
+    state,
+    db,
+    rng,
+    orderedActions: [],
+    eventQueue: [],
+    steps: [],
+    eventsProcessed: 0,
+    activeTriggerStack: [],
+  };
+  advanceAtbLoop(tc, opts);
+  state.rngState = rng.state;
+  state.winner = checkWinner(state);
+  return { state, steps: tc.steps };
+}
+
+export function submitActionOrder(
+  prevState: BattleState,
+  order: PlayerOrder,
+  db: GameDatabase,
+  opts?: { stopForAlliesOnly?: boolean; stopForAllHeroes?: boolean }
+): { state: BattleState; steps: BattleStep[] } {
+  if (prevState.winner) return { state: prevState, steps: [] };
+  const state = cloneState(prevState);
+  const rng = createRng(state.rngState);
+  const tc: TurnContext = {
+    state,
+    db,
+    rng,
+    orderedActions: [],
+    eventQueue: [],
+    steps: [],
+    eventsProcessed: 0,
+    activeTriggerStack: [],
+  };
+
+  const actor = state.characters[order.characterInstanceId];
+  if (actor && actor.alive && !actor.activeCast) {
+    startHeroOrMinionCast(tc, actor, order);
+  }
+  advanceAtbLoop(tc, opts);
+  state.rngState = rng.state;
+  state.winner = checkWinner(state);
+  return { state, steps: tc.steps };
+}
+
+export interface AtbTimelineEntry {
+  id: string;
+  kind: 'world' | 'cast' | 'turn';
+  name: string;
+  icon?: string;
+  team?: TeamSide;
+  act?: 'Q' | 'W' | 'E' | 'R';
+  eta: number;
+}
+
+export function previewAtbTimeline(state: BattleState, maxEvents: number = 8): AtbTimelineEntry[] {
+  const entries: AtbTimelineEntry[] = [];
+  const living = state.livingIds.map((id) => state.characters[id]).filter((c) => c && c.alive);
+  if (living.length === 0) return entries;
+
+  const worldSpd = Math.max(1, state.world.speed);
+  const firstWorldEta = Math.max(0, (state.world.threshold - state.world.momentum) / worldSpd);
+  const worldPeriod = state.world.threshold / worldSpd;
+  for (let k = 0; k < 3; k++) {
+    entries.push({
+      id: `world_tick_${k}`,
+      kind: 'world',
+      name: `World Turn ${state.turn + k} Tick`,
+      icon: './assets/images/Tittle.png',
+      eta: Number((firstWorldEta + k * worldPeriod).toFixed(2)),
+    });
+  }
+
+  for (const c of living) {
+    const spd = effectiveAtbSpeed(c.status.Speed);
+    let cursor = 0;
+    if (c.activeCast) {
+      const rem = Math.max(0, c.activeCast.totalCastTime - c.activeCast.elapsed) / spd;
+      entries.push({
+        id: `${c.instanceId}_cast`,
+        kind: 'cast',
+        name: `${c.name} [${c.activeCast.skillName}]`,
+        icon: c.activeCast.skillIcon || c.icon,
+        team: c.team,
+        act: c.activeCast.act,
+        eta: Number(rem.toFixed(2)),
+      });
+      cursor = rem + ATB_THRESHOLD / spd;
+    } else {
+      cursor = Math.max(0, (ATB_THRESHOLD - c.status.Momentum) / spd);
+    }
+    const turnPeriod = ATB_THRESHOLD / spd;
+    for (let k = 0; k < 2; k++) {
+      entries.push({
+        id: `${c.instanceId}_t_${k}`,
+        kind: 'turn',
+        name: c.name,
+        icon: c.icon,
+        team: c.team,
+        eta: Number((cursor + k * turnPeriod).toFixed(2)),
+      });
+    }
+  }
+
+  entries.sort((a, b) => a.eta - b.eta || (a.kind === 'cast' ? -1 : 1));
+  return entries.slice(0, maxEvents);
+}
+
+/**
+ * Synchronous 1-World-Turn batch driver (backwards-compatible with round-by-round tests).
+ * Resolves all ordered actors in ATB arrival + Cast Time completion order, then executes
+ * the World Turn Periodic/Duration tick.
+ */
 export function submitTurn(
   prevState: BattleState,
   orders: PlayerOrder[],
@@ -2871,12 +3596,14 @@ export function submitTurn(
   // 1. Fire ActionGenerating triggers
   fireTriggers(tc, { event: 'ActionGenerating', intensity: 0 });
 
-  // 2. Build orders from all living characters
+  // 2. Build orders from all living characters sorted by ATB Speed + Casting Time completion
   state.livingIds = syncSortIds(state, state.livingIds);
   for (const id of state.livingIds) {
     const ch = state.characters[id];
     if (!ch || !ch.alive) continue;
     const aim = state.characters[ch.aimId]?.alive ? state.characters[ch.aimId] : ch;
+    const spd = effectiveAtbSpeed(ch.status.Speed);
+    const readyGap = Math.max(0, ATB_THRESHOLD - ch.status.Momentum);
 
     if (ch.kind === 'Hero') {
       const skill = getHeroSkillForAct(ch, db);
@@ -2892,15 +3619,25 @@ export function submitTurn(
               ? actDef.decisionBound === decision
               : decision > -actDef.decisionBound);
           if (matchesActDecision) {
+            const ct = getActionCastTime(actDef, state, ch, aim, decision);
+            const completionTime = (readyGap + ct) / spd;
+            const atbPrio = Math.floor(10000 - completionTime * 100 + rng.rangeFloat(0, 3));
             tc.orderedActions.push(
-              ...buildActionQueueItems(state, rng, actDef, ch, aim, decision, skill.name, skill.id, ch.act)
+              ...buildActionQueueItems(state, rng, actDef, ch, aim, decision, skill.name, skill.id, ch.act, {
+                atbPriorityOverride: atbPrio,
+              })
             );
           }
         }
       }
     } else if (ch.kind === 'Minion' && ch.minionAction) {
+      const ct = getActionCastTime(ch.minionAction, state, ch, aim, 0);
+      const completionTime = (readyGap + ct) / spd;
+      const atbPrio = Math.floor(10000 - completionTime * 100 + rng.rangeFloat(0, 3));
       tc.orderedActions.push(
-        ...buildActionQueueItems(state, rng, ch.minionAction, ch, aim, 0, ch.name, ch.defId)
+        ...buildActionQueueItems(state, rng, ch.minionAction, ch, aim, 0, ch.name, ch.defId, undefined, {
+          atbPriorityOverride: atbPrio,
+        })
       );
     }
   }

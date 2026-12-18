@@ -38,6 +38,7 @@ const DUMMY_RANK_STATE: BattleState = {
   turn: 1,
   nextSeq: 0,
   winner: null,
+  world: { speed: 100, momentum: 0, threshold: 1000 },
   characters: {},
   livingIds: [],
   deadIds: [],
@@ -143,6 +144,15 @@ export function bakeRankIntoEffect(fx: EffectDefinition, rank: number): EffectDe
 
 export function bakeRankIntoAction(act: ActionDefinition, rank: number): ActionDefinition {
   const next = structuredClone(act);
+  if (next.castTimeFormula) {
+    const baked = bakeRankIntoFormula(next.castTimeFormula, rank);
+    if (baked?.mode === 'flat') {
+      next.castTime = Math.max(0, baked.value);
+      delete next.castTimeFormula;
+    } else if (baked) {
+      next.castTimeFormula = baked;
+    }
+  }
   if (next.priorityFormula) {
     const baked = bakeRankIntoFormula(next.priorityFormula, rank);
     if (baked?.mode === 'flat') {
@@ -668,6 +678,7 @@ function rewriteElementIdsInEffect(fx: EffectDefinition, idMap: Map<string, stri
 }
 
 function rewriteElementIdsInAction(act: ActionDefinition, idMap: Map<string, string>): void {
+  rewriteElementIdsInFormula(act.castTimeFormula, idMap);
   rewriteElementIdsInFormula(act.priorityFormula, idMap);
   for (const fx of act.effects) rewriteElementIdsInEffect(fx, idMap);
 }
@@ -1012,6 +1023,25 @@ export function applyTalentPatchesToKit(
           const actions = resolveActionsList(patch.targetType, patch.targetSkillId);
           const act = actions?.find((a) => a.id === patch.targetActionId) ?? actions?.[0];
           if (!act) break;
+          if (patch.castTimeFormula) {
+            const baked = bakeRankIntoFormula(patch.castTimeFormula, rank);
+            if (baked?.mode === 'flat') {
+              act.castTime = Math.max(0, baked.value);
+              delete act.castTimeFormula;
+            } else if (baked) {
+              act.castTimeFormula = baked;
+            }
+          } else if (patch.castTimeDeltaExpr) {
+            const baseCt = typeof act.castTime === 'number' ? act.castTime : 500;
+            const res = addDeltaToFormulaOrNumber(
+              baseCt,
+              act.castTimeFormula,
+              patch.castTimeDeltaExpr,
+              rank
+            );
+            act.castTime = Math.max(0, res.num);
+            act.castTimeFormula = res.formula;
+          }
           if (patch.priorityFormula) {
             const baked = bakeRankIntoFormula(patch.priorityFormula, rank);
             if (baked?.mode === 'flat') {
@@ -1188,6 +1218,17 @@ export function applyTalentPatchesToKit(
           const filter = patch.effectFilter ?? 'all';
           for (const actions of slotActionLists) {
             for (const act of actions) {
+              if (patch.castTimeDeltaExpr?.trim()) {
+                const baseCt = typeof act.castTime === 'number' ? act.castTime : 500;
+                const ctRes = addDeltaToFormulaOrNumber(
+                  baseCt,
+                  act.castTimeFormula,
+                  patch.castTimeDeltaExpr,
+                  rank
+                );
+                act.castTime = Math.max(0, ctRes.num);
+                act.castTimeFormula = ctRes.formula;
+              }
               if (patch.priorityDeltaExpr?.trim()) {
                 const pr = addDeltaToFormulaOrNumber(
                   act.priority,
@@ -1283,6 +1324,7 @@ export function applyTalentPatchesToKit(
           if (extraCasts <= 0) break;
           const slotActionLists = resolveCompiledSlotActions(patch.targetSlot);
           const prioStep = patch.priorityOffset ?? -1;
+          const ctStep = patch.castTimeOffset ?? 0;
           for (const actions of slotActionLists) {
             const originals = actions.filter(
               (a) => !patch.actionClassFilter || a.actionClass === patch.actionClassFilter
@@ -1291,6 +1333,16 @@ export function applyTalentPatchesToKit(
               for (const orig of originals) {
                 const echoed = structuredClone(orig);
                 echoed.id = `${orig.id}__echo_${patch.id}_${c}`;
+                if (ctStep !== 0 && typeof orig.castTime === 'number') {
+                  const ctRes = addDeltaToFormulaOrNumber(
+                    orig.castTime,
+                    echoed.castTimeFormula,
+                    String(ctStep * c),
+                    rank
+                  );
+                  echoed.castTime = Math.max(0, ctRes.num);
+                  echoed.castTimeFormula = ctRes.formula;
+                }
                 const pr = addDeltaToFormulaOrNumber(
                   echoed.priority,
                   echoed.priorityFormula,
@@ -1439,6 +1491,12 @@ export function describeTalentPatch(patch: TalentPatch, db: GameDatabase, rank =
       const targetName =
         patch.targetType === 'trait' ? 'Trait' : `[${lookupTargetSkillName(db, patch.targetSkillId)}]`;
       const parts: string[] = [];
+      if (patch.castTimeFormula) {
+        parts.push('set custom cast time');
+      } else if (patch.castTimeDeltaExpr) {
+        const d = evaluateRankExpr(patch.castTimeDeltaExpr, rank);
+        parts.push(`${d >= 0 ? '+' : ''}${d} Cast Time`);
+      }
       if (patch.priorityFormula) {
         parts.push('set custom priority');
       } else if (patch.priorityDeltaExpr) {
@@ -1557,6 +1615,10 @@ export function describeTalentPatch(patch: TalentPatch, db: GameDatabase, rank =
       if (patch.durationDeltaExpr?.trim()) {
         const d = evaluateRankExpr(patch.durationDeltaExpr, rank);
         parts.push(`${d >= 0 ? '+' : ''}${d}t duration`);
+      }
+      if (patch.castTimeDeltaExpr?.trim()) {
+        const d = evaluateRankExpr(patch.castTimeDeltaExpr, rank);
+        parts.push(`${d >= 0 ? '+' : ''}${d} Cast Time`);
       }
       if (patch.priorityDeltaExpr?.trim()) {
         const d = evaluateRankExpr(patch.priorityDeltaExpr, rank);

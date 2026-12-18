@@ -26,6 +26,7 @@ import { RichEntityText } from '../common/RichEntityText';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { SkillMechanicsView } from '../common/SkillMechanicsView';
 import { BalanceMeter } from './BalanceMeter';
+import { BaseForcesEditor } from './BaseForcesEditor';
 import { QuickNumberInput } from './QuickNumberInput';
 
 interface HeroEditorProps {
@@ -214,13 +215,19 @@ export function HeroEditor({
             onChange={(v) => onChange({ ...hero, stats: { ...hero.stats, minimumLife: v } })}
           />
           <QuickNumberInput
-            label="Base Speed"
-            tooltip="Multiplies every Action's priority by (Speed + 10). 0 is standard baseline."
+            label="Base Speed (ATB)"
+            tooltip="Speed fills your 0→1000 Momentum bar and advances active Cast Bars. 100 is standard baseline (= World Clock)."
             value={hero.stats.speed}
             presets={presets.heroSpeed}
             onChange={(v) => onChange({ ...hero, stats: { ...hero.stats, speed: v } })}
           />
         </div>
+
+        <BaseForcesEditor
+          value={hero.baseForces}
+          onChange={(next) => onChange({ ...hero, baseForces: next })}
+          title="Innate Hero Force Affinities"
+        />
 
         <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-slate-800/70 pt-3">
           <label className="flex items-center gap-2 text-xs text-slate-300">

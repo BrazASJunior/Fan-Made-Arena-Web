@@ -215,51 +215,53 @@ export function ActionCardEditor({
 
       {/* Execution & Targeting Settings */}
       <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {action.priorityFormula ? (
+        {action.castTimeFormula ? (
           <div className="space-y-1.5 sm:col-span-2 lg:col-span-4">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-semibold text-fuchsia-300">
-                Formula-Driven Base Priority
+                Formula-Driven Casting Time (ATB)
               </span>
               <button
                 type="button"
-                onClick={() => onChange({ ...action, priorityFormula: undefined })}
+                onClick={() => onChange({ ...action, castTimeFormula: undefined })}
                 className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] text-slate-300 hover:bg-slate-800"
               >
-                Switch to Flat Number
+                Switch to Flat Cast Time
               </button>
             </div>
             <ValueFormulaEditor
-              value={action.priorityFormula}
+              value={action.castTimeFormula}
               db={db}
-              label="Base Priority Formula"
-              onChange={(f) => onChange({ ...action, priorityFormula: f })}
+              label="Casting Time Formula"
+              onChange={(f) => onChange({ ...action, castTimeFormula: f })}
             />
           </div>
         ) : (
           <div className="space-y-1">
             <QuickNumberInput
-              label="Base Priority (Speed)"
-              tooltip="Determines turn order: Final Priority = floor(Base Priority × (Character Speed + 10) × 0.9–1.1). Tier anchors & adverbs come from the Balancing Center."
-              value={action.priority}
+              label="Casting Time (ATB)"
+              tooltip="ATB Cast Bar duration after a Hero's Momentum reaches 1000 (0 = Instant, 250 = Quick, 500 = Normal, 1000 = Heavy, 2000 = Massive). Fills at Character Speed."
+              value={action.castTime ?? 500}
               presets={presets.priority}
-              onChange={(nextVal) => onChange({ ...action, priority: nextVal })}
+              onChange={(nextVal) =>
+                onChange({ ...action, castTime: Math.max(0, nextVal), priority: nextVal <= 0 ? 500 : nextVal <= 250 ? 200 : nextVal <= 500 ? 100 : nextVal <= 1000 ? 50 : 10 })
+              }
             />
             <button
               type="button"
               onClick={() =>
                 onChange({
                   ...action,
-                  priorityFormula: {
+                  castTimeFormula: {
                     mode: 'expr',
-                    expression: `${action.priority || 100} + decision * 25`,
+                    expression: `${action.castTime ?? 500} - decision * 50`,
                   },
                 })
               }
               className="w-full rounded-lg border border-fuchsia-500/35 bg-fuchsia-500/10 px-2 py-1 text-[10px] font-semibold text-fuchsia-300 hover:bg-fuchsia-500/20"
-              title="Use a Math Formula for Base Priority (e.g. 100 + decision * 50)"
+              title="Use a Math Formula for Casting Time (e.g. 500 - decision * 50)"
             >
-              fx Priority Formula
+              fx Cast Time Formula
             </button>
           </div>
         )}

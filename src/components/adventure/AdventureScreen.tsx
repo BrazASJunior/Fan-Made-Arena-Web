@@ -579,7 +579,7 @@ export function AdventureScreen({
                       </div>
 
                       <p className="rounded-xl border border-slate-800 bg-slate-900/75 p-2.5 text-xs leading-relaxed text-slate-300">
-                        HP {h?.stats.maximumLife ?? 100} · SPD {h?.stats.speed ?? 0} ·{' '}
+                        HP {h?.stats.maximumLife ?? 100} · SPD {h?.stats.speed ?? 100} ·{' '}
                         {getHeroMaxItemSlots(h)} Gear Slots. {h?.text}
                       </p>
                     </div>

@@ -62,6 +62,16 @@ export function prettifyFormulaExpr(expr: string, db?: GameDatabase): string {
   });
 }
 
+function resolveActionCastTimeLocal(action: ActionDefinition): number {
+  if (typeof action.castTime === 'number') return Math.max(0, action.castTime);
+  const p = action.priority ?? 100;
+  if (p >= 500) return 0;
+  if (p >= 200) return 250;
+  if (p >= 100) return 500;
+  if (p >= 50) return 1000;
+  return Math.max(0, Math.round(2500 - p * 5));
+}
+
 function capitalizeFirst(s: string): string {
   if (!s) return s;
   return s.charAt(0).toUpperCase() + s.slice(1);
@@ -144,6 +154,8 @@ export function formatTargetPhrase(target: TargetResolver | 'Holder'): string {
       return 'the triggering target';
     case 'StoredTarget':
       return 'the stored target';
+    case 'World':
+      return 'the World Turn Clock';
   }
 }
 
@@ -462,9 +474,31 @@ export function describeEffect(
       core = `${op.toLowerCase()} ${fx.protection ?? 'Dodge'} (${amount}t) ${prep} ${targetPhrase}${forEachSuffix}`;
       break;
     }
-    case 'Bonus':
+    case 'Bonus': {
+      const numVal = typeof amount === 'number' ? amount : Number(amount);
+      const isNum = Number.isFinite(numVal);
+      const hint =
+        fx.force === 'Critical' && isNum
+          ? ` (${numVal >= 0 ? '+' : ''}${numVal}% crit chance)`
+          : isNum
+          ? ` (${numVal >= 0 ? '+' : ''}${(numVal * 0.1).toFixed(1)} flat)`
+          : '';
+      core = `${(fx.operation ?? 'Add').toLowerCase()} ${amount} ${forceStr} Potential${hint} on ${targetPhrase}${forEachSuffix}`;
+      break;
+    }
+    case 'Resistance': {
+      const numVal = typeof amount === 'number' ? amount : Number(amount);
+      const isNum = Number.isFinite(numVal);
+      const hint =
+        fx.force === 'Critical' && isNum
+          ? ` (${numVal >= 0 ? '-' : '+'}${Math.abs(numVal)}% crit chance)`
+          : isNum
+          ? ` (${numVal >= 0 ? '-' : '+'}${Math.abs(numVal * 0.1).toFixed(1)} flat)`
+          : '';
+      core = `${(fx.operation ?? 'Add').toLowerCase()} ${amount} ${forceStr} Resistance${hint} on ${targetPhrase}${forEachSuffix}`;
+      break;
+    }
     case 'Power':
-    case 'Resistance':
     case 'Vulnerability':
       core = `${(fx.operation ?? 'Add').toLowerCase()} ${amount} ${forceStr} ${fx.type} on ${targetPhrase}${forEachSuffix}`;
       break;
@@ -877,7 +911,7 @@ export function describeActionFluid(
 
   const adverb =
     options?.includePriorityAdverb === true
-      ? getPriorityAdverb(action.priority, db)
+      ? getPriorityAdverb(resolveActionCastTimeLocal(action), db)
       : '';
 
   const sentence = adverb ? `${adverb} ${lowercaseFirst(combined)}` : capitalizeFirst(combined);
@@ -993,6 +1027,7 @@ export function buildSkillDescriptionModel(
   }
 
   const first = actions[0];
+  const firstCastTime = resolveActionCastTimeLocal(first);
   const allSameClass = actions.every(
     (a) =>
       a.actionType === first.actionType &&
@@ -1008,9 +1043,9 @@ export function buildSkillDescriptionModel(
       }
     : undefined;
 
-  const allSamePriority = actions.every((a) => a.priority === first.priority);
+  const allSamePriority = actions.every((a) => resolveActionCastTimeLocal(a) === firstCastTime);
   const sharedPriority = allSamePriority
-    ? { priority: first.priority, adverb: getPriorityAdverb(first.priority, db) }
+    ? { priority: firstCastTime, adverb: getPriorityAdverb(firstCastTime, db) }
     : undefined;
 
   const describedActions: DescribedActionNode[] = actions.map((act) => {
@@ -1051,11 +1086,12 @@ export function buildSkillDescriptionModel(
         ? `Choice > ${-act.decisionBound}`
         : undefined;
 
+    const actCt = resolveActionCastTimeLocal(act);
     return {
       action: act,
       classificationLabel: `${act.actionType} · ${act.actionStyle} · ${act.actionClass}`,
-      priority: act.priority,
-      adverb: getPriorityAdverb(act.priority, db),
+      priority: actCt,
+      adverb: getPriorityAdverb(actCt, db),
       decisionLabel,
       fluidSummary: describeActionFluid(act, db, {
         skillContext: isSkill ? (item as SkillDef) : undefined,

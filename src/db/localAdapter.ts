@@ -42,17 +42,67 @@ export function saveDbConfig(config: DbConfig): void {
   }
 }
 
+function migrateV1ToV2(db: GameDatabase): GameDatabase {
+  if ((db.version ?? 1) >= 2) return db;
+  const seed = createSeedDatabase();
+  const seedHeroesById = new Map(seed.heroes.map((h) => [h.id, h]));
+  const seedMinionsById = new Map(seed.minions.map((m) => [m.id, m]));
+  const seedTalentsById = new Map((seed.talents ?? []).map((t) => [t.id, t]));
+
+  const heroes = db.heroes.map((h) => {
+    const sh = seedHeroesById.get(h.id);
+    if (sh) {
+      return {
+        ...h,
+        stats: { ...h.stats, speed: sh.stats.speed },
+        baseForces: h.baseForces ?? sh.baseForces,
+      };
+    }
+    const oldSpd = h.stats.speed;
+    return {
+      ...h,
+      stats: { ...h.stats, speed: Math.abs(oldSpd) <= 20 ? 100 + oldSpd * 10 : oldSpd },
+    };
+  });
+
+  const minions = db.minions.map((m) => {
+    const sm = seedMinionsById.get(m.id);
+    return {
+      ...m,
+      stats: { ...m.stats, speed: sm ? sm.stats.speed : Math.abs(m.stats.speed) <= 20 ? 90 + m.stats.speed * 10 : m.stats.speed },
+      action: { ...m.action, castTime: m.action.castTime ?? 500 },
+    };
+  });
+
+  const talents = (Array.isArray(db.talents) ? db.talents : seed.talents ?? []).map(
+    (t) => seedTalentsById.get(t.id) ?? t
+  );
+
+  return {
+    ...db,
+    version: 2,
+    balanceConfig: normalizeBalanceConfig(db.balanceConfig),
+    heroes,
+    minions,
+    talents,
+  };
+}
+
 export function readLocalDatabase(): GameDatabase {
   try {
     const raw = localStorage.getItem(DB_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as GameDatabase;
       if (parsed && Array.isArray(parsed.heroes) && parsed.heroes.length > 0) {
-        return {
+        const migrated = migrateV1ToV2({
           ...parsed,
           talents: Array.isArray(parsed.talents) ? parsed.talents : createSeedDatabase().talents,
           balanceConfig: normalizeBalanceConfig(parsed.balanceConfig),
-        };
+        });
+        if ((parsed.version ?? 1) < 2) {
+          writeLocalDatabase(migrated);
+        }
+        return migrated;
       }
     }
   } catch {

@@ -88,7 +88,7 @@ describe('Item Overhaul (Equippable Gear, Slots, Swapping & Per-Battle Recharge)
     expect(heroChar.items.length).toBe(2);
     expect(heroChar.items.every((it) => it.equipped)).toBe(true);
     expect(heroChar.status.Maximum_Life).toBe(110);
-    expect(heroChar.status.Speed).toBe(5);
+    expect(heroChar.status.Speed).toBe(120);
     expect(heroChar.power.Slashing).toBe(15);
     expect(heroChar.vulnerability.Slashing).toBe(5);
   });

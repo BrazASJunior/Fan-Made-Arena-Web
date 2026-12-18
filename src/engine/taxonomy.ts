@@ -10,6 +10,8 @@ import type {
   Force,
   GroupForce,
   Protection,
+  SpecialForce,
+  StatForceKey,
   StatusKey,
   TargetResolver,
   TriggerEvent,
@@ -42,11 +44,15 @@ export const GROUP_FORCES: GroupForce[] = [
   'All',
 ];
 
-export const ALL_FORCES: Force[] = [...ATOMIC_FORCES, ...GROUP_FORCES];
+export const SPECIAL_FORCES: SpecialForce[] = ['Critical'];
+
+export const STAT_FORCE_KEYS: StatForceKey[] = [...ATOMIC_FORCES, ...SPECIAL_FORCES];
+
+export const ALL_FORCES: Force[] = [...ATOMIC_FORCES, ...GROUP_FORCES, ...SPECIAL_FORCES];
 
 export const FORCE_META: Record<
   Force,
-  { group: GroupForce | 'All'; color: string; bg: string; description: string }
+  { group: GroupForce | 'All' | 'Special'; color: string; bg: string; description: string }
 > = {
   Slashing: { group: 'Physical', color: '#f87171', bg: 'bg-red-500/15', description: 'Bladed & cutting strikes' },
   Piercing: { group: 'Physical', color: '#fb923c', bg: 'bg-orange-500/15', description: 'Puncturing & precision strikes' },
@@ -68,10 +74,17 @@ export const FORCE_META: Record<
   Elemental: { group: 'All', color: '#fb923c', bg: 'bg-orange-500/15', description: 'All Elemental: Fire, Nature, Frost, Lightning' },
   Mystical: { group: 'All', color: '#c084fc', bg: 'bg-purple-500/15', description: 'All Mystical: Shadow, Holy, Arcane, Soul' },
   Sensory: { group: 'All', color: '#2dd4bf', bg: 'bg-teal-500/15', description: 'All Sensory: Organic, Mental, Chemical, Sound' },
-  All: { group: 'All', color: '#f1f5f9', bg: 'bg-slate-400/20', description: 'All 16 Forces simultaneously' },
+  All: { group: 'All', color: '#f1f5f9', bg: 'bg-slate-400/20', description: 'All 16 Atomic Forces simultaneously (excludes Critical)' },
+  Critical: {
+    group: 'Special',
+    color: '#fbbf24',
+    bg: 'bg-amber-400/20',
+    description:
+      'Critical Strike Force (outside All): Potential = +1% crit chance (+100% guarantee + Over-Crit), Resistance = -1% crit chance, Power/Vulnerability scale base +50% crit multiplier.',
+  },
 };
 
-export function expandForce(force: Force): AtomicForce[] {
+export function expandForce(force: Force): StatForceKey[] {
   switch (force) {
     case 'Physical':
       return ['Slashing', 'Piercing', 'Shocking', 'Crushing'];
@@ -83,6 +96,8 @@ export function expandForce(force: Force): AtomicForce[] {
       return ['Organic', 'Mental', 'Chemical', 'Sound'];
     case 'All':
       return [...ATOMIC_FORCES];
+    case 'Critical':
+      return ['Critical'];
     default:
       return [force];
   }
@@ -218,6 +233,7 @@ export const STATUS_KEYS: Array<{ key: StatusKey; label: string }> = [
   { key: 'Current_Life', label: 'Current Life' },
   { key: 'Minimum_Life', label: 'Minimum Life' },
   { key: 'Speed', label: 'Speed' },
+  { key: 'Momentum', label: 'Momentum (ATB / Cast / Turn Clock)' },
 ];
 
 export const ELEMENT_CHANGERS: Array<{
@@ -243,6 +259,7 @@ export const TARGET_RESOLVERS: Array<{ value: TargetResolver; label: string; gro
   { value: 'TriggerCaster', label: 'Trigger Event Caster', group: 'Trigger' },
   { value: 'TriggerTarget', label: 'Trigger Event Target', group: 'Trigger' },
   { value: 'StoredTarget', label: 'Stored Target', group: 'Trigger' },
+  { value: 'World', label: 'World (Turn Clock / Time)', group: 'Environment' },
   { value: 'All', label: 'All Living Characters', group: 'Area' },
   { value: 'AllAllies', label: 'All Allies', group: 'Area' },
   { value: 'AllFoes', label: 'All Enemies', group: 'Area' },
@@ -300,6 +317,7 @@ export const TRIGGER_GROUPS: Array<{
       { event: 'DealingBarrierDamage', label: 'When Dealing Barrier Damage' },
       { event: 'BreakingBarrier', label: 'When Breaking a Barrier' },
       { event: 'Healing', label: 'When Healing' },
+      { event: 'CriticalHitting', label: 'When Landing a Critical' },
       { event: 'HeroKilling', label: 'When Killing a Hero' },
       { event: 'MinionKilling', label: 'When Killing a Minion' },
       { event: 'CounteredByDenial', label: 'When Countered by Denial' },
@@ -315,6 +333,7 @@ export const TRIGGER_GROUPS: Array<{
       { event: 'TakingBarrierDamage', label: 'When Barrier Takes Damage' },
       { event: 'TakingBarrierBreaking', label: 'When Own Barrier Breaks' },
       { event: 'BeingHealed', label: 'When Being Healed' },
+      { event: 'BeingCriticallyHit', label: 'When Critically Hit / Affected' },
       { event: 'HeroDying', label: 'When Hero Dies' },
       { event: 'MinionDying', label: 'When Minion Dies' },
       { event: 'SavedByDenial', label: 'When Saved by Caster Denial' },
@@ -336,8 +355,8 @@ export const TRIGGER_GROUPS: Array<{
       { event: 'BeingResisted', label: 'When Resistance Changes (Passive)' },
       { event: 'Vulnerabiliting', label: 'When Changing Vulnerability (Active)' },
       { event: 'BeingVulnerabilited', label: 'When Vulnerability Changes (Passive)' },
-      { event: 'Bonusing', label: 'When Changing Bonus (Active)' },
-      { event: 'BeingBonused', label: 'When Bonus Changes (Passive)' },
+      { event: 'Bonusing', label: 'When Changing Potential (Active)' },
+      { event: 'BeingBonused', label: 'When Potential Changes (Passive)' },
     ],
   },
   {
@@ -492,9 +511,9 @@ export const CORE_ENTITIES_ENCYCLOPEDIA: CoreEntityGuideEntry[] = [
     title: 'Heroes',
     tagline: 'Primary combatants with multiple abilities',
     definingTrait:
-      'Every Hero carries a battle-start Trait plus 4 active Skills — Q (Basic), W (Signature), E (Auxiliary), R (Alternative) — that can hold multiple Actions and player Decisions.',
+      'Every Hero carries a battle-start Trait plus 4 active Skills — Q (Basic), W (Signature), E (Auxiliary), R (Alternative) — that can hold multiple Actions, player Decisions, innate Force affinities (Power / Potential / Resistance / Vulnerability), and per-Action ATB Casting Times.',
     lifecycle:
-      'Carry Buffs, Barriers, and Items. Victory/defeat is decided when all enemy Heroes are eliminated.',
+      'Heroes fill their 0 → 1000 Momentum bar at their Speed (default 100), cast skills onto a live Cast Bar, and resolve Periodic effects whenever the global World Turn Clock hits 1000. Victory/defeat is decided when all enemy Heroes are eliminated.',
     operations: [],
     accent: 'border-amber-500/40 bg-amber-950/20 text-amber-300',
   },
@@ -609,6 +628,7 @@ export function isPassiveTrigger(event: TriggerEvent): boolean {
     'BeingStatused',
     'BeingVulnerabilited',
     'BeingBonused',
+    'BeingCriticallyHit',
     'HeroDying',
     'MinionDying',
   ]);
@@ -867,10 +887,17 @@ export const TRIGGER_EVENT_SEMANTICS: Record<TriggerEvent, TriggerEventMeta> = {
     passive: false,
   },
   Bonusing: {
-    whenClause: 'When altering force bonus',
+    whenClause: 'When altering force potential',
     casterLabel: 'the caster',
     targetLabel: 'the affected target',
-    valueLabel: 'force stat amount',
+    valueLabel: 'force potential amount',
+    passive: false,
+  },
+  CriticalHitting: {
+    whenClause: 'When landing a critical',
+    casterLabel: 'the caster',
+    targetLabel: 'the affected target',
+    valueLabel: 'critical tier (1 = Crit, 2+ = Over-Crit)',
     passive: false,
   },
   HeroKilling: {
@@ -1070,10 +1097,17 @@ export const TRIGGER_EVENT_SEMANTICS: Record<TriggerEvent, TriggerEventMeta> = {
     passive: true,
   },
   BeingBonused: {
-    whenClause: 'When force bonus is altered',
+    whenClause: 'When force potential is altered',
     casterLabel: 'the caster',
     targetLabel: 'the affected target',
-    valueLabel: 'force stat amount',
+    valueLabel: 'force potential amount',
+    passive: true,
+  },
+  BeingCriticallyHit: {
+    whenClause: 'When critically affected',
+    casterLabel: 'the caster',
+    targetLabel: 'the affected target',
+    valueLabel: 'critical tier (1 = Crit, 2+ = Over-Crit)',
     passive: true,
   },
   HeroDying: {

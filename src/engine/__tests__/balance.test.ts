@@ -64,11 +64,11 @@ describe('Asset URL resolution, Element Glossary & Balancing System', () => {
   });
 
   it('matches exact priority balancing anchor points', () => {
-    expect(scorePriority(10)).toBe(-100);
-    expect(scorePriority(50)).toBe(-25);
-    expect(scorePriority(100)).toBe(0);
-    expect(scorePriority(200)).toBe(25);
-    expect(scorePriority(500)).toBe(100);
+    expect(scorePriority(2000)).toBe(-100);
+    expect(scorePriority(1000)).toBe(-25);
+    expect(scorePriority(500)).toBe(0);
+    expect(scorePriority(250)).toBe(25);
+    expect(scorePriority(0)).toBe(100);
   });
 
   it('scores underpowered, balanced, and overpowered skills accurately', () => {
@@ -143,7 +143,7 @@ describe('Asset URL resolution, Element Glossary & Balancing System', () => {
 
     const buffedHero: HeroDef = {
       ...baseHero,
-      stats: { ...baseHero.stats, maximumLife: 130, currentLife: 130, speed: 3 },
+      stats: { ...baseHero.stats, maximumLife: 130, currentLife: 130, speed: 125 },
     };
     const buffedScore = evaluateHeroBalance(buffedHero, db).score;
     expect(buffedScore).toBeGreaterThan(baseScore);
@@ -299,13 +299,14 @@ describe('Asset URL resolution, Element Glossary & Balancing System', () => {
     custom.presets.priority.tiers[3].balancePoints = 60;
     db.balanceConfig = custom;
 
-    expect(scorePriority(200, db.balanceConfig)).toBe(60);
+    expect(scorePriority(250, db.balanceConfig)).toBe(60);
     const actRes = evaluateActionBalance(
       {
         id: 'act_custom',
         name: 'Heavy Slash',
         icon: './assets/images/Empty.png',
         priority: 200,
+        castTime: 250,
         actionClass: 'Attack',
         actionType: 'Armed',
         actionStyle: 'Melee',

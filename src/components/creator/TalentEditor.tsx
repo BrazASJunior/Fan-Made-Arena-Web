@@ -1035,18 +1035,19 @@ export function TalentEditor({
                     <div className="grid gap-2.5 sm:grid-cols-3">
                       <div>
                         <label className="mb-1 block text-[11px] text-slate-400">
-                          Priority Delta (e.g. 25 * rank)
+                          Cast Time Delta (e.g. -50 * rank)
                         </label>
                         <input
                           type="text"
-                          value={patch.priorityDeltaExpr ?? ''}
+                          value={patch.castTimeDeltaExpr ?? patch.priorityDeltaExpr ?? ''}
                           onChange={(e) =>
                             updatePatch(idx, {
                               ...patch,
-                              priorityDeltaExpr: e.target.value || undefined,
+                              castTimeDeltaExpr: e.target.value || undefined,
+                              priorityDeltaExpr: undefined,
                             })
                           }
-                          placeholder="e.g. 25 * rank"
+                          placeholder="e.g. -50 * rank"
                           className="w-full rounded-lg border border-violet-500/40 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white"
                         />
                       </div>
@@ -1798,15 +1799,16 @@ export function TalentEditor({
                     </div>
                     <div>
                       <label className="mb-1 block text-[11px] text-slate-400">
-                        Priority Delta (e.g. 20 * rank)
+                        Cast Time Delta (e.g. -50 * rank)
                       </label>
                       <input
                         type="text"
-                        value={patch.priorityDeltaExpr ?? ''}
+                        value={patch.castTimeDeltaExpr ?? patch.priorityDeltaExpr ?? ''}
                         onChange={(e) =>
                           updatePatch(idx, {
                             ...patch,
-                            priorityDeltaExpr: e.target.value || undefined,
+                            castTimeDeltaExpr: e.target.value || undefined,
+                            priorityDeltaExpr: undefined,
                           })
                         }
                         placeholder="optional"

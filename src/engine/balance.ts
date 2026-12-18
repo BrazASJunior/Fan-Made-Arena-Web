@@ -1,5 +1,6 @@
 import type {
   ActionDefinition,
+  BaseForceStats,
   EffectDefinition,
   ElementDef,
   Force,
@@ -7,6 +8,7 @@ import type {
   HeroDef,
   MinionDef,
   SkillDef,
+  StatForceKey,
   TargetResolver,
   TraitDef,
   TriggerCondition,
@@ -18,8 +20,18 @@ import {
   type BalanceConfig,
   type PresetTier,
 } from './balanceConfig';
-import { expandForce } from './taxonomy';
+import { ATOMIC_FORCES, expandForce } from './taxonomy';
 import { getEffectiveDecisionConfig } from './decisions';
+
+function resolveActionCastTime(action: ActionDefinition): number {
+  if (typeof action.castTime === 'number') return Math.max(0, action.castTime);
+  const p = action.priority ?? 100;
+  if (p >= 500) return 0;
+  if (p >= 200) return 250;
+  if (p >= 100) return 500;
+  if (p >= 50) return 1000;
+  return Math.max(0, Math.round(2500 - p * 5));
+}
 
 export type BalanceLayer = 'raw' | 'nested' | 'character';
 
@@ -83,13 +95,15 @@ function scoreTierCurve(value: number, tiers: PresetTier[]): number {
 }
 
 /**
- * Interpolates Priority points from configured 5-tier anchors.
- * Default anchors: 10 -> -100, 50 -> -25, 100 -> 0, 200 -> +25, 500 -> +100.
+ * Interpolates Casting Time (or legacy Priority) balance points from configured 5-tier anchors.
+ * Default anchors: 2000 -> -100, 1000 -> -25, 500 -> 0, 250 -> +25, 0 -> +100.
  */
-export function scorePriority(priority: number, config?: BalanceConfig): number {
+export function scorePriority(castTime: number, config?: BalanceConfig): number {
   const cfg = config ?? DEFAULT_BALANCE_CONFIG;
-  return scoreTierCurve(priority, cfg.presets.priority.tiers);
+  return scoreTierCurve(castTime, cfg.presets.priority.tiers);
 }
+
+export const scoreCastTime = scorePriority;
 
 /**
  * Interpolates Hero Starting/Current Life (% of Max HP) balance points.
@@ -493,16 +507,21 @@ export function evaluateEffectBalance(
     }
     case 'Power':
     case 'Vulnerability': {
-      raw = Math.abs(effIntensity) * w.powerVulnerabilityWeight * forceScopeFactor(fx.force, fx.secondaryForce);
+      const hasCrit = fx.force === 'Critical' || fx.secondaryForce === 'Critical';
+      const critScale = hasCrit ? w.criticalForceWeightMultiplier * 1.4 : 1.0;
+      raw = Math.abs(effIntensity) * w.powerVulnerabilityWeight * forceScopeFactor(fx.force, fx.secondaryForce) * critScale;
       break;
     }
     case 'Bonus':
     case 'Resistance': {
-      raw = Math.abs(effIntensity) * w.bonusResistanceWeight * forceScopeFactor(fx.force, fx.secondaryForce);
+      const hasCrit = fx.force === 'Critical' || fx.secondaryForce === 'Critical';
+      const critScale = hasCrit ? w.criticalForceWeightMultiplier * 1.4 : 1.0;
+      raw = Math.abs(effIntensity) * w.bonusResistanceWeight * forceScopeFactor(fx.force, fx.secondaryForce) * critScale;
       break;
     }
     case 'Status': {
       if (fx.statusKey === 'Speed') raw = Math.abs(effIntensity) * w.statusSpeedWeight;
+      else if (fx.statusKey === 'Momentum') raw = Math.abs(effIntensity) * w.statusMomentumWeight;
       else if (fx.statusKey === 'Current_Life') raw = Math.abs(effIntensity) * w.statusCurrentLifeWeight;
       else if (fx.statusKey === 'Minimum_Life') raw = Math.abs(effIntensity) * w.statusMinLifeWeight;
       else raw = Math.abs(effIntensity) * w.statusMaxLifeWeight;
@@ -605,10 +624,11 @@ export function evaluateActionBalance(
   let total = 0;
 
   if (includePriority) {
-    const prioPts = scorePriority(action.priority, cfg);
-    breakdown.push({ label: `Base Priority (${action.priority})`, points: prioPts });
+    const ct = resolveActionCastTime(action);
+    const prioPts = scorePriority(ct, cfg);
+    breakdown.push({ label: `Casting Time (${ct})`, points: prioPts });
     nodes.push({
-      label: `Base Priority (${action.priority})`,
+      label: `Casting Time (${ct})`,
       points: prioPts,
       layer: 'nested',
     });
@@ -754,6 +774,68 @@ export function evaluateElementBalance(
   };
 }
 
+export function evaluateBaseForces(
+  baseForces: BaseForceStats | undefined,
+  cfg: BalanceConfig
+): { total: number; items: BalanceBreakdownItem[] } {
+  if (!baseForces) return { total: 0, items: [] };
+  const items: BalanceBreakdownItem[] = [];
+  let total = 0;
+
+  const scoreGroup = (
+    label: string,
+    map: Partial<Record<StatForceKey, number>> | undefined,
+    invertSign: boolean
+  ) => {
+    if (!map) return;
+    let atomicSum = 0;
+    let atomicPeak = 0;
+    let nonZeroCount = 0;
+    for (const f of ATOMIC_FORCES) {
+      const raw = map[f] ?? 0;
+      if (raw !== 0) {
+        const eff = invertSign ? -raw : raw;
+        atomicSum += eff;
+        if (Math.abs(eff) > Math.abs(atomicPeak)) atomicPeak = eff;
+        nonZeroCount += 1;
+      }
+    }
+    if (nonZeroCount > 0) {
+      const avgPts = (atomicSum / ATOMIC_FORCES.length) * cfg.raw.powerVulnerabilityWeight;
+      const specPts = atomicPeak * 0.15;
+      const pts = roundScore(avgPts + specPts);
+      if (pts !== 0) {
+        items.push({
+          label: `Base ${label} (${nonZeroCount} force${nonZeroCount === 1 ? '' : 's'})`,
+          points: pts,
+        });
+        total += pts;
+      }
+    }
+    const critRaw = map.Critical ?? 0;
+    if (critRaw !== 0) {
+      const effCrit = invertSign ? -critRaw : critRaw;
+      const critPts = roundScore(
+        effCrit * cfg.raw.powerVulnerabilityWeight * cfg.raw.criticalForceWeightMultiplier
+      );
+      if (critPts !== 0) {
+        items.push({
+          label: `Base Critical ${label} (${critRaw >= 0 ? '+' : ''}${critRaw})`,
+          points: critPts,
+        });
+        total += critPts;
+      }
+    }
+  };
+
+  scoreGroup('Power', baseForces.power, false);
+  scoreGroup('Potential', baseForces.bonus, false);
+  scoreGroup('Resistance', baseForces.resistance, false);
+  scoreGroup('Vulnerability', baseForces.vulnerability, true);
+
+  return { total: roundScore(total), items };
+}
+
 export function evaluateMinionBalance(
   minion: MinionDef,
   db: GameDatabase,
@@ -770,7 +852,8 @@ export function evaluateMinionBalance(
   );
   const minLifePts =
     minion.stats.minimumLife !== 0 ? roundScore(scoreMinLife(minion.stats.minimumLife, cfg) * 0.5) : 0;
-  const spdPts = roundScore(minion.stats.speed * n.minionSpeedWeight);
+  const spdPts = roundScore((minion.stats.speed - n.heroBaseSpeed) * n.minionSpeedWeight);
+  const forceEval = evaluateBaseForces(minion.baseForces, cfg);
   const actRes = evaluateActionBalance(minion.action, db, false, nextVisited);
   const actPts = roundScore(actRes.score * n.minionActionMultiplier);
 
@@ -780,10 +863,11 @@ export function evaluateMinionBalance(
       ? [{ label: `Death Threshold (${minion.stats.minimumLife} HP)`, points: minLifePts }]
       : []),
     ...(spdPts !== 0 ? [{ label: `Speed (${minion.stats.speed})`, points: spdPts }] : []),
+    ...forceEval.items,
     { label: `Auto-Action (${minion.action.name})`, points: actPts },
   ];
 
-  const finalScore = roundScore(hpPts + minLifePts + spdPts + actPts);
+  const finalScore = roundScore(hpPts + minLifePts + spdPts + forceEval.total + actPts);
   return {
     score: finalScore,
     verdict: classifyVerdict(finalScore, cfg),
@@ -923,7 +1007,8 @@ export function evaluateHeroBalance(hero: HeroDef, db: GameDatabase): BalanceRep
     hero.stats.maximumLife > 0 ? (hero.stats.currentLife / hero.stats.maximumLife) * 100 : 100;
   const startLifePts = scoreStartingLifePct(startPct, cfg);
   const minLifePts = scoreMinLife(hero.stats.minimumLife, cfg);
-  const spdDelta = roundScore(hero.stats.speed * n.heroSpeedWeight);
+  const spdDelta = roundScore((hero.stats.speed - n.heroBaseSpeed) * n.heroSpeedWeight);
+  const forceEval = evaluateBaseForces(hero.baseForces, cfg);
   if (hpDelta !== 0) {
     breakdown.push({ label: `Max HP Delta (${hero.stats.maximumLife})`, points: hpDelta });
     total += hpDelta;
@@ -942,6 +1027,10 @@ export function evaluateHeroBalance(hero: HeroDef, db: GameDatabase): BalanceRep
   if (spdDelta !== 0) {
     breakdown.push({ label: `Base Speed (${hero.stats.speed})`, points: spdDelta });
     total += spdDelta;
+  }
+  if (forceEval.items.length > 0) {
+    breakdown.push(...forceEval.items);
+    total += forceEval.total;
   }
 
   const trait = db.traits.find((t) => t.id === hero.traitId);

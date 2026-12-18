@@ -48,7 +48,11 @@ export type GroupForce =
   | 'Sensory'
   | 'All';
 
-export type Force = AtomicForce | GroupForce;
+export type SpecialForce = 'Critical';
+
+export type StatForceKey = AtomicForce | SpecialForce;
+
+export type Force = AtomicForce | GroupForce | SpecialForce;
 
 export type Denial =
   | 'Disarm'
@@ -98,7 +102,8 @@ export type StatusKey =
   | 'Maximum_Life'
   | 'Current_Life'
   | 'Minimum_Life'
-  | 'Speed';
+  | 'Speed'
+  | 'Momentum';
 
 export type ElementChanger =
   | 'Add'
@@ -163,7 +168,8 @@ export type TargetResolver =
   | 'AllEnemyMinions'
   | 'TriggerCaster'
   | 'TriggerTarget'
-  | 'StoredTarget';
+  | 'StoredTarget'
+  | 'World';
 
 export type DynamicElementSelector =
   | 'Static'
@@ -223,6 +229,7 @@ export type TriggerEvent =
   | 'Statusing'
   | 'Vulnerabiliting'
   | 'Bonusing'
+  | 'CriticalHitting'
   | 'HeroKilling'
   | 'MinionKilling'
   // Passive (target-side)
@@ -253,6 +260,7 @@ export type TriggerEvent =
   | 'BeingStatused'
   | 'BeingVulnerabilited'
   | 'BeingBonused'
+  | 'BeingCriticallyHit'
   | 'HeroDying'
   | 'MinionDying'
   // Turn-start generation
@@ -443,6 +451,7 @@ export interface EffectDefinition {
   absoluteChance: boolean;
   chance: number; // Weight if !absoluteChance, or % chance to include in action if absoluteChance
   accuracy: number; // 0-100 roll when executing the effect
+  canCrit?: boolean; // Defaults to true for positive-intensity effects (false disables crits)
 
   // Targeting & Decision
   caster: TargetResolver;
@@ -480,7 +489,9 @@ export interface ActionDefinition {
   name: string;
   icon: string;
   priority: number;
-  priorityFormula?: ValueFormula; // Optional dynamic formula for action base priority
+  priorityFormula?: ValueFormula; // Legacy field retained for compatibility
+  castTime?: number; // ATB Cast Bar duration (0 = instant, 250 = fast, 500 = normal, 1000 = heavy, 2000 = massive)
+  castTimeFormula?: ValueFormula; // Optional dynamic formula for action castTime
   actionClass: ActionClass;
   actionType: ActionType;
   actionStyle: ActionStyle;
@@ -495,6 +506,13 @@ export interface CharacterBaseStats {
   currentLife: number;
   minimumLife: number;
   speed: number;
+}
+
+export interface BaseForceStats {
+  bonus?: Partial<Record<StatForceKey, number>>; // Potential (and Critical Chance % for Critical)
+  power?: Partial<Record<StatForceKey, number>>;
+  resistance?: Partial<Record<StatForceKey, number>>;
+  vulnerability?: Partial<Record<StatForceKey, number>>;
 }
 
 export type ElementCategory = 'Buff' | 'Barrier' | 'Item' | 'Field';
@@ -553,6 +571,7 @@ export interface ElementDef extends FMThingBase {
 
 export interface MinionDef extends FMThingBase {
   stats: CharacterBaseStats;
+  baseForces?: BaseForceStats;
   action: ActionDefinition;
 }
 
@@ -592,6 +611,7 @@ export interface TraitDef extends FMThingBase {
 export interface HeroDef extends FMThingBase {
   universeId: string;
   stats: CharacterBaseStats;
+  baseForces?: BaseForceStats;
   traitId: string;
   qSkillId: string;
   wSkillId: string;
@@ -654,6 +674,8 @@ export type TalentPatch = TalentPatchBase &
         targetActionId: string;
         priorityDeltaExpr?: string;
         priorityFormula?: ValueFormula;
+        castTimeDeltaExpr?: string;
+        castTimeFormula?: ValueFormula;
         actionClass?: ActionClass;
         actionType?: ActionType;
         actionStyle?: ActionStyle;
@@ -729,6 +751,7 @@ export type TalentPatch = TalentPatchBase &
         durationMultiplierExpr?: string;
         durationDeltaExpr?: string;
         priorityDeltaExpr?: string;
+        castTimeDeltaExpr?: string;
         accuracyDeltaExpr?: string;
         chanceDeltaExpr?: string;
       }
@@ -738,6 +761,7 @@ export type TalentPatch = TalentPatchBase &
         extraCastsExpr: string;
         intensityMultiplierExpr?: string;
         priorityOffset?: number;
+        castTimeOffset?: number;
         actionClassFilter?: ActionClass;
       }
   );
@@ -828,12 +852,14 @@ export interface BattleCharacter {
   decision: number;
 
   status: Record<StatusKey, number>;
-  bonus: Record<AtomicForce, number>;
-  power: Record<AtomicForce, number>;
-  resistance: Record<AtomicForce, number>;
-  vulnerability: Record<AtomicForce, number>;
+  bonus: Record<StatForceKey, number>;
+  power: Record<StatForceKey, number>;
+  resistance: Record<StatForceKey, number>;
+  vulnerability: Record<StatForceKey, number>;
   denial: Record<Denial, number>;
   protection: Record<Protection, number>;
+
+  activeCast?: ActiveCastState | null;
 
   buffs: ActiveElementInstance[];
   barriers: ActiveElementInstance[];
@@ -849,6 +875,30 @@ export interface BattleCharacter {
     rSkillId: string;
   };
   minionAction?: ActionDefinition;
+}
+
+export interface ActiveCastState {
+  skillId: string;
+  skillName: string;
+  skillIcon: string;
+  act: 'Q' | 'W' | 'E' | 'R';
+  aimId: string;
+  decision: number;
+  elapsed: number;
+  totalCastTime: number;
+  actions: Array<{
+    id: string;
+    name: string;
+    castTime: number;
+    fired: boolean;
+    actionDef: ActionDefinition;
+  }>;
+}
+
+export interface WorldClockState {
+  speed: number;
+  momentum: number;
+  threshold: number;
 }
 
 export interface PlayerOrder {
@@ -917,6 +967,7 @@ export interface QueuedEffect {
   triggerContextSnapshot?: TriggerContextSnapshot;
   intensityFrozen?: boolean;
   transformed?: boolean;
+  critTier?: number;
 }
 
 export interface BattleStep {
@@ -924,6 +975,8 @@ export interface BattleStep {
   turn: number;
   kind:
     | 'turn_start'
+    | 'cast_start'
+    | 'cast_interrupt'
     | 'action'
     | 'effect'
     | 'trigger'
@@ -945,6 +998,8 @@ export interface BattleStep {
 export interface BattleSnapshot {
   turn: number;
   winner: TeamSide | 'draw' | null;
+  world: WorldClockState;
+  awaitingOrderForId?: string | null;
   characters: Record<string, BattleCharacter>;
   allyIds: string[];
   enemyIds: string[];
@@ -1039,6 +1094,8 @@ export interface BattleState {
   turn: number;
   nextSeq: number;
   winner: TeamSide | 'draw' | null;
+  world: WorldClockState;
+  awaitingOrderForId?: string | null;
   characters: Record<string, BattleCharacter>;
   livingIds: string[];
   deadIds: string[];

@@ -66,7 +66,9 @@ function getIntensityPresets(effect: EffectDefinition, db: GameDatabase) {
   if (effect.type === 'Power' || effect.type === 'Vulnerability') return p.forcePower;
   if (effect.type === 'Bonus' || effect.type === 'Resistance') return p.forceBonus;
   if (effect.type === 'Status') {
-    return effect.statusKey === 'Speed' ? p.statusSpeed : p.statusLife;
+    if (effect.statusKey === 'Speed') return p.statusSpeed;
+    if (effect.statusKey === 'Momentum') return p.statusMomentum;
+    return p.statusLife;
   }
   return p.damageHeal;
 }
@@ -176,8 +178,8 @@ export function EffectBlockEditor({
               ['basic', 'Basic', 'Damage / Heal'],
               ['element', 'Element', 'Buff / Barrier / Item / Field / Minion'],
               ['control', 'Control', 'Denial / Protection'],
-              ['force', 'Force', 'Power / Bonus / Resistance / Vulnerability'],
-              ['status', 'Status', 'Maximum / Current / Minimum Life / Speed'],
+              ['force', 'Force', 'Power / Potential / Resistance / Vulnerability'],
+              ['status', 'Status', 'Max / Current / Min Life / Speed / Momentum'],
               ['meta', 'Meta', 'Variable (Element Counter / Memory Reset & Mutate)'],
             ] as const
           ).map(([catKey, label, tip]) => (
@@ -294,10 +296,10 @@ export function EffectBlockEditor({
             )}
             {category === 'force' && (
               <>
-                <option value="Power">Power (% Damage/Heal Boost)</option>
-                <option value="Bonus">Bonus (Flat Damage/Heal Boost)</option>
-                <option value="Resistance">Resistance (Flat Reduction)</option>
-                <option value="Vulnerability">Vulnerability (% Taken Boost)</option>
+                <option value="Power">Power (% Inverse-Fraction Scale)</option>
+                <option value="Bonus">Potential (+0.1 Flat / +1% Crit Chance)</option>
+                <option value="Resistance">Resistance (-0.1 Flat / -1% Crit Chance)</option>
+                <option value="Vulnerability">Vulnerability (% Taken Inverse-Fraction)</option>
               </>
             )}
             {category === 'status' && <option value="Status">Status (Life / Speed)</option>}
@@ -481,6 +483,17 @@ export function EffectBlockEditor({
                   fx Use Math Formula
                 </button>
               )}
+              {category !== 'meta' && (
+                <label className="mt-1 flex items-center gap-1.5 text-[11px] text-amber-200/90">
+                  <input
+                    type="checkbox"
+                    checked={effect.canCrit !== false}
+                    onChange={(e) => onChange({ ...effect, canCrit: e.target.checked })}
+                    className="h-3.5 w-3.5 rounded border-slate-700 bg-slate-950 accent-amber-400"
+                  />
+                  <span>Can Crit (+50% base, Over-Crit supported)</span>
+                </label>
+              )}
             </div>
           ))}
 
@@ -510,7 +523,7 @@ export function EffectBlockEditor({
               <div className="mb-1">
                 <FieldLabel
                   label="Secondary Force (Optional)"
-                  tooltip="Optional dual-force element (e.g. Slashing + Soul). Both forces' Power, Bonus, Resistance, and Vulnerability combine in the formula."
+                  tooltip="Optional dual-force element (e.g. Slashing + Soul). Both forces' Power, Potential, Resistance, and Vulnerability combine in the formula."
                 />
               </div>
               <select
@@ -580,8 +593,8 @@ export function EffectBlockEditor({
           <div>
             <div className="mb-1">
               <FieldLabel
-                label="Character Status"
-                tooltip="Maximum_Life = cap, Current_Life = HP, Minimum_Life = death threshold (usually 0), Speed = turn priority multiplier."
+                label="Character / World Status"
+                tooltip="Maximum/Current/Minimum Life, Speed (ATB fill speed, default 100), or Momentum (0->1000 bar; also works on World Turn Clock)."
               />
             </div>
             <select

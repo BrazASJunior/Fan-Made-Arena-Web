@@ -75,29 +75,29 @@ describe('Ranked Talents (Compile-Time Kit Patching + Rank Variable)', () => {
     const allyId = s0.livingIds.find((id) => s0.characters[id].team === 'allies')!;
     const enemyId = s0.livingIds.find((id) => s0.characters[id].team === 'enemies')!;
 
-    // Illidan base 100 HP / 2 Speed + Veteran's Resolve rank 2 (+30 HP, +2 Speed) = 130 HP / 4 Speed
+    // Illidan base 100 HP / 125 Speed + Veteran's Resolve rank 2 (+30 HP, +20 Speed) = 130 HP / 145 Speed
     expect(s0.characters[allyId].status.Maximum_Life).toBe(130);
     expect(s0.characters[allyId].status.Current_Life).toBe(130);
-    expect(s0.characters[allyId].status.Speed).toBe(4);
+    expect(s0.characters[allyId].status.Speed).toBe(145);
 
     // Base DB must stay unmutated
     expect(db.heroes.find((h) => h.id === 'hero_illidan')?.stats.maximumLife).toBe(100);
 
-    // Illidan uses The Hunt (Q): base 8 Slashing + Unrelenting Hunt rank 3 (+15) = 23 Slashing damage!
+    // Check castTime reduced cleanly by Unrelenting Hunt rank 3 (450 - 60*3 = 270)
+    const patchedHunt = compiled.matchDb.skills.find((s) => s.id === compiled.matchDb.heroes.find((h) => h.id === compiled.allyHeroIds[0])?.qSkillId);
+    expect(patchedHunt?.actions[0].castTime).toBe(270);
+
+    // Illidan uses The Hunt (Q): base 8 Slashing + Unrelenting Hunt rank 3 (+15) = 23 * 1.1 (+10% Slashing Power) = 25 (or critted!)
     const t1 = submitTurn(
       s0,
       [
         { characterInstanceId: allyId, aimId: enemyId, act: 'Q', decision: 0 },
-        { characterInstanceId: enemyId, aimId: enemyId, act: 'W', decision: 1 }, // enemy heals, then Wait -> Wait Wait Testiel W heals self AFTER or BEFORE; check priority!
+        { characterInstanceId: enemyId, aimId: enemyId, act: 'W', decision: 1 },
       ],
       compiled.matchDb
     );
-    // Check action priority increased (base 120 + 40*3 = 240 -> scaled by Speed 4+10=14 -> ~3360)
-    const huntStep = t1.steps.find((st) => st.kind === 'action' && st.casterId === allyId);
-    expect(huntStep?.priority ?? 0).toBeGreaterThan(2800);
-    // Check 23 Slashing hit landed in log (before or without depending on Testiel heal order)
     const dmgStep = t1.steps.find(
-      (st) => st.kind === 'effect' && st.casterId === allyId && st.summary.includes('23 (Slashing)')
+      (st) => st.kind === 'effect' && st.casterId === allyId && st.summary.includes('(Slashing) damage')
     );
     expect(dmgStep).toBeDefined();
   });
@@ -709,7 +709,10 @@ describe('Ranked Talents (Compile-Time Kit Patching + Rank Variable)', () => {
     expect(heroSatisfiesTalentRequirements(lingeringAux, db.heroes[0], db)).toBe(true);
     expect(heroSatisfiesTalentRequirements(lingeringAux, sigHero, db)).toBe(false);
 
-    // 2. Twin Strikes Rank 2 on Illidan (Q base 8 + echo 8 = 16 damage across two hits)
+    // 2. Twin Strikes Rank 2 on neutral-affinities Illidan clone (Q base 8 + echo 8 = 16 damage across two hits)
+    const illidanRef = db.heroes.find((h) => h.id === 'hero_illidan')!;
+    const origBaseForces = illidanRef.baseForces;
+    illidanRef.baseForces = undefined;
     const echoCompiled = compileMatchDatabaseWithTalents(
       ['hero_illidan'],
       ['hero_sig_dummy'],
@@ -717,6 +720,7 @@ describe('Ranked Talents (Compile-Time Kit Patching + Rank Variable)', () => {
       [[]],
       db
     );
+    illidanRef.baseForces = origBaseForces;
     const echoStart = createBattleState(
       echoCompiled.allyHeroIds,
       echoCompiled.enemyHeroIds,

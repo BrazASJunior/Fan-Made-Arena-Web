@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Clock,
   Crosshair,
   FastForward,
   Flame,
@@ -15,8 +16,13 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { generateAiOrders } from '../../engine/ai';
-import { createBattleState, submitTurn } from '../../engine/battleEngine';
+import {
+  advanceAtbUntilNextHumanTurn,
+  ATB_THRESHOLD,
+  createBattleState,
+  previewAtbTimeline,
+  submitActionOrder,
+} from '../../engine/battleEngine';
 import { clampDecisionForSkill, resolveRuntimeDecisionChoices } from '../../engine/decisions';
 import { describeSkillOrTrait } from '../../engine/describe';
 import { ALL_DENIALS, ALL_PROTECTIONS, SKILL_SLOT_META } from '../../engine/taxonomy';
@@ -74,6 +80,52 @@ function LifeBar({ current, max }: { current: number; max: number }) {
   );
 }
 
+function AtbAndCastBars({ character }: { character: BattleCharacter }) {
+  const momPct = Math.max(0, Math.min(100, (character.status.Momentum / ATB_THRESHOLD) * 100));
+  const cast = character.activeCast;
+  const castPct = cast ? Math.max(0, Math.min(100, (cast.elapsed / Math.max(1, cast.totalCastTime)) * 100)) : 0;
+
+  return (
+    <div className="space-y-1">
+      <div className="space-y-0.5">
+        <div className="flex items-center justify-between text-[10px]">
+          <span className="font-semibold text-cyan-300">
+            ATB {Math.round(character.status.Momentum)} / {ATB_THRESHOLD}
+          </span>
+          <span className="font-mono text-slate-400">SPD {character.status.Speed}</span>
+        </div>
+        <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+          <div
+            className={`h-full transition-all duration-300 ${
+              momPct >= 99.9 ? 'bg-amber-400' : 'bg-cyan-400'
+            }`}
+            style={{ width: `${momPct}%` }}
+          />
+        </div>
+      </div>
+
+      {cast && (
+        <div className="rounded-lg border border-violet-500/40 bg-violet-950/35 px-2 py-1">
+          <div className="flex items-center justify-between text-[10px] font-bold text-violet-200">
+            <span className="truncate">
+              Casting {cast.act}: {cast.skillName}
+            </span>
+            <span className="font-mono text-violet-300">
+              {Math.round(cast.elapsed)} / {cast.totalCastTime}
+            </span>
+          </div>
+          <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-900">
+            <div
+              className="h-full bg-gradient-to-r from-violet-500 to-fuchsia-400 transition-all duration-300"
+              style={{ width: `${castPct}%` }}
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreenProps) {
   const db = config.matchDb;
 
@@ -82,14 +134,25 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
     config.mode === 'online' && config.localRole === 'guest' ? 'enemies' : 'allies';
   const foeCanonicalTeam: TeamSide = myCanonicalTeam === 'allies' ? 'enemies' : 'allies';
 
-  const initialBattle = useMemo(
-    () =>
-      createBattleState(config.allyHeroIds, config.enemyHeroIds, db, config.seed, {
-        allyItems: config.allyItems,
-        enemyItems: config.enemyItems,
-      }),
-    [config.allyHeroIds, config.enemyHeroIds, config.allyItems, config.enemyItems, db, config.seed]
+  const stopOpts = useMemo(
+    () => ({
+      stopForAlliesOnly: config.mode === 'ai',
+      stopForAllHeroes: config.mode === 'hotseat' || config.mode === 'online',
+    }),
+    [config.mode]
   );
+
+  const initialBattle = useMemo(() => {
+    const start = createBattleState(config.allyHeroIds, config.enemyHeroIds, db, config.seed, {
+      allyItems: config.allyItems,
+      enemyItems: config.enemyItems,
+    });
+    const advanced = advanceAtbUntilNextHumanTurn(start.state, db, stopOpts);
+    return {
+      state: advanced.state,
+      steps: [...start.steps, ...advanced.steps],
+    };
+  }, [config.allyHeroIds, config.enemyHeroIds, config.allyItems, config.enemyItems, db, config.seed, stopOpts]);
 
   const [battleState, setBattleState] = useState<BattleState>(initialBattle.state);
 
@@ -101,14 +164,8 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
   const [muted, setMuted] = useState(() => isSfxMuted());
 
   // Planning orders
-  const [planningTeam, setPlanningTeam] = useState<TeamSide>(myCanonicalTeam);
   const [draftOrders, setDraftOrders] = useState<Record<string, PlayerOrder>>({});
-  const [hotseatP1Orders, setHotseatP1Orders] = useState<PlayerOrder[] | null>(null);
   const [aimingForId, setAimingForId] = useState<string | null>(null);
-
-  // Online turn lockstep state
-  const [localOrdersSent, setLocalOrdersSent] = useState<PlayerOrder[] | null>(null);
-  const [remoteOrdersReceived, setRemoteOrdersReceived] = useState<PlayerOrder[] | null>(null);
 
   // Modals / logs
   const [inspectRef, setInspectRef] = useState<{ hero?: ReturnType<typeof db.heroes.find>; ref?: EntityRef } | null>(null);
@@ -124,12 +181,33 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
     return {
       turn: battleState.turn,
       winner: battleState.winner,
+      world: battleState.world,
+      awaitingOrderForId: battleState.awaitingOrderForId ?? null,
       characters: battleState.characters,
       allyIds: battleState.livingIds.filter((id) => battleState.characters[id]?.team === 'allies'),
       enemyIds: battleState.livingIds.filter((id) => battleState.characters[id]?.team === 'enemies'),
       activeFields: battleState.activeFields,
     };
   }, [activeStep, battleState]);
+
+  const activeAwaitingChar =
+    battleState.awaitingOrderForId ? battleState.characters[battleState.awaitingOrderForId] : undefined;
+  const waitingForRemotePeer =
+    config.mode === 'online' &&
+    Boolean(activeAwaitingChar) &&
+    activeAwaitingChar?.team !== myCanonicalTeam;
+
+  const timelinePreview = useMemo(() => {
+    const previewBase: BattleState = {
+      ...battleState,
+      turn: displayedSnapshot.turn,
+      world: displayedSnapshot.world ?? battleState.world,
+      characters: displayedSnapshot.characters,
+      livingIds: [...displayedSnapshot.allyIds, ...displayedSnapshot.enemyIds],
+      activeFields: displayedSnapshot.activeFields,
+    };
+    return previewAtbTimeline(previewBase, 7);
+  }, [battleState, displayedSnapshot]);
 
   // Step Playback Timer
   useEffect(() => {
@@ -176,96 +254,74 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
     });
   }, [battleState, isAnimating]);
 
-  // PeerJS incoming turn orders listener
-  const turnRef = useRef(battleState.turn);
-  turnRef.current = battleState.turn;
+  // PeerJS incoming single-Hero ATB order listener
+  const battleStateRef = useRef(battleState);
+  battleStateRef.current = battleState;
 
   useEffect(() => {
     if (config.mode !== 'online' || !config.peerSession) return;
     config.peerSession.setCallbacks({
       onMessage: (msg) => {
-        if (msg.type === 'TURN_ORDERS' && msg.turn === turnRef.current) {
-          setRemoteOrdersReceived(msg.orders);
+        if (msg.type === 'HERO_ORDER') {
+          const cur = battleStateRef.current;
+          if (cur.awaitingOrderForId === msg.order.characterInstanceId) {
+            const res = submitActionOrder(cur, msg.order, db, stopOpts);
+            setBattleState(res.state);
+            setStepQueue(res.steps);
+            setCursor(0);
+            setIsPlaying(true);
+          }
         }
       },
     });
-  }, [config.mode, config.peerSession]);
+  }, [config.mode, config.peerSession, db, stopOpts]);
 
-  // Execute turn once both online players have submitted
-  useEffect(() => {
-    if (config.mode !== 'online' || !localOrdersSent || !remoteOrdersReceived) return;
-    const allOrders = [...localOrdersSent, ...remoteOrdersReceived];
-    const res = submitTurn(battleState, allOrders, db);
+  const handleFightClick = () => {
+    if (isAnimating || battleState.winner || waitingForRemotePeer) return;
+    playSfx('major');
+    setAimingForId(null);
+
+    const activeId = battleState.awaitingOrderForId;
+    if (!activeId) {
+      const adv = advanceAtbUntilNextHumanTurn(battleState, db, stopOpts);
+      setBattleState(adv.state);
+      setStepQueue(adv.steps);
+      setCursor(0);
+      setIsPlaying(true);
+      return;
+    }
+
+    const ch = battleState.characters[activeId];
+    if (!ch || !ch.alive) return;
+    const ord: PlayerOrder = draftOrders[activeId] ?? {
+      characterInstanceId: activeId,
+      aimId: ch.aimId,
+      act: ch.act,
+      decision: ch.decision,
+    };
+
+    if (config.mode === 'online') {
+      config.peerSession?.send({ type: 'HERO_ORDER', order: ord });
+    }
+
+    const res = submitActionOrder(battleState, ord, db, stopOpts);
     setBattleState(res.state);
     setStepQueue(res.steps);
     setCursor(0);
     setIsPlaying(true);
-    setLocalOrdersSent(null);
-    setRemoteOrdersReceived(null);
-  }, [localOrdersSent, remoteOrdersReceived, battleState, config.mode, db]);
-
-  const collectTeamOrders = (team: TeamSide): PlayerOrder[] => {
-    return battleState.livingIds
-      .filter((id) => battleState.characters[id]?.team === team && battleState.characters[id]?.alive)
-      .map((id) => {
-        const ch = battleState.characters[id];
-        return (
-          draftOrders[id] ?? {
-            characterInstanceId: id,
-            aimId: ch.aimId,
-            act: ch.act,
-            decision: ch.decision,
-          }
-        );
-      });
-  };
-
-  const handleFightClick = () => {
-    if (isAnimating || battleState.winner) return;
-    playSfx('major');
-    setAimingForId(null);
-
-    if (config.mode === 'ai') {
-      const playerOrders = collectTeamOrders(myCanonicalTeam);
-      const aiOrders = generateAiOrders(battleState, foeCanonicalTeam, db);
-      const res = submitTurn(battleState, [...playerOrders, ...aiOrders], db);
-      setBattleState(res.state);
-      setStepQueue(res.steps);
-      setCursor(0);
-      setIsPlaying(true);
-    } else if (config.mode === 'hotseat') {
-      if (planningTeam === 'allies') {
-        setHotseatP1Orders(collectTeamOrders('allies'));
-        setPlanningTeam('enemies');
-      } else {
-        const p2Orders = collectTeamOrders('enemies');
-        const res = submitTurn(battleState, [...(hotseatP1Orders ?? []), ...p2Orders], db);
-        setBattleState(res.state);
-        setStepQueue(res.steps);
-        setCursor(0);
-        setIsPlaying(true);
-        setHotseatP1Orders(null);
-        setPlanningTeam('allies');
-      }
-    } else if (config.mode === 'online') {
-      const myOrders = collectTeamOrders(myCanonicalTeam);
-      config.peerSession?.send({ type: 'TURN_ORDERS', turn: battleState.turn, orders: myOrders });
-      setLocalOrdersSent(myOrders);
-    }
   };
 
   const handleRematch = () => {
     const newSeed = Date.now() >>> 0;
-    const init = createBattleState(config.allyHeroIds, config.enemyHeroIds, db, newSeed, {
+    const start = createBattleState(config.allyHeroIds, config.enemyHeroIds, db, newSeed, {
       allyItems: config.allyItems,
       enemyItems: config.enemyItems,
     });
-    setBattleState(init.state);
-    setStepQueue(init.steps);
+    const advanced = advanceAtbUntilNextHumanTurn(start.state, db, stopOpts);
+    setBattleState(advanced.state);
+    setStepQueue([...start.steps, ...advanced.steps]);
     setCursor(0);
     setIsPlaying(true);
-    setPlanningTeam(myCanonicalTeam);
-    setHotseatP1Orders(null);
   };
 
   const allLivingChars = Object.values(displayedSnapshot.characters).filter((c) => c.alive);
@@ -275,9 +331,10 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
   const canControlChar = (c: BattleCharacter) =>
     !isAnimating &&
     !battleState.winner &&
-    !localOrdersSent &&
+    !waitingForRemotePeer &&
     c.alive &&
-    (config.mode === 'hotseat' ? c.team === planningTeam : c.team === myCanonicalTeam);
+    c.instanceId === battleState.awaitingOrderForId &&
+    (config.mode === 'hotseat' ? true : c.team === myCanonicalTeam);
 
   const renderCharacterCard = (c: BattleCharacter) => {
     const ord = draftOrders[c.instanceId];
@@ -334,6 +391,8 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
         className={`relative rounded-2xl border bg-slate-900/90 p-3.5 transition ${
           aimingForId
             ? 'cursor-crosshair border-amber-400/80 ring-2 ring-amber-400/30 hover:bg-slate-800'
+            : isControlled
+            ? 'border-amber-400/80 ring-2 ring-amber-400/30'
             : isCasterFlashing
             ? 'animate-caster-glow border-amber-400'
             : isTargetFlashing
@@ -377,6 +436,8 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
             </div>
 
             <LifeBar current={c.status.Current_Life} max={c.status.Maximum_Life} />
+
+            <AtbAndCastBars character={c} />
 
             {totalBarrier > 0 && (
               <div className="flex items-center gap-1.5 text-[11px] font-semibold text-cyan-300">
@@ -743,16 +804,18 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
             </span>
           )}
           <span className="rounded-xl bg-amber-500/20 px-3 py-1 text-xs font-black text-amber-300">
-            TURN {displayedSnapshot.turn}
+            WORLD TURN {displayedSnapshot.turn}
           </span>
           <span className="text-xs font-medium text-slate-300">
-            {config.mode === 'hotseat' && !isAnimating
-              ? `Planning: ${planningTeam === 'allies' ? 'Player 1 (Left)' : 'Player 2 (Right)'}`
-              : localOrdersSent
-              ? `Waiting for ${config.opponentUsername ?? 'Friend'}...`
+            {waitingForRemotePeer
+              ? `Waiting for ${config.opponentUsername ?? 'Friend'} (${activeAwaitingChar?.name})...`
               : isAnimating
-              ? 'Resolving Turn Events...'
-              : 'Choose Skills & Targets'}
+              ? 'Resolving ATB Timeline...'
+              : activeAwaitingChar
+              ? `${activeAwaitingChar.name}'s Turn (${
+                  activeAwaitingChar.team === 'allies' ? 'Left Squad' : 'Right Squad'
+                }) — Pick Skill & Target`
+              : 'ATB Idle'}
           </span>
           {aimingForId && (
             <span className="animate-pulse rounded-lg bg-amber-500 px-2.5 py-1 text-xs font-bold text-slate-950">
@@ -834,6 +897,65 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
         </div>
       </div>
 
+      {/* World Turn Clock & Upcoming ATB Timeline */}
+      <div className="rounded-2xl border border-slate-800 bg-slate-900/75 px-4 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-[220px] flex-1 items-center gap-2.5">
+            <Clock className="h-4 w-4 shrink-0 text-amber-400" />
+            <div className="flex-1">
+              <div className="flex items-center justify-between text-[10px] font-bold">
+                <span className="text-amber-200">
+                  World Turn Clock (Periodic &amp; Expiration Tick)
+                </span>
+                <span className="font-mono text-slate-300">
+                  {Math.round(displayedSnapshot.world.momentum)} / {displayedSnapshot.world.threshold} · SPD{' '}
+                  {displayedSnapshot.world.speed}
+                </span>
+              </div>
+              <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                <div
+                  className="h-full bg-gradient-to-r from-amber-500 to-orange-400 transition-all duration-300"
+                  style={{
+                    width: `${Math.max(
+                      0,
+                      Math.min(
+                        100,
+                        (displayedSnapshot.world.momentum / Math.max(1, displayedSnapshot.world.threshold)) * 100
+                      )
+                    )}%`,
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+              Next Up:
+            </span>
+            {timelinePreview.map((item) => (
+              <span
+                key={item.id}
+                className={`flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-semibold ${
+                  item.kind === 'world'
+                    ? 'border-amber-500/40 bg-amber-950/35 text-amber-200'
+                    : item.kind === 'cast'
+                    ? 'border-violet-500/40 bg-violet-950/35 text-violet-200'
+                    : item.team === myCanonicalTeam
+                    ? 'border-emerald-500/35 bg-emerald-950/30 text-emerald-200'
+                    : 'border-rose-500/35 bg-rose-950/30 text-rose-200'
+                }`}
+              >
+                {item.kind === 'cast' && <span>⚡</span>}
+                {item.kind === 'world' && <span>🌐</span>}
+                <span className="max-w-[110px] truncate">{item.name}</span>
+                <span className="font-mono text-[9px] opacity-75">+{item.eta}s</span>
+              </span>
+            ))}
+          </div>
+        </div>
+      </div>
+
       {/* Active Global Fields Banner */}
       {displayedSnapshot.activeFields.length > 0 && (
         <div className="flex flex-wrap items-center justify-center gap-2 rounded-xl border border-orange-500/30 bg-orange-950/20 px-4 py-2">
@@ -879,16 +1001,16 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
           {!isAnimating && !displayedSnapshot.winner && (
             <button
               type="button"
-              disabled={Boolean(localOrdersSent)}
+              disabled={waitingForRemotePeer}
               onClick={handleFightClick}
               className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-5 py-2.5 text-sm font-black text-slate-950 shadow-lg transition hover:scale-105 disabled:opacity-40"
             >
               <Swords className="h-4 w-4" />
-              {config.mode === 'hotseat' && planningTeam === 'allies'
-                ? 'LOCK P1 ORDERS'
-                : localOrdersSent
+              {waitingForRemotePeer
                 ? 'WAITING...'
-                : 'FIGHT!'}
+                : activeAwaitingChar
+                ? `CAST · ${activeAwaitingChar.name.split(' ')[0].toUpperCase()}`
+                : 'ADVANCE ATB'}
             </button>
           )}
         </div>

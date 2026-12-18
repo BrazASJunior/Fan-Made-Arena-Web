@@ -33,6 +33,7 @@ export type PresetKey =
   | 'forceBonus'
   | 'statusLife'
   | 'statusSpeed'
+  | 'statusMomentum'
   | 'accuracy'
   | 'chance'
   | 'heroHp'
@@ -52,6 +53,7 @@ export const ALL_PRESET_KEYS: PresetKey[] = [
   'forceBonus',
   'statusLife',
   'statusSpeed',
+  'statusMomentum',
   'accuracy',
   'chance',
   'heroHp',
@@ -71,10 +73,12 @@ export interface RawBalanceWeights {
   protectionClassWideMultiplier: number;
   powerVulnerabilityWeight: number;
   bonusResistanceWeight: number;
+  criticalForceWeightMultiplier: number;
   statusMaxLifeWeight: number;
   statusCurrentLifeWeight: number;
   statusMinLifeWeight: number;
   statusSpeedWeight: number;
+  statusMomentumWeight: number;
   barrierPerCharge: number;
   barrierElementExtraFactor: number;
   stackDiminishingFactor: number;
@@ -104,6 +108,7 @@ export interface NestedBalanceWeights {
   minConditionLikelihood: number;
   heroBaseHp: number;
   heroHpWeight: number;
+  heroBaseSpeed: number;
   heroSpeedWeight: number;
   minionHpWeight: number;
   minionMaxHpDeltaWeight: number;
@@ -119,17 +124,17 @@ export interface BalanceConfig {
 }
 
 export const DEFAULT_BALANCE_CONFIG: BalanceConfig = {
-  version: 1,
+  version: 2,
   presets: {
     priority: {
-      title: 'Action / Effect Priority (Speed)',
-      unit: 'SPD',
+      title: 'Action Casting Time (ATB)',
+      unit: 'cast',
       tiers: [
-        { label: '1', value: 10, color: 'red', hint: 'Extreme Slow (10)', adverb: 'Very slowly', balancePoints: -100 },
-        { label: '2', value: 50, color: 'yellow', hint: 'Slow (50)', adverb: 'Slowly', balancePoints: -25 },
-        { label: '3', value: 100, color: 'white', hint: 'Common (100)', adverb: '', balancePoints: 0 },
-        { label: '4', value: 200, color: 'green', hint: 'Fast (200)', adverb: 'Quickly', balancePoints: 25 },
-        { label: '5', value: 500, color: 'blue', hint: 'Extreme Fast (500)', adverb: 'Instantly', balancePoints: 100 },
+        { label: '1', value: 2000, color: 'red', hint: 'Massive Cast (2000)', adverb: 'After a massive windup', balancePoints: -100 },
+        { label: '2', value: 1000, color: 'yellow', hint: 'Heavy Cast (1000)', adverb: 'Slowly', balancePoints: -25 },
+        { label: '3', value: 500, color: 'white', hint: 'Normal Cast (500)', adverb: '', balancePoints: 0 },
+        { label: '4', value: 250, color: 'green', hint: 'Quick Cast (250)', adverb: 'Quickly', balancePoints: 25 },
+        { label: '5', value: 0, color: 'blue', hint: 'Instant (0)', adverb: 'Instantly', balancePoints: 100 },
       ],
       allowNegative: false,
       min: 0,
@@ -199,25 +204,25 @@ export const DEFAULT_BALANCE_CONFIG: BalanceConfig = {
     },
     forcePower: {
       title: 'Force Power / Vulnerability',
-      unit: '×10%',
+      unit: '%',
       tiers: [
-        { label: '1', value: 1, color: 'red', hint: '+10% Scaling (1)' },
-        { label: '2', value: 2, color: 'yellow', hint: '+20% Scaling (2)' },
-        { label: '3', value: 3, color: 'white', hint: '+30% Scaling (3)' },
-        { label: '4', value: 5, color: 'green', hint: '+50% Scaling (5)' },
-        { label: '5', value: 10, color: 'blue', hint: '+100% Scaling (10)' },
+        { label: '1', value: 10, color: 'red', hint: '+10% Scaling (1.1x / 0.91x)' },
+        { label: '2', value: 25, color: 'yellow', hint: '+25% Scaling (1.25x / 0.8x)' },
+        { label: '3', value: 50, color: 'white', hint: '+50% Scaling (1.5x / 0.67x)' },
+        { label: '4', value: 100, color: 'green', hint: '+100% Scaling (2.0x / 0.5x)' },
+        { label: '5', value: 200, color: 'blue', hint: '+200% Scaling (3.0x / 0.33x)' },
       ],
       allowNegative: true,
     },
     forceBonus: {
-      title: 'Force Bonus / Resistance',
-      unit: 'flat',
+      title: 'Force Potential / Resistance',
+      unit: 'pts',
       tiers: [
-        { label: '1', value: 2, color: 'red', hint: 'Minor (+2)' },
-        { label: '2', value: 5, color: 'yellow', hint: 'Low (+5)' },
-        { label: '3', value: 10, color: 'white', hint: 'Standard (+10)' },
-        { label: '4', value: 15, color: 'green', hint: 'High (+15)' },
-        { label: '5', value: 25, color: 'blue', hint: 'Extreme (+25)' },
+        { label: '1', value: 10, color: 'red', hint: 'Minor (10 -> +1.0 flat / +10% Crit)' },
+        { label: '2', value: 25, color: 'yellow', hint: 'Low (25 -> +2.5 flat / +25% Crit)' },
+        { label: '3', value: 50, color: 'white', hint: 'Standard (50 -> +5.0 flat / +50% Crit)' },
+        { label: '4', value: 100, color: 'green', hint: 'High (100 -> +10.0 flat / +100% Crit)' },
+        { label: '5', value: 200, color: 'blue', hint: 'Extreme (200 -> +20.0 flat / +200% Crit)' },
       ],
       allowNegative: true,
     },
@@ -237,11 +242,23 @@ export const DEFAULT_BALANCE_CONFIG: BalanceConfig = {
       title: 'Status Speed Adjustment',
       unit: 'SPD',
       tiers: [
-        { label: '1', value: 1, color: 'red', hint: 'Slight (+1 Speed)' },
-        { label: '2', value: 2, color: 'yellow', hint: 'Moderate (+2 Speed)' },
-        { label: '3', value: 4, color: 'white', hint: 'Fast (+4 Speed)' },
-        { label: '4', value: 7, color: 'green', hint: 'Very Fast (+7 Speed)' },
-        { label: '5', value: 12, color: 'blue', hint: 'Hyper (+12 Speed)' },
+        { label: '1', value: 10, color: 'red', hint: 'Slight (+10 Speed)' },
+        { label: '2', value: 25, color: 'yellow', hint: 'Moderate (+25 Speed)' },
+        { label: '3', value: 50, color: 'white', hint: 'Fast (+50 Speed)' },
+        { label: '4', value: 100, color: 'green', hint: 'Very Fast (+100 Speed)' },
+        { label: '5', value: 200, color: 'blue', hint: 'Hyper (+200 Speed)' },
+      ],
+      allowNegative: true,
+    },
+    statusMomentum: {
+      title: 'Momentum Adjustment (ATB / World Clock)',
+      unit: 'ATB',
+      tiers: [
+        { label: '1', value: 50, color: 'red', hint: 'Nudge (50 ATB)' },
+        { label: '2', value: 150, color: 'yellow', hint: 'Small Shift (150 ATB)' },
+        { label: '3', value: 300, color: 'white', hint: 'Medium Shift (300 ATB)' },
+        { label: '4', value: 500, color: 'green', hint: 'Half Bar (500 ATB)' },
+        { label: '5', value: 1000, color: 'blue', hint: 'Full Turn Bar (1000 ATB)' },
       ],
       allowNegative: true,
     },
@@ -311,16 +328,17 @@ export const DEFAULT_BALANCE_CONFIG: BalanceConfig = {
       allowNegative: true,
     },
     heroSpeed: {
-      title: 'Character Base Speed Bonus',
+      title: 'Character Base Speed',
       unit: 'SPD',
       tiers: [
-        { label: '1', value: -3, color: 'red', hint: 'Lumbering (-3)' },
-        { label: '2', value: -1, color: 'yellow', hint: 'Heavy (-1)' },
-        { label: '3', value: 0, color: 'white', hint: 'Standard (0)' },
-        { label: '4', value: 2, color: 'green', hint: 'Agile (+2)' },
-        { label: '5', value: 5, color: 'blue', hint: 'Blinding (+5)' },
+        { label: '1', value: 50, color: 'red', hint: 'Lumbering (50 · 0.5x)' },
+        { label: '2', value: 80, color: 'yellow', hint: 'Heavy (80 · 0.8x)' },
+        { label: '3', value: 100, color: 'white', hint: 'Standard (100 · 1.0x)' },
+        { label: '4', value: 125, color: 'green', hint: 'Agile (125 · 1.25x)' },
+        { label: '5', value: 160, color: 'blue', hint: 'Blinding (160 · 1.6x)' },
       ],
-      allowNegative: true,
+      allowNegative: false,
+      min: 1,
     },
     minionHp: {
       title: 'Minion Health Points',
@@ -345,12 +363,14 @@ export const DEFAULT_BALANCE_CONFIG: BalanceConfig = {
     protectionTurnWeight: 14,
     protectionUniversalMultiplier: 1.35,
     protectionClassWideMultiplier: 1.2,
-    powerVulnerabilityWeight: 12,
-    bonusResistanceWeight: 5,
-    statusMaxLifeWeight: 2.2,
-    statusCurrentLifeWeight: 2.8,
-    statusMinLifeWeight: 3.0,
-    statusSpeedWeight: 10,
+    powerVulnerabilityWeight: 1.5,
+    bonusResistanceWeight: 1.5,
+    criticalForceWeightMultiplier: 0.9,
+    statusMaxLifeWeight: 1.5,
+    statusCurrentLifeWeight: 1.5,
+    statusMinLifeWeight: 1.5,
+    statusSpeedWeight: 1.5,
+    statusMomentumWeight: 0.15,
     barrierPerCharge: 2.6,
     barrierElementExtraFactor: 0.4,
     stackDiminishingFactor: 0.45,
@@ -379,10 +399,11 @@ export const DEFAULT_BALANCE_CONFIG: BalanceConfig = {
     minConditionLikelihood: 0.12,
     heroBaseHp: 100,
     heroHpWeight: 1.5,
-    heroSpeedWeight: 10,
+    heroBaseSpeed: 100,
+    heroSpeedWeight: 1.5,
     minionHpWeight: 1.1,
     minionMaxHpDeltaWeight: 0.35,
-    minionSpeedWeight: 4,
+    minionSpeedWeight: 0.75,
     minionActionMultiplier: 1.4,
   },
 };
@@ -393,7 +414,7 @@ export function createDefaultBalanceConfig(): BalanceConfig {
 
 export function normalizeBalanceConfig(partial?: Partial<BalanceConfig> | null): BalanceConfig {
   const base = createDefaultBalanceConfig();
-  if (!partial) return base;
+  if (!partial || (partial.version ?? 1) < base.version) return base;
 
   const presets = { ...base.presets };
   if (partial.presets) {

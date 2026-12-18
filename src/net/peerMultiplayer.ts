@@ -22,6 +22,7 @@ export type NetMessage =
       guestItems?: string[][];
     }
   | { type: 'TURN_ORDERS'; turn: number; orders: PlayerOrder[] }
+  | { type: 'HERO_ORDER'; order: PlayerOrder }
   | { type: 'REMATCH' }
   | { type: 'LEAVE' };
 

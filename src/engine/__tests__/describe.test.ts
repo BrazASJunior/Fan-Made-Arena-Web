@@ -20,8 +20,8 @@ describe('Smart Description Engine', () => {
 
     const model = buildSkillDescriptionModel(harvester!, db, false);
     expect(model.sharedClassification?.label).toBe('Harmless · Morphing · Ability');
-    expect(model.sharedPriority?.priority).toBe(200);
-    expect(model.sharedPriority?.adverb).toBe('Quickly');
+    expect(model.sharedPriority?.priority).toBe(0);
+    expect(model.sharedPriority?.adverb).toBe('Instantly');
     expect(model.summaryText).toBe('Apply 1x Biomass Gathering on all allied heroes.');
   });
 

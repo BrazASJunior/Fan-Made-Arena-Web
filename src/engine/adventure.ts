@@ -416,10 +416,10 @@ export function generateAdventureRewards(
     {
       rarity: 'uncommon' as TalentTier,
       bonusMaxHp: 15,
-      bonusSpeed: 1,
+      bonusSpeed: 10,
       bonusItemSlots: 0,
       title: 'Battle-Hardened Conditioning',
-      description: 'Grants +15 Max Life and +1 Speed permanently for this run.',
+      description: 'Grants +15 Max Life and +10 Speed permanently for this run.',
     },
     {
       rarity: 'rare' as TalentTier,

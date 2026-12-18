@@ -1,4 +1,4 @@
-import { BookOpen, Boxes, Flame, Layers, Shield, Swords } from 'lucide-react';
+import { BookOpen, Boxes, Clock, Flame, Layers, Shield, Sparkles, Swords } from 'lucide-react';
 import {
   ACTION_TAXONOMY,
   ALL_DENIALS,
@@ -9,6 +9,7 @@ import {
   FORCE_META,
   GROUP_FORCES,
   PROTECTION_META,
+  SPECIAL_FORCES,
   getBlockingTaxonomy,
 } from '../../engine/taxonomy';
 
@@ -148,11 +149,59 @@ export function EncyclopediaScreen() {
           ))}
         </div>
         <div className="mt-3 flex flex-wrap gap-2">
-          {GROUP_FORCES.map((gf) => (
+          {[...GROUP_FORCES, ...SPECIAL_FORCES].map((gf) => (
             <span key={gf} className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-200">
               <strong style={{ color: FORCE_META[gf].color }}>{gf}:</strong> {FORCE_META[gf].description}
             </span>
           ))}
+        </div>
+      </section>
+
+      {/* 3b. ATB, Pooled Stat Formula & Criticals */}
+      <section className="rounded-2xl border border-amber-500/30 bg-amber-950/10 p-5">
+        <h2 className="mb-3 flex items-center gap-2 text-base font-bold text-amber-300">
+          <Clock className="h-4 w-4" />
+          3b. ATB Tempo, World Turn Clock, Symmetrical Scaling &amp; Over-Crits
+        </h2>
+        <div className="grid gap-3 text-xs md:grid-cols-3">
+          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5">
+            <div className="mb-1 flex items-center gap-1.5 font-bold text-cyan-300">
+              <Clock className="h-3.5 w-3.5" />
+              ATB Momentum &amp; Cast Bars
+            </div>
+            <p className="leading-relaxed text-slate-300">
+              Combatants fill a <strong>0 → 1000 Momentum</strong> bar at their <strong>Speed</strong> (default <strong>100</strong>). Chosen actions advance along an active <strong>Cast Bar</strong> (`0` Instant → `2000` Massive) at the same Speed. Blocking Denials (`Interrupt`, `Stun`, `Silence`, `Disarm`) shatter an active Cast Bar!
+            </p>
+            <p className="mt-1.5 text-[11px] text-slate-400">
+              An independent <strong>World Turn Clock</strong> (`Speed 100`) ticks Periodic effects &amp; decrements durations whenever it hits `1000`, and can be targeted directly with Status effects (`World` target + `Momentum`).
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5">
+            <div className="mb-1 font-bold text-emerald-300">
+              Pooled Symmetrical Force Math
+            </div>
+            <p className="leading-relaxed text-slate-300">
+              Outgoing intensities combine <strong>Potential</strong> (formerly Bonus) &amp; <strong>Resistance</strong> as `base + 0.1 × (Potential − Resistance)`, then multiply by an inverse-fraction pool:
+            </p>
+            <p className="mt-1.5 rounded bg-slate-900 px-2 py-1 font-mono text-[11px] text-amber-200">
+              x ≥ 0: (1 + x/100) · x &lt; 0: 100/(100 − x)
+            </p>
+            <p className="mt-1 text-[11px] text-slate-400">
+              `+100` Power (`2.0×`) and `-100` Vulnerability (`0.5×`) cancel to exact `1.00×`. Unified `100`-baseline weight matches `1 Max HP = 1 Speed = 1 All Stat`.
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5">
+            <div className="mb-1 flex items-center gap-1.5 font-bold text-amber-300">
+              <Sparkles className="h-3.5 w-3.5" />
+              Critical Force &amp; Over-Crits
+            </div>
+            <p className="leading-relaxed text-slate-300">
+              <strong>Critical</strong> is a special Force outside <strong>All</strong>. <strong>Critical Potential</strong> adds <strong>+1% Crit Chance</strong> per point (minus target <strong>Critical Resistance</strong>). Every `100%` grants a guaranteed <strong>Over-Crit tier</strong>!
+            </p>
+            <p className="mt-1.5 text-[11px] text-slate-400">
+              Base crit bonus is <strong>+50% (`1.5×`)</strong> scaled by `Critical Power + Critical Vulnerability` (`+100` Crit Power → `+100%` / `2.0×`). Applies to all positive intensities (Damage, Heal, Shields, Stacks, Control, Stats) unless `Can Crit` is disabled, firing `CriticalHitting` / `BeingCriticallyHit`.
+            </p>
+          </div>
         </div>
       </section>
 

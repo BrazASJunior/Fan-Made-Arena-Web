@@ -77,12 +77,14 @@ const RAW_FIELDS: Array<{ key: keyof RawBalanceWeights; label: string; step: num
   { key: 'protectionTurnWeight', label: 'Protection Base / Turn', step: 0.5, hint: 'Points per turn of Protection' },
   { key: 'protectionUniversalMultiplier', label: 'Universal Protection Mult', step: 0.05, hint: 'Refuge, Banishment, Incorporeal, Hiding, Hostility' },
   { key: 'protectionClassWideMultiplier', label: 'Class-Wide Protection Mult', step: 0.05, hint: 'Block, Preparation, Nullification' },
-  { key: 'powerVulnerabilityWeight', label: 'Power / Vulnerability Weight', step: 0.5, hint: 'Points per stack of Force Power/Vulnerability' },
-  { key: 'bonusResistanceWeight', label: 'Bonus / Resistance Weight', step: 0.5, hint: 'Points per point of Force Bonus/Resistance' },
+  { key: 'powerVulnerabilityWeight', label: 'Power / Vulnerability Weight', step: 0.1, hint: 'Unified 1-1% scaling weight (+100 Power = +150 pts matching +100 Max HP)' },
+  { key: 'bonusResistanceWeight', label: 'Potential / Resistance Weight', step: 0.1, hint: 'Unified weight for 0.1-flat Potential / Resistance & Critical Chance %' },
+  { key: 'criticalForceWeightMultiplier', label: 'Critical Force Mult', step: 0.05, hint: 'Relative weight multiplier for Critical stats (not inside All)' },
   { key: 'statusCurrentLifeWeight', label: 'Status Current HP Weight', step: 0.1, hint: 'Direct Current Life change per point' },
   { key: 'statusMaxLifeWeight', label: 'Status Max HP Weight', step: 0.1, hint: 'Max Life change per point' },
   { key: 'statusMinLifeWeight', label: 'Status Min HP Weight', step: 0.1, hint: 'Death Threshold change per point' },
-  { key: 'statusSpeedWeight', label: 'Status Speed Weight', step: 0.5, hint: 'Speed stat change per point' },
+  { key: 'statusSpeedWeight', label: 'Status Speed Weight', step: 0.1, hint: 'ATB Speed change per point (100 baseline)' },
+  { key: 'statusMomentumWeight', label: 'Status Momentum Weight', step: 0.05, hint: 'ATB Momentum / World Turn Clock shift per point (1000 = full bar)' },
   { key: 'barrierPerCharge', label: 'Barrier Weight / Shield Pt', step: 0.1, hint: 'Points per point of Barrier durability' },
   { key: 'barrierElementExtraFactor', label: 'Barrier Extra Rules Factor', step: 0.05, hint: 'Share of nested element effects on Barriers' },
   { key: 'stackDiminishingFactor', label: 'Stack Diminishing Rate', step: 0.05, hint: 'Extra value factor per additional stack applied' },
@@ -112,7 +114,8 @@ const NESTED_FIELDS: Array<{ key: keyof NestedBalanceWeights; label: string; ste
   { key: 'minConditionLikelihood', label: 'Min Condition Probability Floor', step: 0.02, hint: 'Minimum probability assumed when a trigger condition is rare in DB' },
   { key: 'heroBaseHp', label: 'Hero Standard Base HP', step: 5, hint: 'HP baseline where Hero HP delta = 0 (default 100)' },
   { key: 'heroHpWeight', label: 'Hero HP Weight / Pt', step: 0.1, hint: 'Hero balance points per HP above/below base' },
-  { key: 'heroSpeedWeight', label: 'Hero Base Speed Weight', step: 1, hint: 'Hero balance points per +1 base Speed' },
+  { key: 'heroBaseSpeed', label: 'Hero Standard Base Speed', step: 5, hint: 'ATB Speed baseline where Speed delta = 0 (default 100 = World Clock)' },
+  { key: 'heroSpeedWeight', label: 'Hero Base Speed Weight', step: 0.1, hint: 'Hero balance points per +1 base Speed above/below 100' },
   { key: 'minionHpWeight', label: 'Minion Current HP Weight', step: 0.1, hint: 'Points per point of Minion starting HP' },
   { key: 'minionMaxHpDeltaWeight', label: 'Minion Max HP Bonus Weight', step: 0.05, hint: 'Points per point of (Max HP - Start HP)' },
   { key: 'minionSpeedWeight', label: 'Minion Speed Weight', step: 0.5, hint: 'Points per +1 Minion base Speed' },
@@ -129,7 +132,7 @@ export function BalancingCenter({ onOpenInDatabase, onEditInForge }: BalancingCe
   const [tab, setTab] = useState<TabKey>('priority');
   const [dirty, setDirty] = useState(false);
   const [toast, setToast] = useState('');
-  const [testPriority, setTestPriority] = useState(200);
+  const [testPriority, setTestPriority] = useState(250);
   const [testStartLifePct, setTestStartLifePct] = useState(50);
   const [testMinLife, setTestMinLife] = useState(-25);
   const [auditCol, setAuditCol] = useState<'all' | Exclude<EntityCollection, 'universes'>>('all');
@@ -310,14 +313,14 @@ export function BalancingCenter({ onOpenInDatabase, onEditInForge }: BalancingCe
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-bold text-white">
-                  Base Priority (Speed) Anchors &amp; Description Adverbs
+                  Action Casting Time (ATB) Anchors &amp; Description Adverbs
                 </h2>
                 <p className="text-xs text-slate-400">
-                  Each colored dot in the Forge sets the Priority value, anchors the balance curve, and picks the adverb used in auto-generated skill descriptions.
+                  Each colored dot sets the Casting Time (2000 = Massive → 0 = Instant), anchors its balance curve, and picks the speed adverb in generated descriptions.
                 </p>
               </div>
               <div className="flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs">
-                <span className="text-slate-400">Test Priority:</span>
+                <span className="text-slate-400">Test Cast Time:</span>
                 <input
                   type="number"
                   value={testPriority}

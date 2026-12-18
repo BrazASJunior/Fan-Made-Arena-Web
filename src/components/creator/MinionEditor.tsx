@@ -5,6 +5,7 @@ import type { EntityCollection, GameDatabase, MinionDef } from '../../types/game
 import { resolveAssetUrl } from '../../utils/assets';
 import { ActionCardEditor } from './ActionCardEditor';
 import { BalanceMeter } from './BalanceMeter';
+import { BaseForcesEditor } from './BaseForcesEditor';
 import { QuickNumberInput } from './QuickNumberInput';
 
 interface MinionEditorProps {
@@ -106,13 +107,19 @@ export function MinionEditor({
             onChange={(v) => onChange({ ...minion, stats: { ...minion.stats, minimumLife: v } })}
           />
           <QuickNumberInput
-            label="Base Speed"
-            tooltip="Turn speed modifier applied to the minion's automatic action priority."
+            label="Base Speed (ATB)"
+            tooltip="Rate at which this Minion fills its ATB Momentum & Cast Bar (100 = standard baseline)."
             value={minion.stats.speed}
             presets={presets.heroSpeed}
             onChange={(v) => onChange({ ...minion, stats: { ...minion.stats, speed: v } })}
           />
         </div>
+
+        <BaseForcesEditor
+          value={minion.baseForces}
+          onChange={(next) => onChange({ ...minion, baseForces: next })}
+          title="Innate Minion Force Affinities"
+        />
 
         <div className="mt-4">
           <BalanceMeter title="Minion Power Value" report={balanceReport} compact />
