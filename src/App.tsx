@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { BookOpen, Database, Home, Layers, Scale, Sparkles, Swords } from 'lucide-react';
+import { BookOpen, Compass, Database, Home, Layers, Scale, Sparkles, Swords } from 'lucide-react';
+import { AdventureScreen } from './components/adventure/AdventureScreen';
 import { BalancingCenter } from './components/balance/BalancingCenter';
 import { BattleScreen } from './components/battle/BattleScreen';
 import { CreatorWorkshop } from './components/creator/CreatorWorkshop';
@@ -9,7 +10,13 @@ import { HeroSelectScreen, type MatchLaunchConfig, type PlayMode } from './compo
 import { HomeScreen, type AppScreen } from './components/lobby/HomeScreen';
 import { DatabaseSettingsModal } from './components/settings/DatabaseSettingsModal';
 import { useDatabase } from './context/DatabaseContext';
-import type { EntityRef } from './types/game';
+import {
+  compileAdventureBattleConfig,
+  loadAdventureRun,
+  recordAdventureBattleOutcome,
+  saveAdventureRun,
+} from './engine/adventure';
+import type { AdventureRunState, EntityRef } from './types/game';
 import { resolveAssetUrl } from './utils/assets';
 
 export function App() {
@@ -17,9 +24,36 @@ export function App() {
   const [screen, setScreen] = useState<AppScreen>('home');
   const [selectModeHint, setSelectModeHint] = useState<PlayMode>('ai');
   const [activeMatch, setActiveMatch] = useState<MatchLaunchConfig | null>(null);
+  const [adventureRun, setAdventureRun] = useState<AdventureRunState | null>(() => loadAdventureRun());
   const [showDbModal, setShowDbModal] = useState(false);
   const [databaseTargetRef, setDatabaseTargetRef] = useState<EntityRef | null>(null);
   const [forgeTargetRef, setForgeTargetRef] = useState<EntityRef | null>(null);
+
+  const updateAdventureRun = (next: AdventureRunState | null) => {
+    setAdventureRun(next);
+    saveAdventureRun(next);
+  };
+
+  const launchAdventureBattle = (currentRun: AdventureRunState) => {
+    const compiled = compileAdventureBattleConfig(currentRun, db);
+    setActiveMatch({
+      mode: 'ai',
+      seed: compiled.seed,
+      allyHeroIds: compiled.allyHeroIds,
+      enemyHeroIds: compiled.enemyHeroIds,
+      allyItems: compiled.allyItems,
+      enemyItems: compiled.enemyItems,
+      matchDb: compiled.matchDb,
+      adventureMeta: {
+        wave: compiled.wave,
+        tier: compiled.tier,
+        title: compiled.title,
+      },
+      localUsername: 'Expedition',
+      opponentUsername: `Wave ${compiled.wave} (${compiled.tier.toUpperCase()})`,
+    });
+    setScreen('battle');
+  };
 
   const navigate = (nextScreen: AppScreen, modeHint?: PlayMode) => {
     if (modeHint) setSelectModeHint(modeHint);
@@ -72,6 +106,7 @@ export function App() {
               {(
                 [
                   ['home', 'Lobby', Home],
+                  ['adventure', 'Adventure', Compass],
                   ['select', 'Play', Swords],
                   ['database', 'Database', Layers],
                   ['forge', 'Character Forge', Sparkles],
@@ -127,14 +162,32 @@ export function App() {
           }}
         />
       )}
+      {screen === 'adventure' && (
+        <AdventureScreen
+          run={adventureRun}
+          onUpdateRun={updateAdventureRun}
+          onStartEncounterBattle={launchAdventureBattle}
+        />
+      )}
       {screen === 'battle' && activeMatch && (
         <BattleScreen
           config={activeMatch}
           onExit={() => {
+            const wasAdventure = Boolean(activeMatch.adventureMeta);
             activeMatch.peerSession?.close();
             setActiveMatch(null);
-            setScreen('select');
+            setScreen(wasAdventure ? 'adventure' : 'select');
           }}
+          onAdventureResult={
+            activeMatch.adventureMeta && adventureRun
+              ? ({ outcome, turns }) => {
+                  const nextRun = recordAdventureBattleOutcome(adventureRun, outcome, turns, db);
+                  updateAdventureRun(nextRun);
+                  setActiveMatch(null);
+                  setScreen('adventure');
+                }
+              : undefined
+          }
         />
       )}
       {screen === 'database' && (

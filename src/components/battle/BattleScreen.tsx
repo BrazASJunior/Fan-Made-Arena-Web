@@ -38,6 +38,7 @@ import type { MatchLaunchConfig } from '../lobby/HeroSelectScreen';
 interface BattleScreenProps {
   config: MatchLaunchConfig;
   onExit: () => void;
+  onAdventureResult?: (result: { outcome: 'victory' | 'defeat'; turns: number }) => void;
 }
 
 const SPEED_MS: Record<string, number> = {
@@ -73,7 +74,7 @@ function LifeBar({ current, max }: { current: number; max: number }) {
   );
 }
 
-export function BattleScreen({ config, onExit }: BattleScreenProps) {
+export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreenProps) {
   const db = config.matchDb;
 
   // Determine which canonical team belongs to the local player's left side
@@ -727,7 +728,20 @@ export function BattleScreen({ config, onExit }: BattleScreenProps) {
     <div className="mx-auto max-w-7xl space-y-4 p-4 pb-10">
       {/* Top Battle HUD */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/90 px-4 py-3">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          {config.adventureMeta && (
+            <span
+              className={`rounded-xl border px-3 py-1 text-xs font-black uppercase ${
+                config.adventureMeta.tier === 'boss'
+                  ? 'border-amber-500/50 bg-amber-500/20 text-amber-200'
+                  : config.adventureMeta.tier === 'elite'
+                    ? 'border-violet-500/50 bg-violet-500/20 text-violet-200'
+                    : 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
+              }`}
+            >
+              Wave {config.adventureMeta.wave} · {config.adventureMeta.tier} — {config.adventureMeta.title}
+            </span>
+          )}
           <span className="rounded-xl bg-amber-500/20 px-3 py-1 text-xs font-black text-amber-300">
             TURN {displayedSnapshot.turn}
           </span>
@@ -947,21 +961,46 @@ export function BattleScreen({ config, onExit }: BattleScreenProps) {
               Battle finished on Turn {displayedSnapshot.turn}.
             </p>
             <div className="mt-6 flex justify-center gap-3">
-              {config.mode !== 'online' && (
+              {config.adventureMeta && onAdventureResult ? (
                 <button
-                  onClick={handleRematch}
-                  className="flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2.5 text-xs font-bold text-slate-950 hover:bg-amber-400"
+                  onClick={() => {
+                    playSfx(displayedSnapshot.winner === myCanonicalTeam ? 'major' : 'mid');
+                    onAdventureResult({
+                      outcome:
+                        displayedSnapshot.winner === myCanonicalTeam ? 'victory' : 'defeat',
+                      turns: displayedSnapshot.turn,
+                    });
+                  }}
+                  className={`flex items-center gap-1.5 rounded-xl px-5 py-2.5 text-xs font-black shadow-lg ${
+                    displayedSnapshot.winner === myCanonicalTeam
+                      ? 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
+                      : 'bg-rose-500 text-white hover:bg-rose-400'
+                  }`}
                 >
-                  <RotateCcw className="h-4 w-4" />
-                  Rematch
+                  <Trophy className="h-4 w-4" />
+                  {displayedSnapshot.winner === myCanonicalTeam
+                    ? `CLAIM REWARD (Wave ${config.adventureMeta.wave} Cleared)`
+                    : 'VIEW RUN SUMMARY'}
                 </button>
+              ) : (
+                <>
+                  {config.mode !== 'online' && (
+                    <button
+                      onClick={handleRematch}
+                      className="flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2.5 text-xs font-bold text-slate-950 hover:bg-amber-400"
+                    >
+                      <RotateCcw className="h-4 w-4" />
+                      Rematch
+                    </button>
+                  )}
+                  <button
+                    onClick={onExit}
+                    className="rounded-xl border border-slate-700 bg-slate-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-700"
+                  >
+                    Back to Lobby
+                  </button>
+                </>
               )}
-              <button
-                onClick={onExit}
-                className="rounded-xl border border-slate-700 bg-slate-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-700"
-              >
-                Back to Lobby
-              </button>
             </div>
           </div>
         </div>

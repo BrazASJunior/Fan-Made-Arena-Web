@@ -47,7 +47,12 @@ import {
   pruneInvalidTalentAllocations,
 } from '../../engine/talents';
 import { generateRoomCode, PeerSession, type PeerConnectionStatus } from '../../net/peerMultiplayer';
-import type { GameDatabase, HeroDef, HeroTalentAllocation } from '../../types/game';
+import type {
+  AdventureEncounterTier,
+  GameDatabase,
+  HeroDef,
+  HeroTalentAllocation,
+} from '../../types/game';
 import { resolveAssetUrl } from '../../utils/assets';
 import { playSfx } from '../../utils/sound';
 import { DetailsModal } from '../common/DetailsModal';
@@ -63,6 +68,11 @@ export interface MatchLaunchConfig {
   allyItems?: string[][];
   enemyItems?: string[][];
   matchDb: GameDatabase;
+  adventureMeta?: {
+    wave: number;
+    tier: AdventureEncounterTier;
+    title: string;
+  };
   localRole?: 'host' | 'guest';
   peerSession?: PeerSession;
   localUsername?: string;

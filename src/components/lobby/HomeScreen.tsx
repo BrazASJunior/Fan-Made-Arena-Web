@@ -1,8 +1,17 @@
-import { BookOpen, Cpu, Database, Globe2, Scale, Sparkles, Swords, Users } from 'lucide-react';
+import { BookOpen, Compass, Cpu, Database, Globe2, Scale, Sparkles, Swords, Users } from 'lucide-react';
 import { useDatabase } from '../../context/DatabaseContext';
+import { loadAdventureBestWave, loadAdventureRun } from '../../engine/adventure';
 import { resolveAssetUrl } from '../../utils/assets';
 
-export type AppScreen = 'home' | 'select' | 'battle' | 'database' | 'forge' | 'balancing' | 'encyclopedia';
+export type AppScreen =
+  | 'home'
+  | 'select'
+  | 'adventure'
+  | 'battle'
+  | 'database'
+  | 'forge'
+  | 'balancing'
+  | 'encyclopedia';
 
 interface HomeScreenProps {
   onNavigate: (screen: AppScreen, modeHint?: 'ai' | 'hotseat' | 'online') => void;
@@ -11,6 +20,8 @@ interface HomeScreenProps {
 
 export function HomeScreen({ onNavigate, onOpenDbSettings }: HomeScreenProps) {
   const { db, config } = useDatabase();
+  const activeAdventure = loadAdventureRun();
+  const bestAdventureWave = loadAdventureBestWave();
 
   return (
     <div className="relative min-h-[calc(100vh-56px)] overflow-hidden">
@@ -50,7 +61,35 @@ export function HomeScreen({ onNavigate, onOpenDbSettings }: HomeScreenProps) {
         </div>
 
         {/* Primary Play Cards */}
-        <div className="mt-10 grid w-full gap-4 sm:grid-cols-3">
+        <div className="mt-10 grid w-full gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <button
+            onClick={() => onNavigate('adventure')}
+            className="group flex flex-col items-start rounded-2xl border border-emerald-500/45 bg-gradient-to-br from-emerald-950/35 to-slate-900/90 p-5 text-left shadow-lg transition hover:-translate-y-0.5 hover:border-emerald-400"
+          >
+            <div className="mb-3 flex w-full items-center justify-between gap-2">
+              <div className="rounded-xl bg-emerald-500/20 p-2.5 text-emerald-300 transition group-hover:bg-emerald-500 group-hover:text-slate-950">
+                <Compass className="h-6 w-6" />
+              </div>
+              {activeAdventure && activeAdventure.phase !== 'gameover' ? (
+                <span className="rounded-full border border-emerald-400/50 bg-emerald-500/20 px-2.5 py-0.5 text-[10px] font-bold text-emerald-200">
+                  Resume Wave {activeAdventure.wave}
+                </span>
+              ) : bestAdventureWave > 0 ? (
+                <span className="rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-bold text-amber-200">
+                  Best: {bestAdventureWave} Wins
+                </span>
+              ) : (
+                <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                  ROGUELIKE
+                </span>
+              )}
+            </div>
+            <h2 className="text-lg font-bold text-white">Endless Adventure</h2>
+            <p className="mt-1 text-xs leading-relaxed text-slate-400">
+              Battle escalating waves, draft ranked talents &amp; recruits after each fight, and swap persistent gear across your party.
+            </p>
+          </button>
+
           <button
             onClick={() => onNavigate('select', 'ai')}
             className="group flex flex-col items-start rounded-2xl border border-amber-500/40 bg-slate-900/85 p-5 text-left shadow-lg transition hover:-translate-y-0.5 hover:border-amber-400 hover:bg-slate-900"

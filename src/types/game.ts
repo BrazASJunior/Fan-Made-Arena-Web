@@ -951,6 +951,88 @@ export interface BattleSnapshot {
   activeFields: ActiveElementInstance[];
 }
 
+// ---------- Roguelike Adventure Mode Types ----------
+
+export type AdventureEncounterTier = 'standard' | 'elite' | 'boss';
+
+export type AdventurePhase = 'camp' | 'reward' | 'gameover';
+
+export interface AdventurePartyMember {
+  slotId: string;
+  heroId: string;
+  talents: HeroTalentAllocation[];
+  itemIds: string[];
+  bonusMaxHp: number;
+  bonusSpeed: number;
+  bonusItemSlots: number;
+}
+
+export type AdventureRewardOption =
+  | {
+      id: string;
+      kind: 'talent';
+      rarity: TalentTier;
+      targetSlotId: string;
+      talentId: string;
+      nextRank: number;
+    }
+  | {
+      id: string;
+      kind: 'item';
+      rarity: TalentTier;
+      itemId: string;
+    }
+  | {
+      id: string;
+      kind: 'recruit';
+      rarity: TalentTier;
+      heroId: string;
+    }
+  | {
+      id: string;
+      kind: 'statBoost';
+      rarity: TalentTier;
+      targetSlotId: string;
+      bonusMaxHp: number;
+      bonusSpeed: number;
+      bonusItemSlots?: number;
+      title: string;
+      description: string;
+    };
+
+export interface AdventureEncounterPreview {
+  wave: number;
+  tier: AdventureEncounterTier;
+  title: string;
+  seed: number;
+  enemyHeroIds: string[];
+  enemyTalents: HeroTalentAllocation[][];
+  enemyItems: string[][];
+}
+
+export interface AdventureRunHistoryEntry {
+  wave: number;
+  tier: AdventureEncounterTier;
+  outcome: 'victory' | 'defeat';
+  turns: number;
+  rewardSummary?: string;
+}
+
+export interface AdventureRunState {
+  id: string;
+  seed: number;
+  wave: number;
+  victories: number;
+  maxPartySize: number;
+  phase: AdventurePhase;
+  party: AdventurePartyMember[];
+  stashItemIds: string[];
+  rerollsRemaining: number;
+  pendingRewards: AdventureRewardOption[];
+  nextEncounter: AdventureEncounterPreview;
+  history: AdventureRunHistoryEntry[];
+}
+
 export interface BattleState {
   seed: number;
   rngState: number;
