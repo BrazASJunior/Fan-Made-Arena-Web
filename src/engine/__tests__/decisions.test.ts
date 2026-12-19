@@ -4,8 +4,14 @@ import type { ElementDef, HeroDef, SkillDef, TraitDef } from '../../types/game';
 import { generateAiOrders } from '../ai';
 import { evaluateSkillBalance } from '../balance';
 import { createBattleState, submitTurn } from '../battleEngine';
-import { clampDecisionForSkill, resolveRuntimeDecisionChoices } from '../decisions';
+import {
+  clampDecisionForSkill,
+  resolveActionIcon,
+  resolveDecisionOptionIcon,
+  resolveRuntimeDecisionChoices,
+} from '../decisions';
 import { describeSkillOrTrait } from '../describe';
+import { buildDynamicAssetGallery } from '../../utils/assets';
 
 describe('Decisions 2.0 (Named Choices, Numeric Sliders, Stored Pickers & Formulas)', () => {
   it('supports rich named choices filtering both Actions and individual Effects', () => {
@@ -26,13 +32,13 @@ describe('Decisions 2.0 (Named Choices, Numeric Sliders, Stored Pickers & Formul
           {
             value: 1,
             label: 'Fire Cleave',
-            icon: './assets/images/Fire.png',
+            icon: './assets/images/Empty.png',
             description: 'Deal 15 Fire damage to enemy',
           },
           {
             value: 2,
             label: 'Holy Mend',
-            icon: './assets/images/Holy.png',
+            icon: './assets/images/Tittle.png',
             description: 'Heal self for 20 Holy',
           },
         ],
@@ -120,7 +126,7 @@ describe('Decisions 2.0 (Named Choices, Numeric Sliders, Stored Pickers & Formul
       db
     );
     expect(resolved.mode).toBe('choices');
-    expect(resolved.options[0].icon).toBe('./assets/images/Fire.png');
+    expect(resolved.options[0].icon).toBe('./assets/images/Empty.png');
     expect(resolved.options[1].description).toBe('Heal self for 20 Holy');
 
     // Choice #1 -> deals 15 Fire damage to B, does NOT heal A
@@ -398,7 +404,7 @@ describe('Decisions 2.0 (Named Choices, Numeric Sliders, Stored Pickers & Formul
       name: 'Alpha Carapace',
       title: '',
       text: '',
-      icon: './assets/images/Armor.png',
+      icon: './assets/images/elements/Biomass.png',
       links: [],
       duration: 3,
       stackable: false,
@@ -413,7 +419,7 @@ describe('Decisions 2.0 (Named Choices, Numeric Sliders, Stored Pickers & Formul
       name: 'Beta Venom',
       title: '',
       text: '',
-      icon: './assets/images/Toxic.png',
+      icon: './assets/images/elements/Failed Larvae.png',
       links: [],
       duration: 3,
       stackable: false,
@@ -553,5 +559,100 @@ describe('Decisions 2.0 (Named Choices, Numeric Sliders, Stored Pickers & Formul
     const aiOrders = generateAiOrders(s0, 'allies', db);
     expect(aiOrders[0].decision).toBeGreaterThanOrEqual(1);
     expect(aiOrders[0].decision).toBeLessThanOrEqual(2);
+  });
+
+  it('inherits Action <-> Decision <-> Skill icons bidirectionally and builds a deduplicated dynamic gallery', () => {
+    const db = createSeedDatabase();
+    const skill: SkillDef = {
+      id: 'sk_inherit_test',
+      name: 'Inherit Test',
+      title: '',
+      text: '',
+      icon: './assets/images/skills/Vine Whip.jpeg',
+      links: [],
+      decisionBounds: 3,
+      decisionConfig: {
+        mode: 'choices',
+        options: [
+          { value: 1, label: 'Opt With Icon', icon: './assets/images/elements/Bulb.jpeg' },
+          { value: 2, label: 'Opt Inherits From Action', icon: '' },
+          { value: 3, label: 'Opt Falls Back To Skill', icon: './assets/images/Empty.png' },
+        ],
+      },
+      actions: [
+        {
+          id: 'a1',
+          name: 'A1',
+          icon: '', // should inherit Opt #1's icon
+          priority: 100,
+          castTime: 250,
+          actionClass: 'Ability',
+          actionType: 'Harmless',
+          actionStyle: 'Morphing',
+          caster: 'Self',
+          target: 'Aim',
+          decisionBound: 1,
+          effects: [],
+        },
+        {
+          id: 'a2',
+          name: 'A2',
+          icon: './assets/images/skills/Solar Beam.jpeg', // explicit override; Opt #2 inherits this!
+          priority: 100,
+          castTime: 250,
+          actionClass: 'Ability',
+          actionType: 'Harmless',
+          actionStyle: 'Morphing',
+          caster: 'Self',
+          target: 'Aim',
+          decisionBound: 2,
+          effects: [],
+        },
+        {
+          id: 'a3',
+          name: 'A3',
+          icon: '', // falls back to skill icon
+          priority: 100,
+          castTime: 250,
+          actionClass: 'Ability',
+          actionType: 'Harmless',
+          actionStyle: 'Morphing',
+          caster: 'Self',
+          target: 'Aim',
+          decisionBound: 3,
+          effects: [],
+        },
+      ],
+    };
+
+    expect(resolveActionIcon(skill.actions[0], skill)).toBe('./assets/images/elements/Bulb.jpeg');
+    expect(resolveActionIcon(skill.actions[1], skill)).toBe('./assets/images/skills/Solar Beam.jpeg');
+    expect(resolveActionIcon(skill.actions[2], skill)).toBe('./assets/images/skills/Vine Whip.jpeg');
+
+    const opts = skill.decisionConfig!.options!;
+    expect(resolveDecisionOptionIcon(opts[0], skill)).toBe('./assets/images/elements/Bulb.jpeg');
+    expect(resolveDecisionOptionIcon(opts[1], skill)).toBe('./assets/images/skills/Solar Beam.jpeg');
+    expect(resolveDecisionOptionIcon(opts[2], skill)).toBe('./assets/images/skills/Vine Whip.jpeg');
+
+    // Dynamic gallery merges local folder scan + DB icons + uploaded data URLs without duplicates
+    const uploadedDataUrl = 'data:image/webp;base64,AAAA1111';
+    db.heroes[0].icon = uploadedDataUrl;
+    const gallery = buildDynamicAssetGallery(db, {
+      characters: [
+        { label: 'Bulbasaur', path: './assets/images/characters/Bulbasaur.jpeg' },
+        { label: 'NewLocal', path: './assets/images/characters/NewLocal.png' },
+      ],
+      skills: [],
+      elements: [],
+      universes: [],
+    });
+
+    const uploadedGroup = gallery.find((g) => g.title.includes('Uploaded'));
+    expect(uploadedGroup?.items.some((i) => i.path === uploadedDataUrl)).toBe(true);
+
+    const charGroup = gallery.find((g) => g.title === 'Characters')!;
+    const bulbaMatches = charGroup.items.filter((i) => i.path.includes('Bulbasaur.jpeg'));
+    expect(bulbaMatches).toHaveLength(1);
+    expect(charGroup.items.some((i) => i.path.includes('NewLocal.png'))).toBe(true);
   });
 });

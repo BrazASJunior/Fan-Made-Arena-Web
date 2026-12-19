@@ -140,12 +140,27 @@ export function HeroEditor({
               </div>
             </div>
             <div className="sm:col-span-2">
-              <label className="mb-1 block text-xs font-medium text-slate-400">Lore & Playstyle Summary</label>
+              <label className="mb-1 block text-xs font-medium text-slate-400">
+                Brief <span className="text-slate-500">(Succinct functional summary)</span>
+              </label>
               <textarea
-                rows={3}
+                rows={2}
                 value={hero.text}
+                placeholder="Concise summary of the hero's playstyle and role..."
                 onChange={(e) => onChange({ ...hero, text: e.target.value })}
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs leading-relaxed text-slate-200"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-medium text-slate-400">
+                Lore <span className="text-slate-500">(Optional — pure immersion / flavor text)</span>
+              </label>
+              <textarea
+                rows={2}
+                value={hero.lore ?? ''}
+                placeholder="Optional backstory or quote (no gameplay rules)..."
+                onChange={(e) => onChange({ ...hero, lore: e.target.value || undefined })}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs italic leading-relaxed text-slate-300 placeholder:not-italic placeholder:text-slate-600"
               />
             </div>
             <div className="sm:col-span-2">
@@ -350,6 +365,18 @@ export function HeroEditor({
                   </div>
                 </div>
 
+                {item?.text && (
+                  <p className="mt-2.5 border-l-2 border-slate-700/70 pl-2.5 text-[11px] italic leading-relaxed text-slate-400">
+                    <RichEntityText
+                      text={item.text}
+                      db={db}
+                      excludeRef={itemRef}
+                      preferredRefs={linkedRefs}
+                      onNavigate={onOpenInDatabase}
+                    />
+                  </p>
+                )}
+
                 {item && (
                   <div className="mt-2.5">
                     <SkillMechanicsView
@@ -360,18 +387,6 @@ export function HeroEditor({
                       compact
                     />
                   </div>
-                )}
-
-                {item?.text && (
-                  <p className="mt-2 border-l-2 border-slate-700/70 pl-2.5 text-[11px] italic leading-relaxed text-slate-400">
-                    <RichEntityText
-                      text={item.text}
-                      db={db}
-                      excludeRef={itemRef}
-                      preferredRefs={linkedRefs}
-                      onNavigate={onOpenInDatabase}
-                    />
-                  </p>
                 )}
               </div>
             );

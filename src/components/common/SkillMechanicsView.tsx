@@ -6,6 +6,7 @@ import {
   type DescribedEffectNode,
 } from '../../engine/describe';
 import { collectEntityReferences } from '../../engine/entityLinks';
+import { resolveActionIcon } from '../../engine/decisions';
 import type { EntityRef, GameDatabase, SkillDef, TraitDef } from '../../types/game';
 import { resolveAssetUrl } from '../../utils/assets';
 import { RichEntityText } from './RichEntityText';
@@ -231,7 +232,7 @@ export function SkillMechanicsView({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <img
-                    src={resolveAssetUrl(da.action.icon)}
+                    src={resolveAssetUrl(resolveActionIcon(da.action, item))}
                     alt=""
                     className="h-6 w-6 rounded border border-slate-700 object-cover"
                   />

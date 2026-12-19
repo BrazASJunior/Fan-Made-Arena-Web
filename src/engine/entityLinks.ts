@@ -151,6 +151,18 @@ const TOKEN_COLLECTION_PRIORITY: Record<EntityCollection, number> = {
   universes: 1,
 };
 
+export function getMinionInnateBuffIds(minion: MinionDef): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const id of [...(minion.innateBuffIds ?? []), ...(minion.innateBuffId ? [minion.innateBuffId] : [])]) {
+    if (id && !seen.has(id)) {
+      seen.add(id);
+      out.push(id);
+    }
+  }
+  return out;
+}
+
 export function resolveEntity(db: GameDatabase, ref: EntityRef): FMThingBase | undefined {
   const list = db[ref.collection] as FMThingBase[] | undefined;
   return list?.find((item) => item.id === ref.id);
@@ -295,6 +307,12 @@ export function collectEntityReferences(
           )
         );
       }
+      if (eff.targetFilterDefId) {
+        pushRef(findRefById(db, eff.targetFilterDefId, ['minions', 'heroes']));
+      }
+      if (eff.casterFilterDefId) {
+        pushRef(findRefById(db, eff.casterFilterDefId, ['minions', 'heroes']));
+      }
     }
   };
 
@@ -363,6 +381,9 @@ export function collectEntityReferences(
     scanTriggers(el.triggers);
   } else if (collection === 'minions') {
     const m = entity as MinionDef;
+    for (const buffId of getMinionInnateBuffIds(m)) {
+      pushRef({ collection: 'buffs', id: buffId });
+    }
     scanAction(m.action);
   } else if (collection === 'talents') {
     const tal = entity as TalentDef;
@@ -436,6 +457,8 @@ export function collectBacklinks(target: EntityRef, db: GameDatabase): EntityBac
           via = 'Default Gear';
         }
         else via = 'Linked';
+      } else if (col === 'minions' && target.collection === 'buffs' && getMinionInnateBuffIds(item as MinionDef).includes(target.id)) {
+        via = 'Innate Buff';
       } else if (col === 'skills' || col === 'traits' || col === 'minions') {
         via = 'Effect / Action';
       } else if (col === 'talents') {

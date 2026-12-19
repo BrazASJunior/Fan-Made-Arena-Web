@@ -8,7 +8,9 @@ import type {
   EffectDefinition,
   ElementChanger,
   ElementDef,
+  Force,
   GameDatabase,
+  HeroDef,
   MetaEffectPatch,
   SkillDef,
   TargetResolver,
@@ -54,12 +56,126 @@ function lookupAnyEntityName(db: GameDatabase, id: string): string | undefined {
   );
 }
 
+function humanizeVarKey(key: string): string {
+  const lower = key.toLowerCase();
+  if (lower === 'storedheal' || lower === 'storedhealing') return 'stored healing';
+  if (lower === 'storeddmg' || lower === 'storeddamage') return 'stored damage';
+  return key
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/_/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function translateScopeLabel(scopeRaw?: string): string {
+  const s = (scopeRaw ?? 'all').toLowerCase();
+  if (s === 'allies' || s === 'ally') return 'allied';
+  if (s === 'enemies' || s === 'enemy' || s === 'foes' || s === 'foe') return 'enemy';
+  return 'living';
+}
+
+function unwrapOuterRounding(expr: string): string {
+  const trimmed = expr.trim();
+  const match = trimmed.match(/^(?:floor|ceil|round)\s*\((.*)\)$/i);
+  return match ? match[1].trim() : trimmed;
+}
+
 export function prettifyFormulaExpr(expr: string, db?: GameDatabase): string {
-  if (!db || !expr) return expr;
-  return expr.replace(/(['"])([a-zA-Z0-9_-]+)\1/g, (full, _q, id) => {
-    const name = lookupAnyEntityName(db, id);
-    return name ? `[${name}]` : full;
-  });
+  if (!expr) return expr;
+  let out = expr.trim();
+
+  // Common exact patterns first
+  if (/^living\.all\s*\*\s*element\.stacks$/i.test(out)) {
+    return '1 per living combatant × stacks';
+  }
+
+  // Unwrap floor/ceil/round for cleaner prose
+  out = unwrapOuterRounding(out);
+
+  // var(caster|target|holder, 'elemId', 'varKey')
+  out = out.replace(
+    /var\s*\(\s*[a-zA-Z_]+\s*,\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]\s*\)/gi,
+    (_full, elId, varKey) => {
+      const elName = (db && lookupAnyEntityName(db, elId)) ?? elId;
+      return `the ${humanizeVarKey(varKey)} from ${elName}`;
+    }
+  );
+
+  // countMinions('minionId', 'scope')
+  out = out.replace(
+    /countMinions\s*\(\s*['"]([^'"]+)['"](?:\s*,\s*['"]([^'"]+)['"])?\s*\)/gi,
+    (_full, minionId, scope) => {
+      const name = (db && lookupAnyEntityName(db, minionId)) ?? minionId;
+      return `${translateScopeLabel(scope)} ${name} count`;
+    }
+  );
+
+  // countBuff('buffId', 'scope')
+  out = out.replace(
+    /countBuff\s*\(\s*['"]([^'"]+)['"](?:\s*,\s*['"]([^'"]+)['"])?\s*\)/gi,
+    (_full, buffId, scope) => {
+      const name = (db && lookupAnyEntityName(db, buffId)) ?? buffId;
+      const s = (scope ?? 'all').toLowerCase();
+      const who = s === 'allies' ? 'allies' : s === 'enemies' || s === 'foes' ? 'enemies' : 'combatants';
+      return `${who} with ${name}`;
+    }
+  );
+
+  // Humanize standard tokens
+  const tokenMap: Array<[RegExp, string]> = [
+    [/\btrigger\.overheal\b/g, 'overhealing'],
+    [/\btrigger\.intensity\b/g, 'the triggering amount'],
+    [/\bcaster\.maxHp\b/g, 'your Maximum Health'],
+    [/\bcaster\.missingHp\b/g, 'your Missing Health'],
+    [/\bcaster\.hp\b/g, 'your Current Health'],
+    [/\bcaster\.speed\b/g, 'your Speed'],
+    [/\btarget\.maxHp\b/g, "the target's Maximum Health"],
+    [/\btarget\.missingHp\b/g, "the target's Missing Health"],
+    [/\btarget\.hp\b/g, "the target's Current Health"],
+    [/\btarget\.speed\b/g, "the target's Speed"],
+    [/\belement\.stacks\b/g, 'stacks'],
+    [/\bliving\.allies\b/g, 'living allies'],
+    [/\bliving\.enemies\b/g, 'living enemies'],
+    [/\bliving\.all\b/g, 'living combatants'],
+    [/\bdecision\b/g, 'your chosen value'],
+  ];
+  for (const [re, replacement] of tokenMap) {
+    out = out.replace(re, replacement);
+  }
+
+  // Fallback quoted entity ID replacement
+  if (db) {
+    out = out.replace(/(['"])([a-zA-Z0-9_-]+)\1/g, (full, _q, id) => {
+      const name = lookupAnyEntityName(db, id);
+      return name ? `[${name}]` : full;
+    });
+  }
+
+  return out;
+}
+
+function describeRepeatFormula(
+  formula: ValueFormula,
+  db?: GameDatabase,
+  options?: { triggerEvent?: TriggerEvent }
+): string {
+  if (formula.mode === 'flat') {
+    return `${formula.value} time${formula.value === 1 ? '' : 's'}`;
+  }
+  if (formula.mode === 'expr') {
+    const raw = formula.expression.trim();
+    if (/^\d+$/.test(raw)) {
+      const n = Number(raw);
+      return `${n} time${n === 1 ? '' : 's'}`;
+    }
+    const perMatch = raw.match(/^(?:(?:floor|ceil|round)\s*\(\s*)?(.+?)\s*\/\s*(\d+(?:\.\d+)?)\s*\)?$/i);
+    if (perMatch) {
+      const subject = prettifyFormulaExpr(perMatch[1], db);
+      const divisor = perMatch[2];
+      return `once for each ${divisor} of ${subject}`;
+    }
+  }
+  return `${describeFormula(formula, db, { triggerEvent: options?.triggerEvent })} times`;
 }
 
 function resolveActionCastTimeLocal(action: ActionDefinition): number {
@@ -111,7 +227,7 @@ export function formatTargetPhrase(target: TargetResolver | 'Holder'): string {
       return 'the target';
     case 'Self':
     case 'Caster':
-      return 'self';
+      return 'yourself';
     case 'Random':
       return 'a random combatant';
     case 'RandomAlly':
@@ -154,6 +270,10 @@ export function formatTargetPhrase(target: TargetResolver | 'Holder'): string {
       return 'the triggering target';
     case 'StoredTarget':
       return 'the stored target';
+    case 'Master':
+      return 'its master';
+    case 'LinkPartner':
+      return 'its linked partner';
     case 'World':
       return 'the World Turn Clock';
   }
@@ -320,14 +440,14 @@ function formatDynamicElementEffect(
   if (meta.scope === 'caster') {
     if (effectiveTarget === 'Self' || effectiveTarget === 'Caster') {
       if (isRemoval) {
-        return `${verb} ${nounPhrase} from self${forEachSuffix}${dur}`;
+        return `${verb} ${nounPhrase} from yourself${forEachSuffix}${dur}`;
       }
       if (meta.kind === 'random') {
-        return `${verb} ${nounPhrase} (of those on self)${forEachSuffix}${dur}`;
+        return `${verb} ${nounPhrase} (of those on yourself)${forEachSuffix}${dur}`;
       }
-      return `${verb} ${nounPhrase} on self${forEachSuffix}${dur}`;
+      return `${verb} ${nounPhrase} on yourself${forEachSuffix}${dur}`;
     }
-    return `${verb} ${nounPhrase} from self ${prep} ${targetPhrase}${forEachSuffix}${dur}`;
+    return `${verb} ${nounPhrase} from yourself ${prep} ${targetPhrase}${forEachSuffix}${dur}`;
   }
 
   // scope === 'database'
@@ -392,8 +512,14 @@ export function describeEffect(
   const forEachSuffix = crossed.forEachSuffix;
   const hasOwnerPerspective =
     options?.hasOwnerPerspective ?? options?.elementContext?.category !== 'Field';
+  const isFieldPeriodicAim =
+    options?.elementContext?.category === 'Field' &&
+    fx.classification === 'Periodic' &&
+    fx.target === 'Aim';
   const targetPhrase = options?.triggerEvent
     ? resolveTriggerTargetPhrase(fx.target, options.triggerEvent, hasOwnerPerspective)
+    : isFieldPeriodicAim
+    ? 'everyone'
     : crossed.targetPhrase;
 
   const forceStr =
@@ -406,7 +532,11 @@ export function describeEffect(
   let core = '';
   switch (fx.type) {
     case 'Damage':
-      core = `deal ${amount} ${forceStr} damage to ${targetPhrase}${forEachSuffix}`;
+      if (amount.startsWith('the stored ')) {
+        core = `deal ${amount} as ${forceStr} damage to ${targetPhrase}${forEachSuffix}`;
+      } else {
+        core = `deal ${amount} ${forceStr} damage to ${targetPhrase}${forEachSuffix}`;
+      }
       break;
     case 'Heal':
       core = `heal ${targetPhrase} for ${amount} (${forceStr})${forEachSuffix}`;
@@ -424,6 +554,12 @@ export function describeEffect(
         ? ` for +${fx.durationInTurns}t`
         : '';
 
+      const isSelfAdd =
+        op === 'Add' &&
+        fx.type !== 'Minion' &&
+        fx.type !== 'Field' &&
+        (effectiveTarget === 'Self' || effectiveTarget === 'Caster' || targetPhrase === 'yourself');
+
       const boundEntity = options?.dynamicBindings?.entityId;
       if (boundEntity) {
         const boundName =
@@ -434,7 +570,9 @@ export function describeEffect(
             : 'the triggering element';
         const prep = op === 'Remove' || op === 'Steal' ? 'from' : 'on';
         const qty = amount === '1' ? '' : `${amount}x `;
-        core = `${verb} ${qty}${boundName} ${prep} ${targetPhrase}${forEachSuffix}${dur}`;
+        core = isSelfAdd
+          ? `gain ${qty}${boundName}${dur}`
+          : `${verb} ${qty}${boundName} ${prep} ${targetPhrase}${forEachSuffix}${dur}`;
       } else if (fx.elementSelector && fx.elementSelector !== 'Static') {
         core = formatDynamicElementEffect(
           fx,
@@ -450,11 +588,34 @@ export function describeEffect(
         const selector = lookupEntityName(db, fx.type, fx.entityId);
         const charges = isScaledFormula ? `${amount} as ` : `${amount}x `;
         if (fx.type === 'Minion' && op === 'Add') {
-          if (effectiveTarget === 'Aim' || (fx.target === 'Aim' && options?.actionTarget === 'Aim')) {
+          if (fx.scaleMinionHpByIntensity) {
+            core = `${verb} ${selector} with ${amount} Max HP${dur}`;
+          } else if (effectiveTarget === 'Aim' || (fx.target === 'Aim' && options?.actionTarget === 'Aim')) {
             core = `${verb} ${charges}${selector}${dur}`;
           } else {
             core = `${verb} ${charges}${selector} aimed at ${targetPhrase}${forEachSuffix}${dur}`;
           }
+        } else if (fx.type === 'Field' && op === 'Add') {
+          if (effectiveTarget === 'Self' || effectiveTarget === 'Caster' || targetPhrase === 'yourself') {
+            const fieldDef = db.fields.find((f) => f.id === fx.entityId);
+            const filteredIds = Array.from(
+              new Set(
+                (fieldDef?.effects ?? [])
+                  .flatMap((e) => [e.casterFilterDefId, e.targetFilterDefId])
+                  .filter((id): id is string => Boolean(id))
+              )
+            );
+            if (filteredIds.length === 1) {
+              const unitName = lookupAnyEntityName(db, filteredIds[0]) ?? filteredIds[0];
+              core = `${verb} ${charges}${selector} for ${unitName}${dur}`;
+            } else {
+              core = `${verb} ${charges}${selector}${dur}`;
+            }
+          } else {
+            core = `${verb} ${charges}${selector} for ${targetPhrase}${forEachSuffix}${dur}`;
+          }
+        } else if (isSelfAdd) {
+          core = `gain ${charges}${selector}${dur}`;
         } else {
           const prep = op === 'Remove' || op === 'Steal' ? 'from' : 'on';
           core = `${verb} ${charges}${selector} ${prep} ${targetPhrase}${forEachSuffix}${dur}`;
@@ -464,14 +625,30 @@ export function describeEffect(
     }
     case 'Denial': {
       const op = fx.operation ?? 'Add';
-      const prep = op === 'Remove' || op === 'Steal' ? 'from' : 'to';
-      core = `${op.toLowerCase()} ${fx.denial ?? 'Stun'} (${amount}t) ${prep} ${targetPhrase}${forEachSuffix}`;
+      if (fx.classification === 'Modifier' && op === 'Add') {
+        const modTarget =
+          options?.elementContext && (fx.target === 'Self' || fx.target === 'Caster')
+            ? 'the holder'
+            : targetPhrase;
+        core = `keep ${modTarget} under ${fx.denial ?? 'Stun'}${forEachSuffix}`;
+      } else {
+        const prep = op === 'Remove' || op === 'Steal' ? 'from' : 'to';
+        core = `${op.toLowerCase()} ${fx.denial ?? 'Stun'} (${amount}t) ${prep} ${targetPhrase}${forEachSuffix}`;
+      }
       break;
     }
     case 'Protection': {
       const op = fx.operation ?? 'Add';
-      const prep = op === 'Remove' || op === 'Steal' ? 'from' : 'to';
-      core = `${op.toLowerCase()} ${fx.protection ?? 'Dodge'} (${amount}t) ${prep} ${targetPhrase}${forEachSuffix}`;
+      if (fx.classification === 'Modifier' && op === 'Add') {
+        const modTarget =
+          options?.elementContext && (fx.target === 'Self' || fx.target === 'Caster')
+            ? 'the holder'
+            : targetPhrase;
+        core = `keep ${modTarget} protected by ${fx.protection ?? 'Dodge'}${forEachSuffix}`;
+      } else {
+        const prep = op === 'Remove' || op === 'Steal' ? 'from' : 'to';
+        core = `${op.toLowerCase()} ${fx.protection ?? 'Dodge'} (${amount}t) ${prep} ${targetPhrase}${forEachSuffix}`;
+      }
       break;
     }
     case 'Bonus': {
@@ -502,11 +679,29 @@ export function describeEffect(
     case 'Vulnerability':
       core = `${(fx.operation ?? 'Add').toLowerCase()} ${amount} ${forceStr} ${fx.type} on ${targetPhrase}${forEachSuffix}`;
       break;
-    case 'Status':
-      core = `${(fx.operation ?? 'Add').toLowerCase()} ${amount} ${(
-        fx.statusKey ?? 'Maximum_Life'
-      ).replace('_', ' ')} on ${targetPhrase}${forEachSuffix}`;
+    case 'Status': {
+      const op = fx.operation ?? 'Add';
+      const sKey = fx.statusKey ?? 'Maximum_Life';
+      const forceTag = fx.force ? ` (${forceStr})` : '';
+      if (op === 'Steal' && sKey === 'Current_Life' && (!fx.secondaryStatusKey || fx.secondaryStatusKey === 'Current_Life')) {
+        let toCaster = '';
+        if (fx.casterFilterDefId) {
+          const casterUnitName = lookupAnyEntityName(db, fx.casterFilterDefId) ?? fx.casterFilterDefId;
+          const scopePrefix = fx.caster.includes('Allied')
+            ? 'allied '
+            : fx.caster.includes('Enemy')
+            ? 'enemy '
+            : '';
+          toCaster = ` to ${scopePrefix}${casterUnitName}`;
+        } else if (fx.caster && fx.caster !== 'Caster' && fx.caster !== 'Self') {
+          toCaster = ` to ${formatTargetPhrase(fx.caster)}`;
+        }
+        core = `drain ${amount}${forceTag} Current Life from ${targetPhrase}${forEachSuffix}${toCaster}`;
+      } else {
+        core = `${op.toLowerCase()} ${amount}${forceTag} ${sKey.replace('_', ' ')} on ${targetPhrase}${forEachSuffix}`;
+      }
       break;
+    }
     case 'Variable': {
       const varKey = (fx.varKey || 'counter').trim() || 'counter';
       const varOp = fx.varOperation ?? 'set';
@@ -525,6 +720,17 @@ export function describeEffect(
     }
     default:
       core = `${fx.type} (${amount}) on ${targetPhrase}${forEachSuffix}`;
+  }
+
+  if (fx.targetFilterDefId) {
+    const unitName = lookupAnyEntityName(db, fx.targetFilterDefId) ?? fx.targetFilterDefId;
+    core += ` (only ${unitName})`;
+  }
+  if (fx.repeatFormula) {
+    core += `, repeated ${describeRepeatFormula(fx.repeatFormula, db, { triggerEvent: options?.triggerEvent })}`;
+  }
+  if (fx.condition) {
+    core += ` if ${describeCondition(fx.condition, db)}`;
   }
 
   let body = `${core}${timing ? ' ' + timing : ''}`;
@@ -548,7 +754,24 @@ export function describeEffect(
 
 export function describeCondition(cond: TriggerCondition, db: GameDatabase): string {
   if (cond.mode === 'expr') {
-    return `${cond.leftExpr || '0'} ${cond.operator} ${cond.rightExpr || '0'}`;
+    const leftRaw = (cond.leftExpr || '0').trim();
+    const rightRaw = (cond.rightExpr || '0').trim();
+    const minionMatch = leftRaw.match(/^countMinions\s*\(\s*['"]([^'"]+)['"](?:\s*,\s*['"]([^'"]+)['"])?\s*\)$/i);
+    if (minionMatch && rightRaw === '0') {
+      const name = lookupAnyEntityName(db, minionMatch[1]) ?? minionMatch[1];
+      const scope = (minionMatch[2] ?? 'all').toLowerCase();
+      if (scope === 'allies') {
+        if (cond.operator === '>' || cond.operator === '!=') return `you have an allied ${name}`;
+        if (cond.operator === '==' || cond.operator === '<=') return `you have no allied ${name}`;
+      } else if (scope === 'enemies' || scope === 'foes') {
+        if (cond.operator === '>' || cond.operator === '!=') return `there is an enemy ${name}`;
+        if (cond.operator === '==' || cond.operator === '<=') return `there are no enemy ${name}`;
+      }
+    }
+    if (/^trigger\.overheal$/i.test(leftRaw) && rightRaw === '0' && cond.operator === '>') {
+      return 'there is overhealing';
+    }
+    return `${prettifyFormulaExpr(leftRaw, db)} ${cond.operator} ${prettifyFormulaExpr(rightRaw, db)}`;
   }
   let val = String(cond.value);
   if (
@@ -573,6 +796,8 @@ export function describeCondition(cond: TriggerCondition, db: GameDatabase): str
       return cond.operator === '!=' ? `holder lacks ${val}` : `holder has ${val}`;
     case 'EffectElementId':
       return `element ${eqVerb} ${val}`;
+    case 'SourceElementId':
+      return `source element ${eqVerb} ${lookupAnyEntityName(db, val) ?? val}`;
     case 'ElementCharges':
       return `stacks ${cond.operator} ${val}`;
     case 'EffectForce':
@@ -819,6 +1044,129 @@ function canFactorOrPool(effects: EffectDefinition[]): boolean {
   );
 }
 
+function joinWithOrList(items: string[]): string {
+  if (items.length <= 1) return items[0] ?? '';
+  if (items.length === 2) return `${items[0]} or ${items[1]}`;
+  return `${items.slice(0, -1).join(', ')}, or ${items[items.length - 1]}`;
+}
+
+function describeDecisionChoicesClause(
+  choiceEffects: EffectDefinition[],
+  action: ActionDefinition,
+  db: GameDatabase,
+  skillContext?: SkillDef
+): string {
+  const first = choiceEffects[0];
+  const allSinglePerDecision =
+    new Set(choiceEffects.map((e) => e.decisionBound)).size === choiceEffects.length;
+
+  if (allSinglePerDecision && choiceEffects.length >= 2) {
+    // 1. Common static element Add choices (e.g. Vine Whip: Disarm / Hurling / Isolation / Root)
+    const isElementType = (t: EffectDefinition['type']) =>
+      t === 'Buff' || t === 'Barrier' || t === 'Item' || t === 'Field';
+    if (
+      isElementType(first.type) &&
+      choiceEffects.every(
+        (e) =>
+          e.type === first.type &&
+          (e.operation ?? 'Add') === (first.operation ?? 'Add') &&
+          e.target === first.target &&
+          e.intensity === first.intensity &&
+          (e.durationInTurns ?? 0) === (first.durationInTurns ?? 0) &&
+          (!e.elementSelector || e.elementSelector === 'Static') &&
+          !e.intensityFormula &&
+          !e.durationFormula
+      )
+    ) {
+      const op = first.operation ?? 'Add';
+      const { effectiveTarget, targetPhrase, forEachSuffix } = resolveCrossedTarget(
+        action.target,
+        first.target
+      );
+      const isSelfAdd =
+        op === 'Add' &&
+        first.type !== 'Field' &&
+        (effectiveTarget === 'Self' || effectiveTarget === 'Caster' || targetPhrase === 'yourself');
+      const verb = isSelfAdd ? 'gain' : elementVerb(first.type, op).toLowerCase();
+      const qty = first.intensity === 1 ? '' : `${first.intensity}x `;
+      const names = choiceEffects.map((e) => lookupEntityName(db, e.type, e.entityId));
+      const dur =
+        first.durationInTurns && first.durationInTurns > 0 ? ` for +${first.durationInTurns}t` : '';
+      const prep = op === 'Remove' || op === 'Steal' ? 'from' : first.type === 'Field' ? 'for' : 'on';
+      const targetPart = isSelfAdd ? '' : ` ${prep} ${targetPhrase}${forEachSuffix}`;
+      return `choose one to ${verb}${targetPart}${dur}: ${qty}${joinWithOrList(names)}`;
+    }
+
+    // 2. Common Denial / Protection choices
+    if (
+      (first.type === 'Denial' || first.type === 'Protection') &&
+      choiceEffects.every(
+        (e) =>
+          e.type === first.type &&
+          (e.operation ?? 'Add') === (first.operation ?? 'Add') &&
+          e.target === first.target &&
+          e.intensity === first.intensity &&
+          e.classification === first.classification
+      )
+    ) {
+      const { targetPhrase, forEachSuffix } = resolveCrossedTarget(action.target, first.target);
+      const names = choiceEffects.map((e) =>
+        first.type === 'Denial' ? e.denial ?? 'Stun' : e.protection ?? 'Dodge'
+      );
+      if (first.classification === 'Modifier') {
+        const verbPhrase = first.type === 'Denial' ? 'under' : 'protected by';
+        return `choose what to keep ${targetPhrase}${forEachSuffix} ${verbPhrase}: ${joinWithOrList(names)}`;
+      }
+      const turnText = `${first.intensity} turn${first.intensity === 1 ? '' : 's'}`;
+      const verbWord = first.type === 'Denial' ? 'deny' : 'protect';
+      return `choose what to ${verbWord} ${targetPhrase}${forEachSuffix} for ${turnText}: ${joinWithOrList(names)}`;
+    }
+
+    // 3. Common Damage / Heal differing only by force
+    if (
+      (first.type === 'Damage' || first.type === 'Heal') &&
+      choiceEffects.every(
+        (e) =>
+          e.type === first.type &&
+          e.target === first.target &&
+          e.intensity === first.intensity &&
+          !e.intensityFormula &&
+          !e.secondaryForce &&
+          !first.secondaryForce
+      )
+    ) {
+      const { targetPhrase, forEachSuffix } = resolveCrossedTarget(action.target, first.target);
+      const forces = choiceEffects.map((e) => e.force ?? 'Slashing');
+      if (first.type === 'Damage') {
+        return `choose to deal ${first.intensity} ${joinWithOrList(forces)} damage to ${targetPhrase}${forEachSuffix}`;
+      }
+      return `choose to heal ${targetPhrase} for ${first.intensity} (${joinWithOrList(forces)})${forEachSuffix}`;
+    }
+  }
+
+  // Fallback: list each decision branch cleanly
+  const grouped = new Map<number, EffectDefinition[]>();
+  for (const e of choiceEffects) {
+    const arr = grouped.get(e.decisionBound) ?? [];
+    arr.push(e);
+    grouped.set(e.decisionBound, arr);
+  }
+  const branchTexts = Array.from(grouped.entries()).map(([decVal, list]) => {
+    const label = skillContext ? getDecisionOptionLabel(skillContext, decVal) : `Choice ${decVal}`;
+    const inner = list
+      .map((e) =>
+        describeEffect(e, db, undefined, {
+          actionTarget: action.target,
+          lowercase: true,
+          includeChancePrefix: true,
+        })
+      )
+      .join(', then ');
+    return `[${label}] ${inner}`;
+  });
+  return `choose: ${branchTexts.join('; or ')}`;
+}
+
 /**
  * Generates a natural-language sentence describing an Action, crossing action/effect targets,
  * normalizing weighted OR pools into percentages, and prefixing priority speed adverbs.
@@ -878,7 +1226,7 @@ export function describeActionFluid(
           clauses.push(`${verb} ${itemsText} aimed at ${targetPhrase}${forEachSuffix}`);
         }
       } else {
-        const prep = op === 'Remove' || op === 'Steal' ? 'from' : 'on';
+        const prep = op === 'Remove' || op === 'Steal' ? 'from' : first.type === 'Field' ? 'for' : 'on';
         clauses.push(`${verb} ${itemsText} ${prep} ${targetPhrase}${forEachSuffix}`);
       }
     } else {
@@ -894,20 +1242,37 @@ export function describeActionFluid(
     }
   }
 
-  for (const e of andEffects) {
-    clauses.push(
-      `${formatDecisionTag(e)}${describeEffect(e, db, undefined, {
-        actionTarget: action.target,
-        lowercase: true,
-        includeChancePrefix: true,
-      })}`
-    );
+  const positiveChoiceAnd = andEffects.filter((e) => e.decisionBound > 0);
+  const distinctChoiceVals = new Set(positiveChoiceAnd.map((e) => e.decisionBound));
+
+  if (distinctChoiceVals.size >= 2) {
+    for (const e of andEffects) {
+      if (e.decisionBound > 0) continue;
+      clauses.push(
+        `${formatDecisionTag(e)}${describeEffect(e, db, undefined, {
+          actionTarget: action.target,
+          lowercase: true,
+          includeChancePrefix: true,
+        })}`
+      );
+    }
+    clauses.push(describeDecisionChoicesClause(positiveChoiceAnd, action, db, options?.skillContext));
+  } else {
+    for (const e of andEffects) {
+      clauses.push(
+        `${formatDecisionTag(e)}${describeEffect(e, db, undefined, {
+          actionTarget: action.target,
+          lowercase: true,
+          includeChancePrefix: true,
+        })}`
+      );
+    }
   }
 
-  const combined =
-    clauses.length === 2
-      ? `${clauses[0]}, and ${clauses[1]}`
-      : clauses.join('; ');
+  let combined = clauses.join(', then ');
+  if (action.condition) {
+    combined = `if ${describeCondition(action.condition, db)}, ${lowercaseFirst(combined)}`;
+  }
 
   const adverb =
     options?.includePriorityAdverb === true
@@ -972,6 +1337,11 @@ export function describeElement(el: ElementDef, db: GameDatabase): string {
 
   if (el.unique) {
     parts.push('Only one of these can be active at a time');
+  } else if (el.uniqueGroup) {
+    parts.push(`Only one "${el.uniqueGroup}" effect can be active at a time`);
+  }
+  if (el.sealed) {
+    parts.push('Sealed (cannot be dispelled, stolen, or transferred)');
   }
 
   if (parts.length === 0) return 'No active effects.';
@@ -1118,4 +1488,180 @@ export function buildSkillDescriptionModel(
 
 export function describeSkillOrTrait(item: SkillDef | TraitDef, db: GameDatabase): string {
   return buildSkillDescriptionModel(item, db).summaryText;
+}
+
+export interface HeroOverviewModel {
+  summary: string;
+  strengths: string[];
+  weaknesses: string[];
+  primaryForces: Force[];
+  tags: string[];
+}
+
+/**
+ * Generates a programmatic functional Overview describing a Hero's stats,
+ * damage forces, utility/control/sustain capabilities, strengths, and weaknesses.
+ */
+export function generateHeroOverview(hero: HeroDef, db: GameDatabase): HeroOverviewModel {
+  const trait = db.traits.find((t) => t.id === hero.traitId);
+  const skills = [hero.qSkillId, hero.wSkillId, hero.eSkillId, hero.rSkillId]
+    .map((id) => db.skills.find((s) => s.id === id))
+    .filter((s): s is SkillDef => Boolean(s));
+
+  const allActions = [...(trait?.actions ?? []), ...skills.flatMap((s) => s.actions ?? [])];
+  const allEffects = allActions.flatMap((a) => a.effects ?? []);
+
+  const forceCounts = new Map<Force, number>();
+  let hasDamage = false;
+  let hasHeal = false;
+  let hasDrain = false;
+  let hasDenial = false;
+  let hasProtection = false;
+  let hasMinion = false;
+  let hasField = false;
+  let hasBarrier = false;
+  let hasBuff = false;
+  let hasLongCast = false;
+  let hasFastCast = false;
+  let hasDecisions = false;
+
+  const inspectEffect = (fx: EffectDefinition) => {
+    if (fx.type === 'Damage') {
+      hasDamage = true;
+      const f = fx.force ?? 'Slashing';
+      forceCounts.set(f, (forceCounts.get(f) ?? 0) + 1);
+    } else if (fx.type === 'Heal') {
+      hasHeal = true;
+    } else if (fx.type === 'Status' && fx.operation === 'Steal' && fx.statusKey === 'Current_Life') {
+      hasDrain = true;
+      if (fx.force) forceCounts.set(fx.force, (forceCounts.get(fx.force) ?? 0) + 1);
+    } else if (fx.type === 'Denial') {
+      hasDenial = true;
+    } else if (fx.type === 'Protection') {
+      hasProtection = true;
+    } else if (fx.type === 'Minion') {
+      hasMinion = true;
+    } else if (fx.type === 'Field') {
+      hasField = true;
+    } else if (fx.type === 'Barrier') {
+      hasBarrier = true;
+    } else if (fx.type === 'Buff') {
+      hasBuff = true;
+      const b = db.buffs.find((x) => x.id === fx.entityId);
+      if (b?.effects.some((be) => be.type === 'Denial')) hasDenial = true;
+      if (b?.effects.some((be) => be.type === 'Protection')) hasProtection = true;
+      if (b?.effects.some((be) => be.type === 'Damage')) hasDamage = true;
+    }
+  };
+
+  for (const act of allActions) {
+    const ct = resolveActionCastTimeLocal(act);
+    if (ct >= 1000) hasLongCast = true;
+    if (ct <= 250) hasFastCast = true;
+    for (const fx of act.effects) inspectEffect(fx);
+  }
+  for (const sk of skills) {
+    if ((sk.decisionConfig?.mode && sk.decisionConfig.mode !== 'none') || sk.decisionBounds > 0) {
+      hasDecisions = true;
+    }
+  }
+  // Check innate buffs/actions on referenced minions and fields
+  for (const fx of allEffects) {
+    if (fx.type === 'Field' && fx.entityId) {
+      const fld = db.fields.find((f) => f.id === fx.entityId);
+      for (const ff of fld?.effects ?? []) inspectEffect(ff);
+    }
+  }
+
+  const primaryForces = Array.from(forceCounts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([f]) => f);
+
+  const strengths: string[] = [];
+  const weaknesses: string[] = [];
+
+  // Stat assessment
+  if (hero.stats.maximumLife >= 130) {
+    strengths.push(`High base durability (${hero.stats.maximumLife} Max HP).`);
+  } else if (hero.stats.maximumLife <= 80) {
+    weaknesses.push(`Low base HP (${hero.stats.maximumLife} Max HP).`);
+  }
+
+  if (hero.stats.speed >= 120) {
+    strengths.push(`Fast ATB turn speed (${hero.stats.speed} Speed).`);
+  } else if (hero.stats.speed <= 85) {
+    weaknesses.push(`Slow ATB tempo (${hero.stats.speed} Speed).`);
+  }
+
+  if (hero.stats.minimumLife < 0) {
+    strengths.push(`Delayed death threshold (${hero.stats.minimumLife} HP).`);
+  } else if (hero.stats.minimumLife > 0) {
+    weaknesses.push(`Vulnerable to early defeat (falls at ${hero.stats.minimumLife} HP).`);
+  }
+
+  // Kit assessment
+  if (hasHeal || hasDrain) {
+    strengths.push(
+      hasHeal && hasDrain
+        ? 'Strong sustain through both healing and life drain.'
+        : hasDrain
+        ? 'Direct life drain sustain that bypasses barriers.'
+        : 'Reliable healing and sustain tools.'
+    );
+  } else if (!hasBarrier) {
+    weaknesses.push('Limited built-in healing or barrier sustain.');
+  }
+
+  if (hasDenial) strengths.push('Crowd control via Denial effects.');
+  if (hasProtection) strengths.push('Defensive counterplay via Protections.');
+  if (hasMinion) strengths.push('Summons allied minions for extra action economy.');
+  if (hasField) strengths.push('Arena-wide pressure with Field effects.');
+  if (hasBarrier) strengths.push('Absorbs damage with Barriers.');
+  if (hasDecisions) strengths.push('Flexible on-the-fly skill decisions.');
+  if (hasFastCast && !hasLongCast) strengths.push('Quick casting times across active skills.');
+
+  if (hasLongCast) {
+    weaknesses.push('Relies on long cast times that can be interrupted by denials.');
+  }
+  if (!hasDamage && !hasDrain) {
+    weaknesses.push('Low direct offensive output.');
+  }
+  if (!hasDenial && !hasProtection) {
+    weaknesses.push('Lacks built-in Denial or Protection counterplay.');
+  }
+
+  // Base Force affinities
+  const strongVulns = Object.entries(hero.baseForces?.vulnerability ?? {})
+    .filter(([, v]) => (v ?? 0) <= -20)
+    .map(([f]) => f);
+  const weakVulns = Object.entries(hero.baseForces?.vulnerability ?? {})
+    .filter(([, v]) => (v ?? 0) >= 20)
+    .map(([f]) => f);
+  const highPowers = Object.entries(hero.baseForces?.power ?? {})
+    .filter(([, v]) => (v ?? 0) >= 20)
+    .map(([f]) => f);
+
+  if (highPowers.length > 0) strengths.push(`Innate power affinity with ${highPowers.join(', ')}.`);
+  if (strongVulns.length > 0) strengths.push(`Resistant to ${strongVulns.join(', ')} damage.`);
+  if (weakVulns.length > 0) weaknesses.push(`Extra vulnerable to ${weakVulns.join(', ')}.`);
+
+  const roles: string[] = [];
+  if (hasMinion) roles.push('summoner');
+  if (hasHeal || hasBarrier || hasBuff) roles.push('sustain/support');
+  if (hasDenial) roles.push('controller');
+  if (hasDamage || hasDrain) roles.push('damage dealer');
+
+  const roleText = roles.length > 0 ? roles.join(', ') : 'versatile fighter';
+  const forceText =
+    primaryForces.length > 0 ? ` focusing on ${primaryForces.join(' / ')}` : '';
+  const summary = `${hero.name} plays as a ${roleText}${forceText}, with ${hero.stats.maximumLife} Max HP and ${hero.stats.speed} Speed.`;
+
+  return {
+    summary,
+    strengths: strengths.length > 0 ? strengths : ['Well-rounded neutral kit with no extreme stat skew.'],
+    weaknesses: weaknesses.length > 0 ? weaknesses : ['No glaring structural weaknesses detected.'],
+    primaryForces,
+    tags: hero.tags ?? [],
+  };
 }

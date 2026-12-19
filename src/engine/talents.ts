@@ -139,6 +139,13 @@ export function bakeRankIntoEffect(fx: EffectDefinition, rank: number): EffectDe
       next.priorityFormula = baked;
     }
   }
+  if (next.repeatFormula) {
+    const baked = bakeRankIntoFormula(next.repeatFormula, rank);
+    if (baked) next.repeatFormula = baked;
+  }
+  if (next.condition) {
+    next.condition = bakeRankIntoCondition(next.condition, rank);
+  }
   return next;
 }
 
@@ -675,6 +682,7 @@ function rewriteElementIdsInEffect(fx: EffectDefinition, idMap: Map<string, stri
   rewriteElementIdsInFormula(fx.intensityFormula, idMap);
   rewriteElementIdsInFormula(fx.durationFormula, idMap);
   rewriteElementIdsInFormula(fx.priorityFormula, idMap);
+  rewriteElementIdsInFormula(fx.repeatFormula, idMap);
 }
 
 function rewriteElementIdsInAction(act: ActionDefinition, idMap: Map<string, string>): void {

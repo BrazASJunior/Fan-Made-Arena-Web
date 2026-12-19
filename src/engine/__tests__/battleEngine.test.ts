@@ -29,7 +29,7 @@ describe('Fan-Made Arena Combat & Trigger Engine', () => {
     expect(s1.characters[illidanId].status.Current_Life).toBeGreaterThan(70);
   });
 
-  it('applies Abathur Biomass Gathering + Evolution Chrysalis Max HP -> Organic Heal trigger combo', () => {
+  it('applies Abathur Biomass Gathering + Evolution Chrysalis Max HP -> Flesh Heal trigger combo', () => {
     const db = createSeedDatabase();
     const { state: s0 } = createBattleState(['hero_abathur'], ['hero_testiel'], db, 123);
 
@@ -69,7 +69,7 @@ describe('Fan-Made Arena Combat & Trigger Engine', () => {
     expect(remainingHpAfterT1).toBeGreaterThanOrEqual(85);
   });
 
-  it('triggers Evolution Chrysalis Organic Heal when host gains Maximum_Life', () => {
+  it('triggers Evolution Chrysalis Flesh Heal when host gains Maximum_Life', () => {
     const db = createSeedDatabase();
     // Add a custom skill that adds +10 Maximum_Life to Aim
     const customSkill: SkillDef = {
@@ -143,7 +143,7 @@ describe('Fan-Made Arena Combat & Trigger Engine', () => {
     );
 
     expect(s1.characters[abathurId].status.Maximum_Life).toBe(110);
-    // Evolution Chrysalis healed 10 Organic HP on top of 60 -> 70!
+    // Evolution Chrysalis healed 10 Flesh HP on top of 60 -> 70!
     expect(s1.characters[abathurId].status.Current_Life).toBe(70);
   });
 
@@ -501,8 +501,8 @@ describe('Fan-Made Arena Combat & Trigger Engine', () => {
 
     expect(s1Steps.some((st) => st.summary.includes('[Turret Bolt]'))).toBe(true);
     expect(s1.activeFields.some((f) => f.defId === 'field_immolation_aura')).toBe(true);
-    // Illidan took 5 periodic damage from Immolation Aura and lifestealed +2 via 2x Warblade of Azzinoth -> 97 HP
-    expect(s1.characters[illidanId].status.Current_Life).toBe(97);
+    // With top-to-bottom periodic order: Illidan takes 5 (100 -> 95) & lifesteals +2 (97), then Testiel takes 5 & Illidan lifesteals +2 (99)
+    expect(s1.characters[illidanId].status.Current_Life).toBe(99);
     expect(s1.characters[testielId].status.Current_Life).toBe(95);
   });
 });

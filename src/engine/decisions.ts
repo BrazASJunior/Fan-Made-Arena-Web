@@ -1,13 +1,64 @@
 import type {
+  ActionDefinition,
   ActiveElementInstance,
   BattleCharacter,
   BattleState,
   GameDatabase,
   SkillDecisionConfig,
   SkillDecisionMode,
+  SkillDecisionOption,
   SkillDef,
+  TraitDef,
 } from '../types/game';
 import { evaluateExpression } from './formulaExpr';
+
+const DEFAULT_EMPTY_ICON = './assets/images/Empty.png';
+
+export function isExplicitIcon(icon?: string): boolean {
+  const trimmed = (icon ?? '').trim();
+  return Boolean(trimmed) && trimmed !== DEFAULT_EMPTY_ICON;
+}
+
+/**
+ * Bidirectional Action icon resolution:
+ * 1. Explicit Action icon (non-empty and not Empty.png)
+ * 2. Matching Decision option icon (when action.decisionBound > 0 on a Skill)
+ * 3. Parent Skill / Trait icon
+ * 4. Empty.png fallback
+ */
+export function resolveActionIcon(
+  action: ActionDefinition,
+  parent?: SkillDef | TraitDef
+): string {
+  if (isExplicitIcon(action.icon)) return action.icon.trim();
+  if (parent && 'decisionBounds' in parent && action.decisionBound > 0) {
+    const cfg = getEffectiveDecisionConfig(parent);
+    const opt = cfg.options?.find((o) => o.value === action.decisionBound);
+    if (opt && isExplicitIcon(opt.icon)) return opt.icon!.trim();
+  }
+  if (parent && isExplicitIcon(parent.icon)) return parent.icon.trim();
+  return DEFAULT_EMPTY_ICON;
+}
+
+/**
+ * Bidirectional Decision option icon resolution:
+ * 1. Explicit option icon
+ * 2. First Action bound to this decision value with an explicit icon
+ * 3. Parent Skill icon
+ * 4. Empty.png fallback
+ */
+export function resolveDecisionOptionIcon(
+  opt: SkillDecisionOption,
+  skill: SkillDef
+): string {
+  if (isExplicitIcon(opt.icon)) return opt.icon!.trim();
+  const boundAct = skill.actions.find(
+    (act) => act.decisionBound === opt.value && isExplicitIcon(act.icon)
+  );
+  if (boundAct) return boundAct.icon.trim();
+  if (isExplicitIcon(skill.icon)) return skill.icon.trim();
+  return DEFAULT_EMPTY_ICON;
+}
 
 export interface RuntimeDecisionChoice {
   value: number;
@@ -112,7 +163,7 @@ export function resolveRuntimeDecisionChoices(
     const options: RuntimeDecisionChoice[] = (cfg.options ?? []).map((opt, idx) => ({
       value: opt.value || idx + 1,
       label: opt.label || `Choice ${idx + 1}`,
-      icon: opt.icon,
+      icon: resolveDecisionOptionIcon(opt, skill),
       description: opt.description,
     }));
     const defaultDecision = options[0]?.value ?? 1;

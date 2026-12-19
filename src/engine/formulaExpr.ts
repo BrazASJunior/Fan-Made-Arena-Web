@@ -8,6 +8,7 @@ export interface FormulaEvalContext {
   state: BattleState;
   element?: ActiveElementInstance;
   triggerIntensity: number;
+  triggerOverheal?: number;
   triggerPriority?: number;
   triggerAccuracy?: number;
   decision?: number;
@@ -342,6 +343,7 @@ function resolveIdentifier(name: string, ctx: FormulaEvalContext): number {
   };
 
   if (norm === 'trigger.intensity' || norm === 'triggerintensity') return ctx.triggerIntensity;
+  if (norm === 'trigger.overheal' || norm === 'triggeroverheal') return ctx.triggerOverheal ?? 0;
   if (norm === 'trigger.priority') return ctx.triggerPriority ?? 0;
   if (norm === 'trigger.accuracy') return ctx.triggerAccuracy ?? 100;
   if (norm === 'decision' || norm === 'choice') return ctx.decision ?? 0;
@@ -484,6 +486,13 @@ function evalNode(node: ExprNode, ctx: FormulaEvalContext): number {
           const { chars } = resolveScopeCharacters(args[1], ctx);
           return chars.filter((ch) => ch.items.some((i) => i.defId === id)).length;
         }
+        case 'countminions': {
+          const id = resolveStringArg(args[0]);
+          const { chars } = resolveScopeCharacters(args[1], ctx);
+          return chars.filter(
+            (ch) => ch.kind === 'Minion' && (!id || id === '*' || ch.defId === id)
+          ).length;
+        }
         case 'sumbuffstacks': {
           const id = resolveStringArg(args[0]);
           if (!id) return 0;
@@ -625,6 +634,7 @@ export const FORMULA_TOKEN_GROUPS: Array<{
       { label: 'decision', insert: 'decision', hint: 'Chosen skill decision number or option index (1..N)' },
       { label: 'rank', insert: 'rank', hint: 'Active Talent rank (baked at compile time, 1..maxRank)' },
       { label: 'trigger.intensity', insert: 'trigger.intensity', hint: 'Trigger event amount (damage/heal/stacks)' },
+      { label: 'trigger.overheal', insert: 'trigger.overheal', hint: 'Amount healed past Target Maximum HP on Healing/BeingHealed' },
       { label: 'trigger.priority', insert: 'trigger.priority', hint: 'Triggering action/effect priority' },
       { label: 'trigger.accuracy', insert: 'trigger.accuracy', hint: 'Triggering effect accuracy %' },
     ],
@@ -655,6 +665,7 @@ export const FORMULA_TOKEN_GROUPS: Array<{
     group: 'Battlefield & Variables',
     tokens: [
       { label: 'countWithBuff(...)', insert: "countWithBuff('', 'all')", hint: 'Count living combatants carrying buff ID (all/allies/foes)' },
+      { label: 'countMinions(...)', insert: "countMinions('', 'allies')", hint: 'Count living minions matching defId (or * for any) across all/allies/foes' },
       { label: 'sumBuffStacks(...)', insert: "sumBuffStacks('', 'all')", hint: 'Sum total stacks of buff ID across scope (all/allies/foes)' },
       { label: 'sumVar(...)', insert: "sumVar('', 'dmg', 'all')", hint: 'Sum named variable on element ID across scope (all/allies/foes)' },
       { label: 'maxVar(...)', insert: "maxVar('', 'dmg', 'all')", hint: 'Max named variable on element ID across scope' },

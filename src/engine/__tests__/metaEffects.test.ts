@@ -224,7 +224,7 @@ describe('Modern Meta Effects (Expression Engine + Clone/Mutate + Dynamic Bindin
     expect(mirrorTurn.state.characters[mA].status.Current_Life).toBeLessThan(100);
   });
 
-  it('transforms incoming Fire Damage into Organic Healing via mutateTriggering', () => {
+  it('transforms incoming Fire Damage into Flesh Healing via mutateTriggering', () => {
     const db = createSeedDatabase();
     const fireAbsorbBuff: ElementDef = {
       id: 'buff_fire_absorb',
@@ -247,7 +247,7 @@ describe('Modern Meta Effects (Expression Engine + Clone/Mutate + Dynamic Bindin
           reactions: [
             {
               kind: 'mutateTriggering',
-              patch: { type: 'Heal', force: 'Organic' },
+              patch: { type: 'Heal', force: 'Flesh' },
             },
           ],
         },
@@ -323,7 +323,7 @@ describe('Modern Meta Effects (Expression Engine + Clone/Mutate + Dynamic Bindin
       db
     ).state;
 
-    // Wait: receiver also cast Testing Heal (W) on self (+25) AND converted 15 Fire into +15 Organic Heal -> 60 + 25 + 15 = 100!
+    // Wait: receiver also cast Testing Heal (W) on self (+25) AND converted 15 Fire into +15 Flesh Heal -> 60 + 25 + 15 = 100!
     // Let's double check with receiver healing casterId (W on casterId) so ONLY the 15 Fire -> +15 Heal affects receiverId:
     const afterOnlyFire = submitTurn(
       s0,
@@ -1508,7 +1508,7 @@ describe('Modern Meta Effects (Expression Engine + Clone/Mutate + Dynamic Bindin
                 target: 'TriggerTarget',
                 decisionBound: 0,
                 intensity: 5,
-                force: 'Shadow',
+                force: 'Dark',
               },
             },
           ],
@@ -1516,7 +1516,7 @@ describe('Modern Meta Effects (Expression Engine + Clone/Mutate + Dynamic Bindin
         {
           id: 'r6',
           event: 'DealingLifeDamage',
-          conditions: [{ id: 'c6', property: 'EffectForce', operator: '==', value: 'Shadow' }],
+          conditions: [{ id: 'c6', property: 'EffectForce', operator: '==', value: 'Dark' }],
           reactions: [
             {
               kind: 'dispatchEffect',
@@ -1661,7 +1661,7 @@ describe('Modern Meta Effects (Expression Engine + Clone/Mutate + Dynamic Bindin
       db
     ).state;
 
-    // 6 chained effects of 5 dmg each (Fire -> Frost -> Lightning -> Arcane -> Shadow -> Holy) = 30 damage!
+    // 6 chained effects of 5 dmg each (Fire -> Frost -> Lightning -> Arcane -> Dark -> Holy) = 30 damage!
     expect(after.characters[enemyId].status.Current_Life).toBe(70);
   });
 });

@@ -1,5 +1,6 @@
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { RichEntityText } from '../common/RichEntityText';
+import { SearchableSelect } from '../common/SearchableSelect';
 import { evaluateEffectBalance } from '../../engine/balance';
 import { describeEffect } from '../../engine/describe';
 import { getPresetsFromDb } from '../../engine/presets';
@@ -498,20 +499,26 @@ export function EffectBlockEditor({
           ))}
 
         {/* Force / Dual Force */}
-        {(category === 'basic' || category === 'force') && (
+        {(category === 'basic' || category === 'force' || category === 'status') && (
           <>
             <div>
               <div className="mb-1">
                 <FieldLabel
-                  label="Primary Force"
-                  tooltip="Damage/stat element (Slashing, Fire, Soul, etc.). Group Forces (Physical, Elemental, Mystical, Sensory, All) affect all forces in that group."
+                  label={category === 'status' ? 'Force Scaling (Optional)' : 'Primary Force'}
+                  tooltip="Damage/stat element (Slashing, Fire, Grass, Soul, etc.). Group Forces (Physical, Elemental, Natural, Mystical, Sensory, All) affect all forces in that group."
                 />
               </div>
               <select
-                value={effect.force ?? 'Slashing'}
-                onChange={(e) => onChange({ ...effect, force: e.target.value as Force })}
+                value={category === 'status' ? (effect.force ?? '') : (effect.force ?? 'Slashing')}
+                onChange={(e) =>
+                  onChange({
+                    ...effect,
+                    force: (e.target.value || undefined) as Force | undefined,
+                  })
+                }
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
               >
+                {category === 'status' && <option value="">None (Unscaled)</option>}
                 {ALL_FORCES.map((f) => (
                   <option key={f} value={f}>
                     {f}
@@ -519,28 +526,30 @@ export function EffectBlockEditor({
                 ))}
               </select>
             </div>
-            <div>
-              <div className="mb-1">
-                <FieldLabel
-                  label="Secondary Force (Optional)"
-                  tooltip="Optional dual-force element (e.g. Slashing + Soul). Both forces' Power, Potential, Resistance, and Vulnerability combine in the formula."
-                />
+            {(category !== 'status' || effect.force) && (
+              <div>
+                <div className="mb-1">
+                  <FieldLabel
+                    label="Secondary Force (Optional)"
+                    tooltip="Optional dual-force element (e.g. Slashing + Soul). Both forces' Power, Potential, Resistance, and Vulnerability combine in the formula."
+                  />
+                </div>
+                <select
+                  value={effect.secondaryForce ?? ''}
+                  onChange={(e) =>
+                    onChange({ ...effect, secondaryForce: (e.target.value || undefined) as Force | undefined })
+                  }
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                >
+                  <option value="">None (Single Force)</option>
+                  {ALL_FORCES.map((f) => (
+                    <option key={f} value={f}>
+                      + {f}
+                    </option>
+                  ))}
+                </select>
               </div>
-              <select
-                value={effect.secondaryForce ?? ''}
-                onChange={(e) =>
-                  onChange({ ...effect, secondaryForce: (e.target.value || undefined) as Force | undefined })
-                }
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
-              >
-                <option value="">None (Single Force)</option>
-                {ALL_FORCES.map((f) => (
-                  <option key={f} value={f}>
-                    + {f}
-                  </option>
-                ))}
-              </select>
-            </div>
+            )}
           </>
         )}
 
@@ -645,18 +654,23 @@ export function EffectBlockEditor({
                   />
                 </div>
                 <div className="flex gap-1.5">
-                  <select
-                    value={effect.entityId ?? ''}
-                    onChange={(e) => onChange({ ...effect, entityId: e.target.value })}
-                    className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
-                  >
-                    <option value="">-- Select {effect.type} --</option>
-                    {elementPool.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.name}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="min-w-0 flex-1">
+                    <SearchableSelect
+                      options={[
+                        { value: '', label: `-- Select ${effect.type} --` },
+                        ...elementPool.map((item) => ({
+                          value: item.id,
+                          label: item.name,
+                          subtitle: item.id,
+                          keywords: `${item.title ?? ''} ${item.text ?? ''}`,
+                        })),
+                      ]}
+                      value={effect.entityId ?? ''}
+                      onChange={(val) => onChange({ ...effect, entityId: val })}
+                      placeholder={`-- Select ${effect.type} --`}
+                      searchPlaceholder={`Search ${effect.type.toLowerCase()}s...`}
+                    />
+                  </div>
                   {onCreateLinkedEntity && targetCollection && (
                     <button
                       type="button"
@@ -686,18 +700,20 @@ export function EffectBlockEditor({
                     tooltip="Pick the specific Element whose stored entries will be read (leave blank for the first active container matching the selector)."
                   />
                 </div>
-                <select
+                <SearchableSelect
+                  options={[
+                    { value: '', label: '(First Active Container)' },
+                    ...[...db.buffs, ...db.barriers, ...db.items, ...db.fields].map((item) => ({
+                      value: item.id,
+                      label: item.name,
+                      subtitle: `${item.category} · ${item.id}`,
+                    })),
+                  ]}
                   value={effect.entityId ?? ''}
-                  onChange={(e) => onChange({ ...effect, entityId: e.target.value || undefined })}
-                  className="w-full rounded-lg border border-indigo-500/40 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
-                >
-                  <option value="">(First Active Container)</option>
-                  {[...db.buffs, ...db.barriers, ...db.items, ...db.fields].map((item) => (
-                    <option key={item.id} value={item.id}>
-                      [{item.category}] {item.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => onChange({ ...effect, entityId: val || undefined })}
+                  placeholder="(First Active Container)"
+                  searchPlaceholder="Search elements..."
+                />
               </div>
             )}
 
@@ -755,25 +771,106 @@ export function EffectBlockEditor({
           </>
         )}
 
+        {/* Dynamic Effect Caster (Fields / Elements / Custom) */}
+        {(contextMode === 'element' ||
+          (effect.caster !== 'Caster' && effect.caster !== 'Self') ||
+          Boolean(effect.casterFilterDefId)) && (
+          <div className="space-y-1.5">
+            <div>
+              <div className="mb-1">
+                <FieldLabel
+                  label="Effect Caster"
+                  tooltip="Who acts as the source/beneficiary of this effect (e.g. for Field periodic Life Drains, set AllAlliedMinions + filter Bulb so the Bulb drains HP from everyone)."
+                />
+              </div>
+              <select
+                value={effect.caster}
+                onChange={(e) => onChange({ ...effect, caster: e.target.value as TargetResolver })}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+              >
+                {TARGET_RESOLVERS.map((tr) => (
+                  <option key={tr.value} value={tr.value}>
+                    [{tr.group}] {tr.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-0.5 block text-[11px] font-medium text-slate-400">
+                Filter Caster by Unit ID (optional)
+              </label>
+              <SearchableSelect
+                options={[
+                  { value: '', label: 'All Matched Units' },
+                  ...db.minions.map((m) => ({
+                    value: m.id,
+                    label: m.name,
+                    subtitle: `Minion · ${m.id}`,
+                  })),
+                  ...db.heroes.map((h) => ({
+                    value: h.id,
+                    label: h.name,
+                    subtitle: `Hero · ${h.id}`,
+                  })),
+                ]}
+                value={effect.casterFilterDefId ?? ''}
+                onChange={(val) =>
+                  onChange({ ...effect, casterFilterDefId: val ? val : undefined })
+                }
+                placeholder="All Matched Units"
+                searchPlaceholder="Search minions or heroes..."
+              />
+            </div>
+          </div>
+        )}
+
         {/* Targeting */}
-        <div>
-          <div className="mb-1">
-            <FieldLabel
-              label="Effect Target"
-              tooltip="Who receives this effect: Selected Aim, Self (caster), Area (AllFoes/AllAllies), Random, or Trigger Caster/Target inside reactive rules."
+        <div className="space-y-1.5">
+          <div>
+            <div className="mb-1">
+              <FieldLabel
+                label="Effect Target"
+                tooltip="Who receives this effect: Selected Aim, Self (caster), Area (AllFoes/AllAllies), Random, or Trigger Caster/Target inside reactive rules."
+              />
+            </div>
+            <select
+              value={effect.target}
+              onChange={(e) => onChange({ ...effect, target: e.target.value as TargetResolver })}
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+            >
+              {TARGET_RESOLVERS.map((tr) => (
+                <option key={tr.value} value={tr.value}>
+                  [{tr.group}] {tr.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="mb-0.5 block text-[11px] font-medium text-slate-400">
+              Filter Target by Unit ID (optional)
+            </label>
+            <SearchableSelect
+              options={[
+                { value: '', label: 'All Matched Units' },
+                ...db.minions.map((m) => ({
+                  value: m.id,
+                  label: m.name,
+                  subtitle: `Minion · ${m.id}`,
+                })),
+                ...db.heroes.map((h) => ({
+                  value: h.id,
+                  label: h.name,
+                  subtitle: `Hero · ${h.id}`,
+                })),
+              ]}
+              value={effect.targetFilterDefId ?? ''}
+              onChange={(val) =>
+                onChange({ ...effect, targetFilterDefId: val ? val : undefined })
+              }
+              placeholder="All Matched Units"
+              searchPlaceholder="Search minions or heroes..."
             />
           </div>
-          <select
-            value={effect.target}
-            onChange={(e) => onChange({ ...effect, target: e.target.value as TargetResolver })}
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
-          >
-            {TARGET_RESOLVERS.map((tr) => (
-              <option key={tr.value} value={tr.value}>
-                [{tr.group}] {tr.label}
-              </option>
-            ))}
-          </select>
         </div>
 
         {/* Accuracy */}
@@ -837,6 +934,47 @@ export function EffectBlockEditor({
                 <option value={-1}>Only Decision &gt; 1</option>
               )}
             </select>
+          </div>
+        )}
+
+        {effect.type === 'Minion' && (effect.operation ?? 'Add') === 'Add' && (
+          <div className="flex items-end pb-1">
+            <label
+              title="Override the spawned minion's Maximum and Current Life with this effect's evaluated intensity."
+              className="flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200"
+            >
+              <input
+                type="checkbox"
+                checked={Boolean(effect.scaleMinionHpByIntensity)}
+                onChange={(e) => onChange({ ...effect, scaleMinionHpByIntensity: e.target.checked })}
+                className="rounded border-slate-600 bg-slate-950 text-amber-500"
+              />
+              <span>Scale Minion HP by Intensity</span>
+            </label>
+          </div>
+        )}
+
+        {contextMode === 'action' && (
+          <div>
+            <div className="mb-1">
+              <FieldLabel
+                label="Repeat Formula (optional)"
+                tooltip="Expression determining how many times this effect repeats (re-rolling Random targets per repeat). Leave blank for 1 execution."
+              />
+            </div>
+            <input
+              type="text"
+              value={effect.repeatFormula?.mode === 'expr' ? effect.repeatFormula.expression : ''}
+              onChange={(e) => {
+                const raw = e.target.value;
+                onChange({
+                  ...effect,
+                  repeatFormula: raw.trim() ? { mode: 'expr', expression: raw } : undefined,
+                });
+              }}
+              placeholder="e.g. floor(caster.maxHp / 10)"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white"
+            />
           </div>
         )}
       </div>

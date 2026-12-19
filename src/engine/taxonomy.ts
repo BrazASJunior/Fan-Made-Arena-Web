@@ -23,14 +23,18 @@ export const ATOMIC_FORCES: AtomicForce[] = [
   'Shocking',
   'Crushing',
   'Fire',
-  'Nature',
+  'Water',
+  'Earth',
+  'Air',
+  'Flesh',
   'Frost',
+  'Grass',
   'Lightning',
-  'Shadow',
+  'Dark',
   'Holy',
   'Arcane',
   'Soul',
-  'Organic',
+  'Emotional',
   'Mental',
   'Chemical',
   'Sound',
@@ -39,6 +43,7 @@ export const ATOMIC_FORCES: AtomicForce[] = [
 export const GROUP_FORCES: GroupForce[] = [
   'Physical',
   'Elemental',
+  'Natural',
   'Mystical',
   'Sensory',
   'All',
@@ -59,22 +64,27 @@ export const FORCE_META: Record<
   Shocking: { group: 'Physical', color: '#facc15', bg: 'bg-yellow-500/15', description: 'Concussive shockwave impact' },
   Crushing: { group: 'Physical', color: '#a8a29e', bg: 'bg-stone-500/15', description: 'Heavy blunt force' },
   Fire: { group: 'Elemental', color: '#f97316', bg: 'bg-orange-600/20', description: 'Scorching flame & demonic heat' },
-  Nature: { group: 'Elemental', color: '#4ade80', bg: 'bg-green-500/15', description: 'Living flora, venom & growth' },
-  Frost: { group: 'Elemental', color: '#38bdf8', bg: 'bg-sky-500/15', description: 'Freezing ice & chill' },
-  Lightning: { group: 'Elemental', color: '#fde047', bg: 'bg-yellow-400/15', description: 'High-voltage storm arcs' },
-  Shadow: { group: 'Mystical', color: '#a78bfa', bg: 'bg-violet-500/20', description: 'Void, curses & darkness' },
+  Water: { group: 'Elemental', color: '#38bdf8', bg: 'bg-sky-500/15', description: 'Tidal currents, torrents & depth' },
+  Earth: { group: 'Elemental', color: '#d97706', bg: 'bg-amber-700/20', description: 'Crag, stone & tectonic weight' },
+  Air: { group: 'Elemental', color: '#bae6fd', bg: 'bg-sky-300/15', description: 'Gales, vacuum & sky pressure' },
+  Flesh: { group: 'Natural', color: '#fb7185', bg: 'bg-rose-500/15', description: 'Biological tissue, sinew & mutation' },
+  Frost: { group: 'Natural', color: '#67e8f9', bg: 'bg-cyan-400/15', description: 'Freezing ice & chill' },
+  Grass: { group: 'Natural', color: '#4ade80', bg: 'bg-green-500/15', description: 'Living flora, spores & verdant growth' },
+  Lightning: { group: 'Natural', color: '#fde047', bg: 'bg-yellow-400/15', description: 'High-voltage storm arcs' },
+  Dark: { group: 'Mystical', color: '#a78bfa', bg: 'bg-violet-500/20', description: 'Void, curses & darkness' },
   Holy: { group: 'Mystical', color: '#fef08a', bg: 'bg-amber-300/15', description: 'Radiant light & restoration' },
   Arcane: { group: 'Mystical', color: '#60a5fa', bg: 'bg-blue-500/15', description: 'Pure raw mana & spellcraft' },
   Soul: { group: 'Mystical', color: '#e879f9', bg: 'bg-fuchsia-500/20', description: 'Spirit, fel & life essence' },
-  Organic: { group: 'Sensory', color: '#34d399', bg: 'bg-emerald-500/15', description: 'Biological tissue & mutation' },
+  Emotional: { group: 'Sensory', color: '#f43f5e', bg: 'bg-rose-500/15', description: 'Passion, dread & visceral impulse' },
   Mental: { group: 'Sensory', color: '#f472b6', bg: 'bg-pink-500/15', description: 'Psychic & mind pressure' },
   Chemical: { group: 'Sensory', color: '#a3e635', bg: 'bg-lime-500/15', description: 'Acid, toxins & alchemy' },
   Sound: { group: 'Sensory', color: '#22d3ee', bg: 'bg-cyan-500/15', description: 'Sonic resonance & shock' },
   Physical: { group: 'All', color: '#f87171', bg: 'bg-red-500/15', description: 'All Physical: Slashing, Piercing, Shocking, Crushing' },
-  Elemental: { group: 'All', color: '#fb923c', bg: 'bg-orange-500/15', description: 'All Elemental: Fire, Nature, Frost, Lightning' },
-  Mystical: { group: 'All', color: '#c084fc', bg: 'bg-purple-500/15', description: 'All Mystical: Shadow, Holy, Arcane, Soul' },
-  Sensory: { group: 'All', color: '#2dd4bf', bg: 'bg-teal-500/15', description: 'All Sensory: Organic, Mental, Chemical, Sound' },
-  All: { group: 'All', color: '#f1f5f9', bg: 'bg-slate-400/20', description: 'All 16 Atomic Forces simultaneously (excludes Critical)' },
+  Elemental: { group: 'All', color: '#fb923c', bg: 'bg-orange-500/15', description: 'All Elemental: Fire, Water, Earth, Air' },
+  Natural: { group: 'All', color: '#4ade80', bg: 'bg-green-500/15', description: 'All Natural: Flesh, Frost, Grass, Lightning' },
+  Mystical: { group: 'All', color: '#c084fc', bg: 'bg-purple-500/15', description: 'All Mystical: Dark, Holy, Arcane, Soul' },
+  Sensory: { group: 'All', color: '#2dd4bf', bg: 'bg-teal-500/15', description: 'All Sensory: Emotional, Mental, Chemical, Sound' },
+  All: { group: 'All', color: '#f1f5f9', bg: 'bg-slate-400/20', description: 'All 20 Atomic Forces simultaneously (excludes Critical)' },
   Critical: {
     group: 'Special',
     color: '#fbbf24',
@@ -89,11 +99,13 @@ export function expandForce(force: Force): StatForceKey[] {
     case 'Physical':
       return ['Slashing', 'Piercing', 'Shocking', 'Crushing'];
     case 'Elemental':
-      return ['Fire', 'Nature', 'Frost', 'Lightning'];
+      return ['Fire', 'Water', 'Earth', 'Air'];
+    case 'Natural':
+      return ['Flesh', 'Frost', 'Grass', 'Lightning'];
     case 'Mystical':
-      return ['Shadow', 'Holy', 'Arcane', 'Soul'];
+      return ['Dark', 'Holy', 'Arcane', 'Soul'];
     case 'Sensory':
-      return ['Organic', 'Mental', 'Chemical', 'Sound'];
+      return ['Emotional', 'Mental', 'Chemical', 'Sound'];
     case 'All':
       return [...ATOMIC_FORCES];
     case 'Critical':
@@ -259,6 +271,8 @@ export const TARGET_RESOLVERS: Array<{ value: TargetResolver; label: string; gro
   { value: 'TriggerCaster', label: 'Trigger Event Caster', group: 'Trigger' },
   { value: 'TriggerTarget', label: 'Trigger Event Target', group: 'Trigger' },
   { value: 'StoredTarget', label: 'Stored Target', group: 'Trigger' },
+  { value: 'LinkPartner', label: 'Linked Partner (Holder ↔ Master)', group: 'Trigger' },
+  { value: 'Master', label: 'Minion Master (Summoner)', group: 'Minion' },
   { value: 'World', label: 'World (Turn Clock / Time)', group: 'Environment' },
   { value: 'All', label: 'All Living Characters', group: 'Area' },
   { value: 'AllAllies', label: 'All Allies', group: 'Area' },
@@ -318,6 +332,7 @@ export const TRIGGER_GROUPS: Array<{
       { event: 'BreakingBarrier', label: 'When Breaking a Barrier' },
       { event: 'Healing', label: 'When Healing' },
       { event: 'CriticalHitting', label: 'When Landing a Critical' },
+      { event: 'CastStarting', label: 'When Starting an ATB Cast' },
       { event: 'HeroKilling', label: 'When Killing a Hero' },
       { event: 'MinionKilling', label: 'When Killing a Minion' },
       { event: 'CounteredByDenial', label: 'When Countered by Denial' },
@@ -333,7 +348,9 @@ export const TRIGGER_GROUPS: Array<{
       { event: 'TakingBarrierDamage', label: 'When Barrier Takes Damage' },
       { event: 'TakingBarrierBreaking', label: 'When Own Barrier Breaks' },
       { event: 'BeingHealed', label: 'When Being Healed' },
+      { event: 'BeingOverhealed', label: 'When Overhealed (Heal or Drain Overflow)' },
       { event: 'BeingCriticallyHit', label: 'When Critically Hit / Affected' },
+      { event: 'CastInterrupted', label: 'When Own ATB Cast Is Interrupted' },
       { event: 'HeroDying', label: 'When Hero Dies' },
       { event: 'MinionDying', label: 'When Minion Dies' },
       { event: 'SavedByDenial', label: 'When Saved by Caster Denial' },
@@ -520,9 +537,9 @@ export const CORE_ENTITIES_ENCYCLOPEDIA: CoreEntityGuideEntry[] = [
   {
     key: 'Minion',
     title: 'Minions',
-    tagline: 'Summoned units with a single automatic ability',
+    tagline: 'Summoned units with one action & optional innate passive',
     definingTrait:
-      'Each Minion has its own HP/Speed stats and a single automatic Action that fires immediately on Spawn and every turn.',
+      'Each Minion has its own HP/Speed stats, one automatic Action that fires on Spawn and every ATB turn, and an optional innate permanent Buff.',
     lifecycle:
       'Can carry Buffs, Barriers, and Items, and automatically receive active global Field modifiers upon spawning.',
     operations: ELEMENT_OPERATION_LABELS.Minion,
@@ -531,9 +548,9 @@ export const CORE_ENTITIES_ENCYCLOPEDIA: CoreEntityGuideEntry[] = [
   {
     key: 'Buff',
     title: 'Buffs',
-    tagline: 'Temporary carried effects',
+    tagline: 'Temporary or innate carried effects',
     definingTrait:
-      'Attached to a single carrier. Typically temporary (counting down Duration turns), though can be flagged Permanent (e.g., Biomass).',
+      'Attached to a single carrier. Typically temporary (counting down Duration turns), though can be Permanent (e.g., Biomass), share a Unique Group, or be Sealed against Dispel/Steal/Transfer.',
     lifecycle:
       'Can hold Instant, Periodic, Modifier (reverted on fade), and Triggering effects.',
     operations: ELEMENT_OPERATION_LABELS.Buff,
@@ -609,6 +626,7 @@ export function isPassiveTrigger(event: TriggerEvent): boolean {
     'TakingBarrierDamage',
     'TakingBarrierBreaking',
     'BeingHealed',
+    'BeingOverhealed',
     'BeingDenied',
     'BeingProtected',
     'GettingApplied',
@@ -629,6 +647,7 @@ export function isPassiveTrigger(event: TriggerEvent): boolean {
     'BeingVulnerabilited',
     'BeingBonused',
     'BeingCriticallyHit',
+    'CastInterrupted',
     'HeroDying',
     'MinionDying',
   ]);
@@ -900,6 +919,20 @@ export const TRIGGER_EVENT_SEMANTICS: Record<TriggerEvent, TriggerEventMeta> = {
     valueLabel: 'critical tier (1 = Crit, 2+ = Over-Crit)',
     passive: false,
   },
+  CastStarting: {
+    whenClause: 'When starting an ATB cast',
+    casterLabel: 'the caster',
+    targetLabel: 'the aimed target',
+    valueLabel: 'cast time (ATB)',
+    passive: false,
+  },
+  CastInterrupted: {
+    whenClause: 'When an ATB cast is interrupted',
+    casterLabel: 'the interrupted caster',
+    targetLabel: 'the interrupted caster',
+    valueLabel: 'remaining cast time',
+    passive: true,
+  },
   HeroKilling: {
     whenClause: 'When killing a hero',
     casterLabel: 'the killer',
@@ -968,6 +1001,13 @@ export const TRIGGER_EVENT_SEMANTICS: Record<TriggerEvent, TriggerEventMeta> = {
     casterLabel: 'the healer',
     targetLabel: 'the healed target',
     valueLabel: 'healing received',
+    passive: true,
+  },
+  BeingOverhealed: {
+    whenClause: 'When overhealed',
+    casterLabel: 'the overheal source',
+    targetLabel: 'the overhealed target',
+    valueLabel: 'overhealing',
     passive: true,
   },
   BeingDenied: {

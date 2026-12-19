@@ -50,6 +50,7 @@ const CONDITION_PROPERTIES: Array<{ value: ConditionProperty; label: string }> =
   { value: 'TargetHasBuff', label: 'Target Has Buff' },
   { value: 'HolderHasBuff', label: 'Holder Has Buff' },
   { value: 'ElementCharges', label: 'This Element Stacks' },
+  { value: 'SourceElementId', label: 'Source Element ID' },
 ];
 
 function makeId(prefix: string): string {
@@ -359,7 +360,7 @@ export function TriggerRuleEditor({
             effect: {
               ...createBlankEffect(0),
               type: 'Heal',
-              force: 'Organic',
+              force: 'Flesh',
               caster: 'Self',
               target: 'Self',
               intensity: 0,
@@ -433,13 +434,13 @@ export function TriggerRuleEditor({
     } else if (preset === 'fire_to_heal') {
       rule = {
         id: makeId('trig'),
-        label: 'Absorb Fire Damage as Organic Heal',
+        label: 'Absorb Fire Damage as Flesh Heal',
         event: 'TakingLifeDamage',
         conditions: [{ id: makeId('cond'), property: 'EffectForce', operator: '==', value: 'Fire' }],
         reactions: [
           {
             kind: 'mutateTriggering',
-            patch: { type: 'Heal', force: 'Organic' },
+            patch: { type: 'Heal', force: 'Flesh' },
           },
         ],
       };
@@ -702,6 +703,45 @@ export function TriggerRuleEditor({
                   </div>
                 );
               })()}
+
+              <div className="mt-2.5 flex flex-wrap items-center gap-3">
+                <div className="flex items-center gap-2">
+                  <label className="text-[11px] font-medium text-slate-400">Listener Scope:</label>
+                  <select
+                    value={rule.listenerScope ?? 'Holder'}
+                    onChange={(e) => {
+                      const copy = [...triggers];
+                      copy[rIdx] = {
+                        ...rule,
+                        listenerScope: e.target.value as TriggerRule['listenerScope'],
+                      };
+                      onChange(copy);
+                    }}
+                    className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-white"
+                  >
+                    <option value="Holder">Holder Only</option>
+                    <option value="Master">Master Only</option>
+                    <option value="HolderAndMaster">Holder &amp; Master</option>
+                  </select>
+                </div>
+
+                <label
+                  title="Also fire this trigger when a temporary Buff/Barrier/Item fades and reverses its applied stat modifiers."
+                  className="flex items-center gap-1.5 text-xs text-slate-300"
+                >
+                  <input
+                    type="checkbox"
+                    checked={Boolean(rule.includeFadingReversals)}
+                    onChange={(e) => {
+                      const copy = [...triggers];
+                      copy[rIdx] = { ...rule, includeFadingReversals: e.target.checked };
+                      onChange(copy);
+                    }}
+                    className="rounded border-slate-600 bg-slate-950 text-amber-500"
+                  />
+                  <span>Include Fading Reversals</span>
+                </label>
+              </div>
             </div>
 
             {/* IF CONDITIONS */}

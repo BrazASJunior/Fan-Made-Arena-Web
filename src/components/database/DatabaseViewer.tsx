@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  BarChart3,
   BookOpen,
   Database,
   Link2,
@@ -23,6 +24,7 @@ import {
   describeEffect,
   describeElement,
   describeTriggerRule,
+  generateHeroOverview,
 } from '../../engine/describe';
 import {
   COLLECTION_META,
@@ -30,10 +32,15 @@ import {
   collectBacklinks,
   collectEntityReferences,
   getEntitySubtitle,
+  getMinionInnateBuffIds,
   resolveEntity,
 } from '../../engine/entityLinks';
 import { SKILL_SLOT_META } from '../../engine/taxonomy';
-import { getEffectiveDecisionConfig } from '../../engine/decisions';
+import {
+  getEffectiveDecisionConfig,
+  resolveActionIcon,
+  resolveDecisionOptionIcon,
+} from '../../engine/decisions';
 import {
   TALENT_RARITY_META,
   TALENT_SLOT_LABELS,
@@ -98,6 +105,17 @@ export function DatabaseViewer({
   const [search, setSearch] = useState('');
   const [searchAllCollections, setSearchAllCollections] = useState(false);
   const [talentPreviewRank, setTalentPreviewRank] = useState(1);
+  const [activeHeroPanel, setActiveHeroPanel] = useState<'none' | 'talents' | 'overview' | 'lore'>('none');
+  const [activeKitSlot, setActiveKitSlot] = useState<'TRAIT' | 'Q' | 'W' | 'E' | 'R'>('TRAIT');
+  const [showAllHeroSkills, setShowAllHeroSkills] = useState(false);
+  const [showEntityLore, setShowEntityLore] = useState(false);
+
+  useEffect(() => {
+    setActiveHeroPanel('none');
+    setActiveKitSlot('TRAIT');
+    setShowAllHeroSkills(false);
+    setShowEntityLore(false);
+  }, [selectedRef.collection, selectedRef.id]);
 
   useEffect(() => {
     if (initialRef && resolveEntity(db, initialRef)) {
@@ -203,7 +221,11 @@ export function DatabaseViewer({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <img
-              src={resolveAssetUrl(action.icon)}
+              src={resolveAssetUrl(
+                ownerRef.collection === 'skills' || ownerRef.collection === 'traits'
+                  ? resolveActionIcon(action, resolveEntity(db, ownerRef) as SkillDef | TraitDef | undefined)
+                  : action.icon
+              )}
               alt=""
               className="h-6 w-6 rounded border border-slate-700 object-cover"
             />
@@ -503,10 +525,91 @@ export function DatabaseViewer({
                   className="h-24 w-24 shrink-0 rounded-2xl border border-slate-700 object-cover shadow-lg"
                 />
                 <div className="min-w-0 flex-1">
-                  <h2 className="text-2xl font-extrabold text-white">{selectedEntity.name}</h2>
-                  {selectedEntity.title && (
-                    <p className="text-sm font-medium text-slate-400">{selectedEntity.title}</p>
-                  )}
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <h2 className="text-2xl font-extrabold text-white">{selectedEntity.name}</h2>
+                      {selectedEntity.title && (
+                        <p className="text-sm font-medium text-slate-400">{selectedEntity.title}</p>
+                      )}
+                    </div>
+
+                    {/* Discreet top-right icon actions (Talents / Overview & Balance / Lore) */}
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {selectedRef.collection === 'heroes' && (() => {
+                        const heroObj = selectedEntity as HeroDef;
+                        const heroTalentsCount = getEligibleTalentsForHero(heroObj.id, db).length;
+                        return (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setActiveHeroPanel((p) => (p === 'talents' ? 'none' : 'talents'))
+                              }
+                              title={`Available Talents (${heroTalentsCount})`}
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition ${
+                                activeHeroPanel === 'talents'
+                                  ? 'border-violet-400 bg-violet-500/20 text-violet-200'
+                                  : 'border-slate-700 bg-slate-950/70 text-slate-300 hover:border-violet-400/60 hover:text-violet-200'
+                              }`}
+                            >
+                              <Sparkles className="h-3.5 w-3.5 text-violet-300" />
+                              <span>{heroTalentsCount}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setActiveHeroPanel((p) => (p === 'overview' ? 'none' : 'overview'))
+                              }
+                              title="Programmatic Overview & Balance Breakdown"
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition ${
+                                activeHeroPanel === 'overview'
+                                  ? 'border-indigo-400 bg-indigo-500/20 text-indigo-200'
+                                  : 'border-slate-700 bg-slate-950/70 text-slate-300 hover:border-indigo-400/60 hover:text-indigo-200'
+                              }`}
+                            >
+                              <BarChart3 className="h-3.5 w-3.5 text-indigo-300" />
+                              {balanceReport && (
+                                <span
+                                  className={
+                                    balanceReport.score > 15
+                                      ? 'text-rose-300'
+                                      : balanceReport.score < -15
+                                      ? 'text-sky-300'
+                                      : 'text-emerald-300'
+                                  }
+                                >
+                                  {balanceReport.score > 0 ? `+${balanceReport.score}` : balanceReport.score}
+                                </span>
+                              )}
+                            </button>
+                          </>
+                        );
+                      })()}
+
+                      {selectedEntity.lore?.trim() && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (selectedRef.collection === 'heroes') {
+                              setActiveHeroPanel((p) => (p === 'lore' ? 'none' : 'lore'));
+                            } else {
+                              setShowEntityLore((v) => !v);
+                            }
+                          }}
+                          title="Read Lore"
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition ${
+                            (selectedRef.collection === 'heroes'
+                              ? activeHeroPanel === 'lore'
+                              : showEntityLore)
+                              ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                              : 'border-slate-700 bg-slate-950/70 text-slate-300 hover:border-amber-400/60 hover:text-amber-200'
+                          }`}
+                        >
+                          <BookOpen className="h-3.5 w-3.5 text-amber-300" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
 
                   {/* Type-specific stats pills */}
                   {selectedRef.collection === 'heroes' && (
@@ -581,13 +684,11 @@ export function DatabaseViewer({
                               title={opt.description || opt.label}
                               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-slate-300"
                             >
-                              {opt.icon && (
-                                <img
-                                  src={resolveAssetUrl(opt.icon)}
-                                  alt={opt.label}
-                                  className="h-4 w-4 rounded object-cover"
-                                />
-                              )}
+                              <img
+                                src={resolveAssetUrl(resolveDecisionOptionIcon(opt, selectedEntity as SkillDef))}
+                                alt={opt.label}
+                                className="h-4 w-4 rounded object-cover"
+                              />
                               <span>
                                 #{opt.value}: {opt.label}
                               </span>
@@ -621,19 +722,116 @@ export function DatabaseViewer({
                 </div>
               </div>
 
-              {/* Balance Meter */}
-              {balanceReport && (
+              {/* Non-Hero Balance Meter (Heroes show Balance inside the top-right Overview panel) */}
+              {balanceReport && selectedRef.collection !== 'heroes' && (
                 <BalanceMeter title={`${selectedMeta.singular} Balance`} report={balanceReport} />
               )}
 
-              {/* Hero / Universe Overview & Lore */}
+              {/* Non-Hero Lore Panel (when toggled from top-right BookOpen icon) */}
+              {selectedRef.collection !== 'heroes' &&
+                showEntityLore &&
+                selectedEntity.lore?.trim() && (
+                  <div className="rounded-xl border border-amber-500/30 bg-amber-950/15 p-4">
+                    <div className="mb-1.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-amber-300">
+                      <BookOpen className="h-3.5 w-3.5" />
+                      Lore
+                    </div>
+                    <p className="whitespace-pre-line text-sm italic leading-relaxed text-amber-50/90">
+                      {selectedEntity.lore}
+                    </p>
+                  </div>
+                )}
+
+              {/* Hero Expandable Panels from top-right discreet icon buttons */}
+              {selectedRef.collection === 'heroes' && activeHeroPanel === 'talents' && (() => {
+                const heroTalents = getEligibleTalentsForHero(selectedEntity.id, db);
+                return (
+                  <div className="rounded-xl border border-violet-500/35 bg-violet-950/20 p-4">
+                    <div className="mb-2.5 flex items-center justify-between">
+                      <h4 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-violet-300">
+                        <Sparkles className="h-3.5 w-3.5" />
+                        Available Talents ({heroTalents.length})
+                      </h4>
+                    </div>
+                    {heroTalents.length === 0 ? (
+                      <p className="text-xs text-slate-400">No talents are currently bound to this hero.</p>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        {heroTalents.map((t) => (
+                          <EntityLink
+                            key={t.id}
+                            entityRef={{ collection: 'talents', id: t.id }}
+                            db={db}
+                            variant="pill"
+                            label={`${t.name} (${TALENT_RARITY_META[t.tier ?? 'common'].label} · R${getTalentMaxRank(t)})`}
+                            onNavigate={navigateTo}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {selectedRef.collection === 'heroes' && activeHeroPanel === 'overview' && (() => {
+                const overview = generateHeroOverview(selectedEntity as HeroDef, db);
+                return (
+                  <div className="space-y-4 rounded-xl border border-indigo-500/35 bg-indigo-950/20 p-4">
+                    <div>
+                      <h4 className="mb-1.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-indigo-300">
+                        <BarChart3 className="h-3.5 w-3.5" />
+                        Overview
+                      </h4>
+                      <p className="text-sm leading-relaxed text-indigo-100">{overview.summary}</p>
+                    </div>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div className="rounded-lg border border-emerald-500/25 bg-emerald-950/20 p-3">
+                        <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+                          Strengths
+                        </div>
+                        <ul className="space-y-1 text-xs text-emerald-100/90">
+                          {overview.strengths.map((s, i) => (
+                            <li key={i}>• {s}</li>
+                          ))}
+                        </ul>
+                      </div>
+                      <div className="rounded-lg border border-rose-500/25 bg-rose-950/20 p-3">
+                        <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-rose-300">
+                          Weaknesses
+                        </div>
+                        <ul className="space-y-1 text-xs text-rose-100/90">
+                          {overview.weaknesses.map((w, i) => (
+                            <li key={i}>• {w}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+                    {balanceReport && (
+                      <BalanceMeter title="Hero Balance Breakdown" report={balanceReport} />
+                    )}
+                  </div>
+                );
+              })()}
+
+              {selectedRef.collection === 'heroes' && activeHeroPanel === 'lore' && selectedEntity.lore?.trim() && (
+                <div className="rounded-xl border border-amber-500/30 bg-amber-950/15 p-4">
+                  <div className="mb-1.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-amber-300">
+                    <BookOpen className="h-3.5 w-3.5" />
+                    Lore
+                  </div>
+                  <p className="whitespace-pre-line text-sm italic leading-relaxed text-amber-50/90">
+                    {selectedEntity.lore}
+                  </p>
+                </div>
+              )}
+
+              {/* Hero / Universe Brief */}
               {selectedEntity.text &&
                 (selectedRef.collection === 'heroes' ||
                   selectedRef.collection === 'universes') && (
                   <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
-                    <div className="mb-1.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-400">
-                      <BookOpen className="h-3.5 w-3.5" />
-                      Overview & Lore
+                    <div className="mb-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                      Brief
                     </div>
                     <div className="text-sm leading-relaxed text-slate-200">
                       <RichEntityText
@@ -647,66 +845,127 @@ export function DatabaseViewer({
                   </div>
                 )}
 
-              {/* HERO KIT BREAKDOWN */}
+              {/* COMPACT HERO KIT ICON BAR + SINGLE-CARD PREVIEW */}
               {selectedRef.collection === 'heroes' && (() => {
                 const hero = selectedEntity as HeroDef;
                 const kitSlots: Array<{
-                  badge: string;
-                  title: string;
+                  key: 'TRAIT' | 'Q' | 'W' | 'E' | 'R';
+                  slotName: string;
                   ref: EntityRef;
                 }> = [
                   {
-                    badge: 'TRAIT',
-                    title: 'Passive / Battle-Start Trait',
+                    key: 'TRAIT',
+                    slotName: 'Trait',
                     ref: { collection: 'traits', id: hero.traitId },
                   },
                   {
-                    badge: 'Q',
-                    title: SKILL_SLOT_META.Q.label,
+                    key: 'Q',
+                    slotName: SKILL_SLOT_META.Q.name,
                     ref: { collection: 'skills', id: hero.qSkillId },
                   },
                   {
-                    badge: 'W',
-                    title: SKILL_SLOT_META.W.label,
+                    key: 'W',
+                    slotName: SKILL_SLOT_META.W.name,
                     ref: { collection: 'skills', id: hero.wSkillId },
                   },
                   {
-                    badge: 'E',
-                    title: SKILL_SLOT_META.E.label,
+                    key: 'E',
+                    slotName: SKILL_SLOT_META.E.name,
                     ref: { collection: 'skills', id: hero.eSkillId },
                   },
                   {
-                    badge: 'R',
-                    title: SKILL_SLOT_META.R.label,
+                    key: 'R',
+                    slotName: SKILL_SLOT_META.R.name,
                     ref: { collection: 'skills', id: hero.rSkillId },
                   },
                 ];
 
-                const eligibleTalents = getEligibleTalentsForHero(hero.id, db);
+                const visibleSlots = showAllHeroSkills
+                  ? kitSlots
+                  : kitSlots.filter((s) => s.key === activeKitSlot);
+
                 return (
                   <div className="space-y-3">
-                    {eligibleTalents.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-violet-500/30 bg-violet-950/15 px-3 py-2">
-                        <span className="text-xs font-bold uppercase tracking-wider text-violet-300">
-                          Available Talents:
-                        </span>
-                        {eligibleTalents.map((t) => (
-                          <EntityLink
-                            key={t.id}
-                            entityRef={{ collection: 'talents', id: t.id }}
-                            db={db}
-                            variant="pill"
-                            label={`${t.name} (${TALENT_RARITY_META[t.tier ?? 'common'].label} · R${getTalentMaxRank(t)})`}
-                            onNavigate={navigateTo}
-                          />
-                        ))}
-                      </div>
-                    )}
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-amber-300">
-                      Hero Abilities Kit
-                    </h3>
-                    <div className="space-y-3">
+                    {/* Bigger full-bleed icon squares with top (slot name) & bottom (skill name) extrusions */}
+                    <div className="grid grid-cols-5 gap-3 pt-1">
                       {kitSlots.map((slot) => {
+                        const ability = resolveEntity(db, slot.ref) as
+                          | SkillDef
+                          | TraitDef
+                          | undefined;
+                        const isSelected = !showAllHeroSkills && activeKitSlot === slot.key;
+                        const isTrait = slot.key === 'TRAIT';
+                        const borderClass = isSelected
+                          ? isTrait
+                            ? 'border-teal-400'
+                            : 'border-amber-400'
+                          : 'border-slate-700 group-hover:border-slate-500';
+                        const tabBgClass = isSelected
+                          ? isTrait
+                            ? 'bg-teal-950/90 text-teal-200'
+                            : 'bg-amber-950/90 text-amber-200'
+                          : 'bg-slate-900 text-slate-300 group-hover:text-white';
+                        return (
+                          <button
+                            key={slot.key}
+                            type="button"
+                            onMouseEnter={() => {
+                              if (!showAllHeroSkills) setActiveKitSlot(slot.key);
+                            }}
+                            onClick={() => {
+                              setShowAllHeroSkills(false);
+                              setActiveKitSlot(slot.key);
+                            }}
+                            className="group flex flex-col items-center text-center focus:outline-none"
+                          >
+                            {/* Top extrusion: Trait / Basic / Signature / Auxiliary / Alternative */}
+                            <span
+                              className={`relative z-10 -mb-px max-w-[92%] truncate rounded-t-lg border border-b-0 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider transition ${borderClass} ${tabBgClass}`}
+                            >
+                              {slot.slotName}
+                            </span>
+
+                            {/* Square: ONLY the icon */}
+                            <div
+                              className={`relative aspect-square w-full overflow-hidden rounded-xl border-2 bg-slate-950 transition ${borderClass} ${
+                                isSelected
+                                  ? isTrait
+                                    ? 'shadow-[0_0_18px_rgba(45,212,191,0.22)]'
+                                    : 'shadow-[0_0_18px_rgba(245,158,11,0.22)]'
+                                  : ''
+                              }`}
+                            >
+                              <img
+                                src={resolveAssetUrl(ability?.icon)}
+                                alt={ability?.name ?? slot.slotName}
+                                className="h-full w-full object-cover"
+                              />
+                            </div>
+
+                            {/* Bottom extrusion: Skill / Trait name */}
+                            <span
+                              className={`relative z-10 -mt-px max-w-[92%] truncate rounded-b-lg border border-t-0 px-2 py-1 text-[11px] font-semibold transition ${borderClass} ${tabBgClass}`}
+                            >
+                              {ability?.name ?? slot.slotName}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => setShowAllHeroSkills((v) => !v)}
+                        className="rounded-lg border border-slate-800 bg-slate-900/70 px-2.5 py-1 text-[11px] font-medium text-slate-400 transition hover:border-slate-600 hover:text-slate-200"
+                      >
+                        {showAllHeroSkills ? 'Show selected only' : 'Show all'}
+                      </button>
+                    </div>
+
+                    {/* Rendered skill card(s): 1 at a time by default, or all when toggled */}
+                    <div className="space-y-3">
+                      {visibleSlots.map((slot) => {
                         const ability = resolveEntity(db, slot.ref) as
                           | SkillDef
                           | TraitDef
@@ -715,7 +974,7 @@ export function DatabaseViewer({
                         const refs = collectEntityReferences(ability, slot.ref.collection, db);
                         return (
                           <div
-                            key={slot.badge}
+                            key={slot.key}
                             className="rounded-xl border border-slate-800 bg-slate-950/70 p-4"
                           >
                             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -726,14 +985,15 @@ export function DatabaseViewer({
                                   className="h-11 w-11 rounded-lg border border-slate-700 object-cover"
                                 />
                                 <div>
-                                  <div className="flex items-center gap-2">
-                                    <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-black text-amber-300">
-                                      {slot.badge}
-                                    </span>
-                                    <span className="text-[11px] font-medium text-slate-400">
-                                      {slot.title}
-                                    </span>
-                                  </div>
+                                  <span
+                                    className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                                      slot.key === 'TRAIT'
+                                        ? 'bg-teal-500/20 text-teal-300'
+                                        : 'bg-amber-500/20 text-amber-300'
+                                    }`}
+                                  >
+                                    {slot.slotName}
+                                  </span>
                                   <button
                                     type="button"
                                     onClick={() => navigateTo(slot.ref)}
@@ -754,18 +1014,8 @@ export function DatabaseViewer({
                               />
                             </div>
 
-                            <div className="mt-2.5">
-                              <SkillMechanicsView
-                                item={ability}
-                                collection={slot.ref.collection as 'skills' | 'traits'}
-                                db={db}
-                                onNavigate={navigateTo}
-                                compact
-                              />
-                            </div>
-
                             {ability.text && (
-                              <div className="mt-2 border-l-2 border-slate-700/70 pl-2.5 text-[11px] italic leading-relaxed text-slate-400">
+                              <div className="mt-2.5 border-l-2 border-slate-700/70 pl-2.5 text-xs leading-relaxed text-slate-300">
                                 <RichEntityText
                                   text={ability.text}
                                   db={db}
@@ -775,6 +1025,16 @@ export function DatabaseViewer({
                                 />
                               </div>
                             )}
+
+                            <div className="mt-2.5">
+                              <SkillMechanicsView
+                                item={ability}
+                                collection={slot.ref.collection as 'skills' | 'traits'}
+                                db={db}
+                                onNavigate={navigateTo}
+                                compact
+                              />
+                            </div>
                           </div>
                         );
                       })}
@@ -782,6 +1042,21 @@ export function DatabaseViewer({
                   </div>
                 );
               })()}
+
+              {/* Discreet Flavor Text for Talent / Skill / Trait / Element / Minion */}
+              {selectedEntity.text &&
+                selectedRef.collection !== 'heroes' &&
+                selectedRef.collection !== 'universes' && (
+                  <div className="border-l-2 border-slate-700/80 pl-3 text-xs italic leading-relaxed text-slate-400">
+                    <RichEntityText
+                      text={selectedEntity.text}
+                      db={db}
+                      excludeRef={selectedRef}
+                      preferredRefs={outgoingRefs}
+                      onNavigate={navigateTo}
+                    />
+                  </div>
+                )}
 
               {/* TALENT MECHANICS */}
               {selectedRef.collection === 'talents' && (() => {
@@ -1103,30 +1378,68 @@ export function DatabaseViewer({
                 </div>
               )}
 
-              {/* MINION ACTION */}
-              {selectedRef.collection === 'minions' && (
-                <div className="space-y-2.5">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                    Minion Signature Ability
-                  </h4>
-                  {renderActionDetail((selectedEntity as MinionDef).action, 0, selectedRef)}
-                </div>
-              )}
+              {/* MINION INNATE BUFFS & ACTION */}
+              {selectedRef.collection === 'minions' && (() => {
+                const minion = selectedEntity as MinionDef;
+                const innateBuffIds = getMinionInnateBuffIds(minion);
+                const innateBuffs = innateBuffIds
+                  .map((id) => db.buffs.find((b) => b.id === id))
+                  .filter((b): b is ElementDef => Boolean(b));
+                return (
+                  <div className="space-y-4">
+                    {innateBuffs.length > 0 && (
+                      <div className="space-y-2">
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                          Innate Passive Buffs ({innateBuffs.length})
+                        </h4>
+                        <div className="space-y-2">
+                          {innateBuffs.map((buff) => (
+                            <div
+                              key={buff.id}
+                              className="rounded-xl border border-emerald-500/30 bg-emerald-950/15 p-3"
+                            >
+                              <div className="flex flex-wrap items-center gap-2">
+                                <EntityLink
+                                  entityRef={{ collection: 'buffs', id: buff.id }}
+                                  db={db}
+                                  variant="pill"
+                                  onNavigate={navigateTo}
+                                />
+                                {buff.permanent && (
+                                  <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
+                                    Permanent
+                                  </span>
+                                )}
+                                {buff.sealed && (
+                                  <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                                    Sealed
+                                  </span>
+                                )}
+                              </div>
+                              <div className="mt-2 text-xs leading-relaxed text-slate-200">
+                                <RichEntityText
+                                  text={describeElement(buff, db)}
+                                  db={db}
+                                  excludeRef={{ collection: 'buffs', id: buff.id }}
+                                  preferredRefs={outgoingRefs}
+                                  onNavigate={navigateTo}
+                                />
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
 
-              {/* Discreet Flavor Text for Skill / Trait / Element / Minion */}
-              {selectedEntity.text &&
-                selectedRef.collection !== 'heroes' &&
-                selectedRef.collection !== 'universes' && (
-                  <div className="border-l-2 border-slate-700/80 pl-3 text-xs italic leading-relaxed text-slate-400">
-                    <RichEntityText
-                      text={selectedEntity.text}
-                      db={db}
-                      excludeRef={selectedRef}
-                      preferredRefs={outgoingRefs}
-                      onNavigate={navigateTo}
-                    />
+                    <div className="space-y-2.5">
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                        Minion Action
+                      </h4>
+                      {renderActionDetail(minion.action, 0, selectedRef)}
+                    </div>
                   </div>
-                )}
+                );
+              })()}
 
               {/* OUTGOING REFERENCES + INCOMING BACKLINKS */}
               <div className="grid grid-cols-1 gap-4 border-t border-slate-800 pt-4 md:grid-cols-2">

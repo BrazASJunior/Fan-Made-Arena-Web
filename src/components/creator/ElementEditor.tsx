@@ -80,13 +80,25 @@ export function ElementEditor({
             </div>
             <div className="sm:col-span-2">
               <label className="mb-1 block text-xs font-medium text-slate-400">
-                Flavor Text <span className="text-slate-500">(Optional)</span>
+                Brief <span className="text-slate-500">(Succinct functional summary)</span>
               </label>
               <textarea
                 rows={2}
                 value={element.text}
-                placeholder="Optional lore or flavor quote (rules text is auto-generated)..."
+                placeholder="Concise summary of what this element does (rules text is auto-generated below)..."
                 onChange={(e) => onChange({ ...element, text: e.target.value })}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200 placeholder:text-slate-600"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-medium text-slate-400">
+                Lore <span className="text-slate-500">(Optional — pure immersion / flavor text)</span>
+              </label>
+              <textarea
+                rows={2}
+                value={element.lore ?? ''}
+                placeholder="Optional in-universe flavor quote..."
+                onChange={(e) => onChange({ ...element, lore: e.target.value || undefined })}
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs italic text-slate-300 placeholder:not-italic placeholder:text-slate-600"
               />
             </div>
@@ -153,6 +165,32 @@ export function ElementEditor({
             />
             <span>Unique (only 1 instance across arena)</span>
           </label>
+          <label
+            title="Sealed elements cannot be dispelled, stolen, or transferred away by element-manipulation effects."
+            className="flex items-center gap-2 text-xs text-slate-200"
+          >
+            <input
+              type="checkbox"
+              checked={Boolean(element.sealed)}
+              onChange={(e) => onChange({ ...element, sealed: e.target.checked })}
+              className="rounded border-slate-600 bg-slate-950 text-amber-500"
+            />
+            <span>Sealed (cannot be dispelled / stolen / transferred)</span>
+          </label>
+        </div>
+
+        <div className="mt-3">
+          <label className="mb-1 block text-xs font-medium text-slate-400">Unique Group (optional)</label>
+          <input
+            type="text"
+            value={element.uniqueGroup ?? ''}
+            onChange={(e) => {
+              const trimmed = e.target.value.trim();
+              onChange({ ...element, uniqueGroup: trimmed ? trimmed : undefined });
+            }}
+            placeholder="e.g. vine_whip (applying fades any active instance sharing this group)"
+            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-xs text-white"
+          />
         </div>
 
         <div className="mt-4">
@@ -319,6 +357,7 @@ export function ElementEditor({
                     ...element.effects,
                     {
                       ...createBlankAction().effects[0],
+                      order: element.effects.length,
                       classification: 'Modifier',
                       type: 'Status',
                       operation: 'Add',
@@ -355,10 +394,23 @@ export function ElementEditor({
                   copy[idx] = nextFx;
                   onChange({ ...element, effects: copy });
                 }}
+                onMove={(dir) => {
+                  const nextIdx = idx + dir;
+                  if (nextIdx < 0 || nextIdx >= element.effects.length) return;
+                  const copy = [...element.effects];
+                  const [moved] = copy.splice(idx, 1);
+                  copy.splice(nextIdx, 0, moved);
+                  onChange({
+                    ...element,
+                    effects: copy.map((e, i) => ({ ...e, order: i })),
+                  });
+                }}
                 onDelete={() =>
                   onChange({
                     ...element,
-                    effects: element.effects.filter((_, i) => i !== idx),
+                    effects: element.effects
+                      .filter((_, i) => i !== idx)
+                      .map((e, i) => ({ ...e, order: i })),
                   })
                 }
                 onCreateLinkedEntity={onCreateLinkedEntity}

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createSeedDatabase } from '../../data/seedDatabase';
-import type { HeroDef, MinionDef, SkillDef, TraitDef } from '../../types/game';
+import { migrateDatabaseToLatest } from '../../db/localAdapter';
+import type { GameDatabase, HeroDef, MinionDef, SkillDef, TraitDef } from '../../types/game';
 import { evaluateHeroBalance, evaluateMinionBalance } from '../balance';
 import {
   advanceAtbUntilNextHumanTurn,
@@ -655,5 +656,43 @@ describe('ATB Combat, Symmetrical Pooled Forces, Criticals, Momentum & World Clo
       baseForces: { vulnerability: { Slashing: -50 } },
     };
     expect(evaluateMinionBalance(armoredMinion, db).score).toBeGreaterThan(baseMinionScore);
+  });
+
+  it('expands the 5 Force Groups (20 Atomic Forces) and migrates v3 legacy Forces & icons to v4', () => {
+    expect(expandForce('Physical')).toEqual(['Slashing', 'Piercing', 'Shocking', 'Crushing']);
+    expect(expandForce('Elemental')).toEqual(['Fire', 'Water', 'Earth', 'Air']);
+    expect(expandForce('Natural')).toEqual(['Flesh', 'Frost', 'Grass', 'Lightning']);
+    expect(expandForce('Mystical')).toEqual(['Dark', 'Holy', 'Arcane', 'Soul']);
+    expect(expandForce('Sensory')).toEqual(['Emotional', 'Mental', 'Chemical', 'Sound']);
+    expect(expandForce('All')).toHaveLength(20);
+    expect(expandForce('All')).not.toContain('Critical');
+
+    const legacyV3 = structuredClone(createSeedDatabase()) as unknown as GameDatabase;
+    legacyV3.version = 3;
+    // Inject legacy v3 force names & stale icon path into a copy of the DB
+    const dummyBuff = legacyV3.buffs[0] as unknown as Record<string, unknown>;
+    dummyBuff.icon = './assets/images/skills/ILLI Evasion.png';
+    legacyV3.skills[0].actions[0].effects[0].force = 'Shadow' as never;
+    legacyV3.skills[0].actions[0].effects[0].secondaryForce = 'Nature' as never;
+    legacyV3.barriers[0].triggers[0].reactions[0] = {
+      kind: 'mutateTriggering',
+      patch: { force: 'Organic' as never },
+    };
+    legacyV3.heroes[0].baseForces = {
+      power: { ['Shadow' as never]: 20, ['Nature' as never]: 15 } as never,
+      vulnerability: { ['Organic' as never]: -10 } as never,
+    };
+
+    const migrated = migrateDatabaseToLatest(legacyV3);
+    expect(migrated.version).toBe(4);
+    expect(migrated.buffs[0].icon).toBe('./assets/images/skills/ILLI Evasion.jpg');
+    expect(migrated.skills[0].actions[0].effects[0].force).toBe('Dark');
+    expect(migrated.skills[0].actions[0].effects[0].secondaryForce).toBe('Grass');
+    expect(
+      (migrated.barriers[0].triggers[0].reactions[0] as { kind: 'mutateTriggering'; patch: { force?: string } }).patch.force
+    ).toBe('Flesh');
+    expect(migrated.heroes[0].baseForces?.power?.Dark).toBe(20);
+    expect(migrated.heroes[0].baseForces?.power?.Grass).toBe(15);
+    expect(migrated.heroes[0].baseForces?.vulnerability?.Flesh).toBe(-10);
   });
 });

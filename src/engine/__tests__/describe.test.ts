@@ -9,6 +9,7 @@ import {
   describeElement,
   describeSkillOrTrait,
   describeTriggerRule,
+  generateHeroOverview,
 } from '../describe';
 import { TRIGGER_EVENT_SEMANTICS, TRIGGER_GROUPS } from '../taxonomy';
 
@@ -151,7 +152,7 @@ describe('Smart Description Engine', () => {
       db
     );
 
-    expect(mixedText).toBe('Spawn 1x Healthy Larva (25%) or deal 5 Slashing damage to self (75%).');
+    expect(mixedText).toBe('Spawn 1x Healthy Larva (25%) or deal 5 Slashing damage to yourself (75%).');
   });
 
   it('formats dynamic element selectors naturally without redundant target suffixes', () => {
@@ -159,7 +160,7 @@ describe('Smart Description Engine', () => {
 
     const seqExtraction = db.skills.find((s) => s.id === 'skill_sequence_extraction')!;
     expect(describeSkillOrTrait(seqExtraction, db)).toBe(
-      'Deal 10 Piercing damage to the target, and absorb a random buff from the target.'
+      'Deal 10 Piercing damage to the target, then absorb a random buff from the target.'
     );
 
     const mutWeaving = db.skills.find((s) => s.id === 'skill_mutation_weaving')!;
@@ -234,7 +235,7 @@ describe('Smart Description Engine', () => {
         },
         db
       )
-    ).toBe('Apply the newest buff from self on the target');
+    ).toBe('Apply the newest buff from yourself on the target');
 
     expect(
       describeEffect(
@@ -257,7 +258,7 @@ describe('Smart Description Engine', () => {
         },
         db
       )
-    ).toBe('Dispel the oldest buff from self');
+    ).toBe('Dispel the oldest buff from yourself');
   });
 
   it('updates header priority adverb dynamically from db.balanceConfig', () => {
@@ -276,7 +277,7 @@ describe('Smart Description Engine', () => {
 
     const bioGather = db.buffs.find((b) => b.id === 'buff_biomass_gathering')!;
     expect(describeElement(bioGather, db)).toBe(
-      'When dealing life damage, apply 10% of it as Biomass on yourself. Lasts for the rest of the battle.'
+      'When dealing life damage, gain 10% of it as Biomass. Lasts for the rest of the battle.'
     );
 
     const warblade = db.items.find((i) => i.id === 'item_warblade')!;
@@ -291,7 +292,7 @@ describe('Smart Description Engine', () => {
 
     const chrysalis = db.barriers.find((b) => b.id === 'barrier_chrysalis')!;
     expect(describeElement(chrysalis, db)).toBe(
-      'When a status changes (if status is Maximum Life and amount > 0), heal yourself for 100% of the status change amount (Organic). Lasts 3 turns. Only one of these can be active at a time.'
+      'When a status changes (if status is Maximum Life and amount > 0), heal yourself for 100% of the status change amount (Flesh). Lasts 3 turns. Only one of these can be active at a time.'
     );
 
     // Global Fields use literal role labels instead of reader perspective ("yourself")
@@ -362,5 +363,101 @@ describe('Smart Description Engine', () => {
         expect(meta.valueLabel.length).toBeGreaterThan(0);
       }
     }
+  });
+
+  it('generates natural prose for Bulbasaur kit, formulas, self-gains, Field "for", Modifier Denials, and Choices', () => {
+    const db = createSeedDatabase();
+
+    // Overgrow: self buff -> "Gain", self heal -> "yourself", sequential -> "then"
+    const overgrow = db.traits.find((t) => t.id === 'trait_overgrow')!;
+    expect(describeSkillOrTrait(overgrow, db)).toBe(
+      'Gain 1x Overgrow, then heal yourself for 20 (Grass).'
+    );
+
+    // Vine Whip: smart Choice factorization preserving linked buff names
+    const vineWhip = db.skills.find((s) => s.id === 'skill_vine_whip')!;
+    expect(describeSkillOrTrait(vineWhip, db)).toBe(
+      'Choose one to apply on the target: Vine Whip: Disarm, Vine Whip: Hurling, Vine Whip: Isolation, or Vine Whip: Root.'
+    );
+
+    // Vine Whip Buff: Modifier Denial omits "(1t)" and reads clearly
+    const vineDisarm = db.buffs.find((b) => b.id === 'buff_vine_disarm')!;
+    expect(describeElement(vineDisarm, db)).toBe(
+      'Keep the holder under Disarm (while active). Lasts for the rest of the battle. Only one of these can be active at a time.'
+    );
+
+    // Leech Seed: no pre-condition on skill; Field "for [unit]" + dynamic Bulb caster Life Drain wording
+    const leechSeed = db.skills.find((s) => s.id === 'skill_leech_seed')!;
+    expect(describeSkillOrTrait(leechSeed, db)).toBe('Establish 1x Leech Seed for Bulb.');
+    const leechField = db.fields.find((f) => f.id === 'field_leech_seed')!;
+    expect(describeElement(leechField, db)).toBe(
+      'Drain 1 (Grass) Current Life from everyone to allied Bulb every turn for 4 turns.'
+    );
+
+    // Petal Dance: humanized repeatFormula ("once for each 10 of your Maximum Health")
+    const petalDance = db.skills.find((s) => s.id === 'skill_petal_dance')!;
+    expect(describeSkillOrTrait(petalDance, db)).toBe(
+      'Deal 1 Grass damage to a random enemy, repeated once for each 10 of your Maximum Health.'
+    );
+
+    // Solar Beam: humanized var(...) expression ("the stored healing from Solar Charge")
+    const solarBeam = db.skills.find((s) => s.id === 'skill_solar_beam')!;
+    const solarText = describeSkillOrTrait(solarBeam, db);
+    expect(solarText).toContain('Gain 1x Solar Charge.');
+    expect(solarText).toContain(
+      'Deal the stored healing from Solar Charge as Grass damage to the target, then dispel 1x Solar Charge from yourself.'
+    );
+
+    // Direct Denial choice factorization
+    const denyChoiceText = describeActionFluid(
+      {
+        id: 'act_deny_choice',
+        name: 'Hex',
+        icon: './assets/images/Empty.png',
+        priority: 100,
+        actionClass: 'Ability',
+        actionType: 'Harmful',
+        actionStyle: 'Magic',
+        caster: 'Self',
+        target: 'Aim',
+        decisionBound: 0,
+        effects: (['Disarm', 'Root', 'Silence'] as const).map((denial, idx) => ({
+          id: `fx_d_${idx}`,
+          type: 'Denial',
+          classification: 'Instant',
+          order: idx,
+          absolutePriority: false,
+          priority: 0,
+          absoluteChance: true,
+          chance: 100,
+          accuracy: 100,
+          caster: 'Caster',
+          target: 'Aim',
+          decisionBound: idx + 1,
+          intensity: 1,
+          operation: 'Add',
+          denial,
+        })),
+      },
+      db
+    );
+    expect(denyChoiceText).toBe('Choose what to deny the target for 1 turn: Disarm, Root, or Silence.');
+  });
+
+  it('generates programmatic Hero Overviews with summary, strengths, and weaknesses', () => {
+    const db = createSeedDatabase();
+    const bulba = db.heroes.find((h) => h.id === 'hero_bulbasaur')!;
+    const abathur = db.heroes.find((h) => h.id === 'hero_abathur')!;
+
+    const bulbaOv = generateHeroOverview(bulba, db);
+    expect(bulbaOv.summary).toContain('Bulbasaur');
+    expect(bulbaOv.summary).toContain('Grass');
+    expect(bulbaOv.strengths.some((s) => s.toLowerCase().includes('drain'))).toBe(true);
+    expect(bulbaOv.weaknesses.some((w) => w.toLowerCase().includes('long cast'))).toBe(true);
+
+    const abaOv = generateHeroOverview(abathur, db);
+    expect(abaOv.summary).toContain('Abathur');
+    expect(abaOv.strengths.length).toBeGreaterThan(0);
+    expect(abaOv.weaknesses.length).toBeGreaterThan(0);
   });
 });

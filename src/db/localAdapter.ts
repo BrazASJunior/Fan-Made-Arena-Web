@@ -1,6 +1,23 @@
 import { createSeedDatabase } from '../data/seedDatabase';
 import { normalizeBalanceConfig } from '../engine/balanceConfig';
-import type { BalanceConfig, EntityCollection, FMThingBase, GameDatabase } from '../types/game';
+import type {
+  ActionDefinition,
+  BalanceConfig,
+  BaseForceStats,
+  EffectDefinition,
+  ElementDef,
+  EntityCollection,
+  FMThingBase,
+  Force,
+  GameDatabase,
+  HeroDef,
+  MinionDef,
+  SkillDef,
+  StatForceKey,
+  TalentDef,
+  TraitDef,
+  TriggerRule,
+} from '../types/game';
 import type { DatabaseAdapter, DbConfig } from './types';
 
 const DB_STORAGE_KEY = 'fma_web_database_v1';
@@ -88,18 +105,226 @@ function migrateV1ToV2(db: GameDatabase): GameDatabase {
   };
 }
 
+const LEGACY_FORCE_REMAP: Record<string, Force> = {
+  Nature: 'Grass',
+  Shadow: 'Dark',
+  Organic: 'Flesh',
+};
+
+function remapForceName(value?: Force | string): Force | undefined {
+  if (!value) return undefined;
+  return (LEGACY_FORCE_REMAP[value] ?? value) as Force;
+}
+
+function remapIconPath(icon: string): string {
+  if (icon === './assets/images/skills/ILLI Evasion.png') {
+    return './assets/images/skills/ILLI Evasion.jpg';
+  }
+  return icon;
+}
+
+function remapBaseForceRecord(
+  rec?: Partial<Record<StatForceKey | string, number>>
+): Partial<Record<StatForceKey, number>> | undefined {
+  if (!rec) return undefined;
+  const out: Partial<Record<StatForceKey, number>> = {};
+  for (const [k, v] of Object.entries(rec)) {
+    if (typeof v !== 'number') continue;
+    const mapped = (LEGACY_FORCE_REMAP[k] ?? k) as StatForceKey;
+    out[mapped] = (out[mapped] ?? 0) + v;
+  }
+  return out;
+}
+
+function remapBaseForces(bf?: BaseForceStats): BaseForceStats | undefined {
+  if (!bf) return undefined;
+  return {
+    power: remapBaseForceRecord(bf.power),
+    bonus: remapBaseForceRecord(bf.bonus),
+    resistance: remapBaseForceRecord(bf.resistance),
+    vulnerability: remapBaseForceRecord(bf.vulnerability),
+  };
+}
+
+function remapEffectForces(fx: EffectDefinition): EffectDefinition {
+  return {
+    ...fx,
+    force: remapForceName(fx.force),
+    secondaryForce: remapForceName(fx.secondaryForce),
+  };
+}
+
+function remapAction(act: ActionDefinition): ActionDefinition {
+  return {
+    ...act,
+    icon: remapIconPath(act.icon),
+    effects: act.effects.map(remapEffectForces),
+  };
+}
+
+function remapTriggerRule(rule: TriggerRule): TriggerRule {
+  return {
+    ...rule,
+    conditions: rule.conditions.map((c) =>
+      c.property === 'EffectForce' && typeof c.value === 'string' && LEGACY_FORCE_REMAP[c.value]
+        ? { ...c, value: LEGACY_FORCE_REMAP[c.value] }
+        : c
+    ),
+    reactions: rule.reactions.map((r) => {
+      if (r.kind === 'dispatchEffect') {
+        return { ...r, effect: remapEffectForces(r.effect) };
+      }
+      if (r.kind === 'generateAction') {
+        return { ...r, action: remapAction(r.action) };
+      }
+      if (r.kind === 'mutateTriggering' || r.kind === 'cloneTriggering') {
+        return {
+          ...r,
+          patch: {
+            ...r.patch,
+            force: remapForceName(r.patch.force),
+            secondaryForce: remapForceName(r.patch.secondaryForce),
+          },
+        };
+      }
+      return r;
+    }),
+  };
+}
+
+function remapElement(el: ElementDef): ElementDef {
+  return {
+    ...el,
+    icon: remapIconPath(el.icon),
+    effects: el.effects.map(remapEffectForces),
+    triggers: el.triggers.map(remapTriggerRule),
+  };
+}
+
+function remapTalent(talent: TalentDef): TalentDef {
+  return {
+    ...talent,
+    icon: remapIconPath(talent.icon),
+    patches: talent.patches.map((p) => {
+      if (p.kind === 'addEffect') {
+        return { ...p, effect: remapEffectForces(p.effect) };
+      }
+      if (p.kind === 'modifyEffect') {
+        return {
+          ...p,
+          force: remapForceName(p.force),
+          secondaryForce: remapForceName(p.secondaryForce),
+        };
+      }
+      if (p.kind === 'addAction') {
+        return { ...p, action: remapAction(p.action) };
+      }
+      if (p.kind === 'addTrigger') {
+        return { ...p, trigger: remapTriggerRule(p.trigger) };
+      }
+      return p;
+    }),
+  };
+}
+
+function migrateV3ToV4(db: GameDatabase): GameDatabase {
+  const remapSkillOrTrait = <T extends SkillDef | TraitDef>(st: T): T => ({
+    ...st,
+    icon: remapIconPath(st.icon),
+    actions: st.actions.map(remapAction),
+  });
+
+  const remapHero = (h: HeroDef): HeroDef => ({
+    ...h,
+    icon: remapIconPath(h.icon),
+    baseForces: remapBaseForces(h.baseForces),
+  });
+
+  const remapMinion = (m: MinionDef): MinionDef => ({
+    ...m,
+    icon: remapIconPath(m.icon),
+    baseForces: remapBaseForces(m.baseForces),
+    action: remapAction(m.action),
+  });
+
+  const universes = db.universes.map((u) =>
+    u.id === 'univ_pokemon' &&
+    (u.icon === './assets/images/characters/Bulbasaur.jpeg' || u.icon === './assets/images/Empty.png')
+      ? { ...u, icon: './assets/images/universes/Pokémon.png' }
+      : u
+  );
+
+  return {
+    ...db,
+    version: 4,
+    universes,
+    heroes: db.heroes.map(remapHero),
+    traits: db.traits.map(remapSkillOrTrait),
+    skills: db.skills.map(remapSkillOrTrait),
+    buffs: db.buffs.map(remapElement),
+    barriers: db.barriers.map(remapElement),
+    items: db.items.map(remapElement),
+    fields: db.fields.map(remapElement),
+    minions: db.minions.map(remapMinion),
+    talents: (db.talents ?? []).map(remapTalent),
+  };
+}
+
+export function migrateDatabaseToLatest(db: GameDatabase): GameDatabase {
+  let current = db;
+  const seed = createSeedDatabase();
+
+  if ((current.version ?? 1) < 2) {
+    current = migrateV1ToV2(current);
+  }
+
+  if ((current.version ?? 1) < 3) {
+    const mergeMissing = <T extends { id: string }>(existing: T[], fromSeed: T[]): T[] => {
+      const seen = new Set(existing.map((x) => x.id));
+      const extras = fromSeed.filter((x) => !seen.has(x.id));
+      return extras.length > 0 ? [...existing, ...extras] : existing;
+    };
+
+    const seedPokemonUniv = seed.universes.find((u) => u.id === 'univ_pokemon');
+    const universes = current.universes.map((u) =>
+      u.id === 'univ_pokemon' && seedPokemonUniv ? seedPokemonUniv : u
+    );
+
+    current = {
+      ...current,
+      version: 3,
+      universes: mergeMissing(universes, seed.universes),
+      heroes: mergeMissing(current.heroes, seed.heroes),
+      traits: mergeMissing(current.traits, seed.traits),
+      skills: mergeMissing(current.skills, seed.skills),
+      buffs: mergeMissing(current.buffs, seed.buffs),
+      barriers: mergeMissing(current.barriers, seed.barriers),
+      items: mergeMissing(current.items, seed.items),
+      fields: mergeMissing(current.fields, seed.fields),
+      minions: mergeMissing(current.minions, seed.minions),
+      talents: mergeMissing(current.talents ?? [], seed.talents ?? []),
+    };
+  }
+
+  if ((current.version ?? 1) < 4) {
+    current = migrateV3ToV4(current);
+  }
+
+  return current;
+}
+
 export function readLocalDatabase(): GameDatabase {
   try {
     const raw = localStorage.getItem(DB_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as GameDatabase;
       if (parsed && Array.isArray(parsed.heroes) && parsed.heroes.length > 0) {
-        const migrated = migrateV1ToV2({
+        const migrated = migrateDatabaseToLatest({
           ...parsed,
           talents: Array.isArray(parsed.talents) ? parsed.talents : createSeedDatabase().talents,
           balanceConfig: normalizeBalanceConfig(parsed.balanceConfig),
         });
-        if ((parsed.version ?? 1) < 2) {
+        if ((parsed.version ?? 1) < 3) {
           writeLocalDatabase(migrated);
         }
         return migrated;

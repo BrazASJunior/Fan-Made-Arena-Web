@@ -1,6 +1,6 @@
-import { Plus, Save, Trash2 } from 'lucide-react';
+import { Plus, RotateCcw, Save, Trash2 } from 'lucide-react';
 import { evaluateSkillBalance, evaluateTraitBalance } from '../../engine/balance';
-import { getEffectiveDecisionConfig } from '../../engine/decisions';
+import { getEffectiveDecisionConfig, isExplicitIcon, resolveDecisionOptionIcon } from '../../engine/decisions';
 import type {
   ActionDefinition,
   EntityCollection,
@@ -26,7 +26,7 @@ interface SkillTraitEditorProps {
   onCreateLinkedEntity: (collection: EntityCollection, assignToEffect: (newId: string) => void) => void;
 }
 
-export function createBlankAction(name = 'New Action', icon = './assets/images/Empty.png'): ActionDefinition {
+export function createBlankAction(name = 'New Action', icon = ''): ActionDefinition {
   return {
     id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     name,
@@ -109,13 +109,25 @@ export function SkillTraitEditor({
             </div>
             <div className="sm:col-span-2">
               <label className="mb-1 block text-xs font-medium text-slate-400">
-                Flavor Text <span className="text-slate-500">(Optional)</span>
+                Brief <span className="text-slate-500">(Succinct functional summary)</span>
               </label>
               <textarea
                 rows={2}
                 value={entity.text}
-                placeholder="Optional lore or flavor quote (combat mechanics are auto-generated)..."
+                placeholder="Concise summary of what this skill/trait does (full mechanics are auto-generated below)..."
                 onChange={(e) => onChange({ ...entity, text: e.target.value })}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200 placeholder:text-slate-600"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-medium text-slate-400">
+                Lore <span className="text-slate-500">(Optional — pure immersion / flavor text)</span>
+              </label>
+              <textarea
+                rows={2}
+                value={entity.lore ?? ''}
+                placeholder="Optional in-universe quote or backstory (no gameplay rules)..."
+                onChange={(e) => onChange({ ...entity, lore: e.target.value || undefined })}
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs italic text-slate-300 placeholder:not-italic placeholder:text-slate-600"
               />
             </div>
@@ -259,24 +271,49 @@ export function SkillTraitEditor({
                           key={oIdx}
                           className="flex items-start gap-2 rounded-lg border border-slate-800 bg-slate-900/90 p-2"
                         >
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onPickIcon(opt.icon || skill.icon, (icon) => {
-                                const copy = [...(decCfg.options ?? [])];
-                                copy[oIdx] = { ...opt, icon };
-                                updateDecisionConfig({ ...decCfg, options: copy });
-                              })
-                            }
-                            title="Pick option icon"
-                            className="h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-slate-700 hover:border-amber-400"
-                          >
-                            <img
-                              src={resolveAssetUrl(opt.icon || skill.icon)}
-                              alt={opt.label}
-                              className="h-full w-full object-cover"
-                            />
-                          </button>
+                          <div className="relative shrink-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onPickIcon(resolveDecisionOptionIcon(opt, skill), (icon) => {
+                                  const copy = [...(decCfg.options ?? [])];
+                                  copy[oIdx] = { ...opt, icon };
+                                  updateDecisionConfig({ ...decCfg, options: copy });
+                                })
+                              }
+                              title={
+                                isExplicitIcon(opt.icon)
+                                  ? 'Change option icon (Custom)'
+                                  : 'Change option icon (Currently Inherited from Action/Skill)'
+                              }
+                              className="relative h-10 w-10 overflow-hidden rounded-lg border border-slate-700 hover:border-amber-400"
+                            >
+                              <img
+                                src={resolveAssetUrl(resolveDecisionOptionIcon(opt, skill))}
+                                alt={opt.label}
+                                className="h-full w-full object-cover"
+                              />
+                              {!isExplicitIcon(opt.icon) && (
+                                <span className="absolute inset-x-0 bottom-0 bg-slate-950/75 py-px text-[7px] font-semibold uppercase text-slate-300">
+                                  Inherit
+                                </span>
+                              )}
+                            </button>
+                            {isExplicitIcon(opt.icon) && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const copy = [...(decCfg.options ?? [])];
+                                  copy[oIdx] = { ...opt, icon: '' };
+                                  updateDecisionConfig({ ...decCfg, options: copy });
+                                }}
+                                title="Reset to inherit icon from Action / Skill"
+                                className="absolute -right-1 -top-1 rounded-full border border-slate-600 bg-slate-950 p-0.5 text-slate-300 shadow hover:border-amber-400 hover:text-amber-300"
+                              >
+                                <RotateCcw className="h-2.5 w-2.5" />
+                              </button>
+                            )}
+                          </div>
                           <div className="flex-1 space-y-1">
                             <div className="flex items-center gap-1.5">
                               <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-indigo-300">
@@ -458,7 +495,7 @@ export function SkillTraitEditor({
             onClick={() =>
               onChange({
                 ...entity,
-                actions: [...entity.actions, createBlankAction(entity.name || 'New Action', entity.icon)],
+                actions: [...entity.actions, createBlankAction(entity.name || 'New Action', '')],
               })
             }
             className="flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400"
@@ -478,6 +515,7 @@ export function SkillTraitEditor({
               key={act.id}
               action={act}
               db={db}
+              parentEntity={entity}
               decisionBounds={skill?.decisionBounds ?? 0}
               decisionLabels={skill?.decisionLabels}
               decisionConfig={isSkill ? decCfg : undefined}

@@ -22,6 +22,7 @@ import {
 } from './balanceConfig';
 import { ATOMIC_FORCES, expandForce } from './taxonomy';
 import { getEffectiveDecisionConfig } from './decisions';
+import { getMinionInnateBuffIds } from './entityLinks';
 
 function resolveActionCastTime(action: ActionDefinition): number {
   if (typeof action.castTime === 'number') return Math.max(0, action.castTime);
@@ -590,6 +591,12 @@ export function evaluateEffectBalance(
 
   // Accuracy & Chance scaling
   const accMult = Math.max(0.05, Math.min(1, fx.accuracy / 100));
+  let repeatMult = 1;
+  if (fx.repeatFormula) {
+    if (fx.repeatFormula.mode === 'flat') repeatMult = Math.max(1, fx.repeatFormula.value);
+    else if (fx.repeatFormula.mode === 'expr' && fx.repeatFormula.expression.includes('maxHp')) repeatMult = 10;
+    else repeatMult = 3;
+  }
   let chanceMult = 1;
   if (fx.absoluteChance) {
     chanceMult = Math.max(0, Math.min(1, fx.chance / 100));
@@ -597,7 +604,7 @@ export function evaluateEffectBalance(
     chanceMult = Math.max(0, fx.chance / poolTotalWeight);
   }
 
-  const finalScore = roundScore(signed * accMult * chanceMult);
+  const finalScore = roundScore(signed * repeatMult * accMult * chanceMult);
   const probPct = Math.round(chanceMult * 100);
   return {
     score: finalScore,
@@ -854,6 +861,17 @@ export function evaluateMinionBalance(
     minion.stats.minimumLife !== 0 ? roundScore(scoreMinLife(minion.stats.minimumLife, cfg) * 0.5) : 0;
   const spdPts = roundScore((minion.stats.speed - n.heroBaseSpeed) * n.minionSpeedWeight);
   const forceEval = evaluateBaseForces(minion.baseForces, cfg);
+  const innateItems: BalanceBreakdownItem[] = [];
+  let innatePts = 0;
+  for (const buffId of getMinionInnateBuffIds(minion)) {
+    const buff = db.buffs.find((b) => b.id === buffId);
+    if (!buff || nextVisited.has(buff.id)) continue;
+    const pts = roundScore(evaluateElementBalance(buff, db, nextVisited).score * 0.65);
+    innatePts += pts;
+    if (pts !== 0) {
+      innateItems.push({ label: `Innate Buff (${buff.name})`, points: pts });
+    }
+  }
   const actRes = evaluateActionBalance(minion.action, db, false, nextVisited);
   const actPts = roundScore(actRes.score * n.minionActionMultiplier);
 
@@ -864,10 +882,11 @@ export function evaluateMinionBalance(
       : []),
     ...(spdPts !== 0 ? [{ label: `Speed (${minion.stats.speed})`, points: spdPts }] : []),
     ...forceEval.items,
+    ...innateItems,
     { label: `Auto-Action (${minion.action.name})`, points: actPts },
   ];
 
-  const finalScore = roundScore(hpPts + minLifePts + spdPts + forceEval.total + actPts);
+  const finalScore = roundScore(hpPts + minLifePts + spdPts + forceEval.total + innatePts + actPts);
   return {
     score: finalScore,
     verdict: classifyVerdict(finalScore, cfg),

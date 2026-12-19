@@ -763,16 +763,28 @@ export function TalentEditor({
               )}
             </div>
 
-            <div className="sm:col-span-2 lg:col-span-4">
+            <div className="sm:col-span-2 lg:col-span-2">
               <label className="mb-1 block text-xs font-medium text-slate-400">
-                Flavor Quote (Optional)
+                Brief <span className="text-slate-500">(Succinct functional summary)</span>
               </label>
               <input
                 type="text"
                 value={talent.text}
-                placeholder="Lore description (mechanical patches below auto-generate rank tooltips)..."
+                placeholder="Concise functional note (patches below auto-generate rank tooltips)..."
                 onChange={(e) => onChange({ ...talent, text: e.target.value })}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs italic text-slate-300"
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200"
+              />
+            </div>
+            <div className="sm:col-span-2 lg:col-span-2">
+              <label className="mb-1 block text-xs font-medium text-slate-400">
+                Lore <span className="text-slate-500">(Optional — flavor)</span>
+              </label>
+              <input
+                type="text"
+                value={talent.lore ?? ''}
+                placeholder="Optional immersion / flavor quote..."
+                onChange={(e) => onChange({ ...talent, lore: e.target.value || undefined })}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs italic text-slate-300 placeholder:not-italic"
               />
             </div>
           </div>

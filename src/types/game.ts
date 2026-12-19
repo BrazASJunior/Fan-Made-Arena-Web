@@ -1,6 +1,5 @@
 // Complete Domain Schema for Fan-Made Arena Web
-// Faithfully preserves every mechanic from the Unity Legacy engine (Game.cs, ActionStructure.cs, BattleManager.cs)
-// while replacing numeric MetaFx/ConditionFx/TriggerFx bytecode with declarative TriggerRules & ValueFormulas.
+// Uses declarative TriggerRules & ValueFormulas for composable skills, reactive elements, talents, and ATB combat.
 
 import type { BalanceConfig } from '../engine/balanceConfig';
 export type { BalanceConfig } from '../engine/balanceConfig';
@@ -29,14 +28,18 @@ export type AtomicForce =
   | 'Shocking'
   | 'Crushing'
   | 'Fire'
-  | 'Nature'
+  | 'Water'
+  | 'Earth'
+  | 'Air'
+  | 'Flesh'
   | 'Frost'
+  | 'Grass'
   | 'Lightning'
-  | 'Shadow'
+  | 'Dark'
   | 'Holy'
   | 'Arcane'
   | 'Soul'
-  | 'Organic'
+  | 'Emotional'
   | 'Mental'
   | 'Chemical'
   | 'Sound';
@@ -44,6 +47,7 @@ export type AtomicForce =
 export type GroupForce =
   | 'Physical'
   | 'Elemental'
+  | 'Natural'
   | 'Mystical'
   | 'Sensory'
   | 'All';
@@ -169,6 +173,8 @@ export type TargetResolver =
   | 'TriggerCaster'
   | 'TriggerTarget'
   | 'StoredTarget'
+  | 'Master'
+  | 'LinkPartner'
   | 'World';
 
 export type DynamicElementSelector =
@@ -241,6 +247,7 @@ export type TriggerEvent =
   | 'TakingBarrierDamage'
   | 'TakingBarrierBreaking'
   | 'BeingHealed'
+  | 'BeingOverhealed'
   | 'BeingDenied'
   | 'BeingProtected'
   | 'GettingApplied'
@@ -261,6 +268,8 @@ export type TriggerEvent =
   | 'BeingVulnerabilited'
   | 'BeingBonused'
   | 'BeingCriticallyHit'
+  | 'CastStarting'
+  | 'CastInterrupted'
   | 'HeroDying'
   | 'MinionDying'
   // Turn-start generation
@@ -305,6 +314,7 @@ export type ConditionProperty =
   | 'EffectDenial'
   | 'EffectProtection'
   | 'EffectElementId'
+  | 'SourceElementId'
   | 'EffectIntensity'
   | 'ActionClass'
   | 'ActionType'
@@ -434,6 +444,8 @@ export interface TriggerRule {
   id: string;
   label?: string;
   event: TriggerEvent;
+  listenerScope?: 'Holder' | 'Master' | 'HolderAndMaster';
+  includeFadingReversals?: boolean;
   conditions: TriggerCondition[];
   reactions: TriggerReaction[];
 }
@@ -455,12 +467,16 @@ export interface EffectDefinition {
 
   // Targeting & Decision
   caster: TargetResolver;
+  casterFilterDefId?: string; // Optional Hero/Minion definition ID filter for dynamic caster resolution (e.g. Field periodic drains)
   target: TargetResolver;
+  targetFilterDefId?: string; // Optional Hero/Minion definition ID filter for multi-target/random pools
   decisionBound: number; // 0 = always, >0 = exact decision, <0 = decision > -bound
 
   // Payload
   intensity: number;
   intensityFormula?: ValueFormula; // Optional dynamic formula evaluated at runtime (Skill/Action/Periodic/etc.)
+  repeatFormula?: ValueFormula; // Optional repeat count expression evaluated per effect execution
+  condition?: TriggerCondition; // Optional pre-condition gate before applying effect
   varKey?: string; // Variable key when type === 'Variable'
   varOperation?: 'set' | 'add' | 'subtract' | 'reset';
   operation?: ElementChanger; // Used by Bonus/Power/Resistance/Vulnerability/Denial/Protection/Status/Buff/Barrier/Item/Field/Minion
@@ -480,6 +496,7 @@ export interface EffectDefinition {
   // Element & Minion fields (Buff, Barrier, Item, Field, Minion)
   elementSelector?: DynamicElementSelector;
   entityId?: string; // ID in corresponding Database collection
+  scaleMinionHpByIntensity?: boolean; // When true on Minion Add, spawn with Maximum/Current HP = resolved intensity
   durationInTurns?: number; // Extra duration added on top of Base.duration (or override)
   durationFormula?: ValueFormula; // Optional dynamic formula for extra duration turns
 }
@@ -492,6 +509,7 @@ export interface ActionDefinition {
   priorityFormula?: ValueFormula; // Legacy field retained for compatibility
   castTime?: number; // ATB Cast Bar duration (0 = instant, 250 = fast, 500 = normal, 1000 = heavy, 2000 = massive)
   castTimeFormula?: ValueFormula; // Optional dynamic formula for action castTime
+  condition?: TriggerCondition; // Optional pre-condition gate before queuing this action
   actionClass: ActionClass;
   actionType: ActionType;
   actionStyle: ActionStyle;
@@ -533,7 +551,8 @@ export interface FMThingBase {
   id: string;
   name: string;
   title: string;
-  text: string;
+  text: string; // Brief: succinct functional summary
+  lore?: string; // Optional pure flavor / immersion text
   icon: string;
   links: EntityRef[];
   updatedAt?: string;
@@ -564,6 +583,8 @@ export interface ElementDef extends FMThingBase {
   stackable: boolean;
   permanent: boolean;
   unique: boolean;
+  sealed?: boolean; // Cannot be Dispelled, Detached, Broken, Destroyed, Stolen, or Given Away
+  uniqueGroup?: string; // Shared exclusivity group (e.g. only 1 Vine Whip buff active at once)
   effects: EffectDefinition[];
   triggers: TriggerRule[];
   itemConfig?: ItemConfig;
@@ -572,6 +593,8 @@ export interface ElementDef extends FMThingBase {
 export interface MinionDef extends FMThingBase {
   stats: CharacterBaseStats;
   baseForces?: BaseForceStats;
+  innateBuffId?: string; // Legacy single innate passive buff (normalized via getMinionInnateBuffIds)
+  innateBuffIds?: string[]; // Optional permanent (typically Sealed) Buffs applied automatically upon spawn
   action: ActionDefinition;
 }
 
@@ -819,6 +842,8 @@ export interface ActiveElementInstance {
   stackable: boolean;
   permanent: boolean;
   unique: boolean;
+  sealed?: boolean;
+  uniqueGroup?: string;
   casterId: string;
   holderId: string; // 'FIELD' for global fields
   priority: number;

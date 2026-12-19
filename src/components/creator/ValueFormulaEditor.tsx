@@ -3,6 +3,7 @@ import { CheckCircle2, ChevronDown, ChevronRight, AlertCircle } from 'lucide-rea
 import { describeFormula } from '../../engine/describe';
 import { FORMULA_TOKEN_GROUPS, validateExpression } from '../../engine/formulaExpr';
 import type { GameDatabase, ValueFormula, ValueSource } from '../../types/game';
+import { SearchableSelect } from '../common/SearchableSelect';
 
 interface ValueFormulaEditorProps {
   value: ValueFormula;
@@ -177,17 +178,17 @@ export function ValueFormulaEditor({
           {needsBuffRef && (
             <div className="sm:col-span-2">
               <label className="mb-1 block text-[11px] text-slate-400">Which Buff?</label>
-              <select
+              <SearchableSelect
+                options={db.buffs.map((b) => ({
+                  value: b.id,
+                  label: b.name,
+                  subtitle: b.id,
+                }))}
                 value={value.refEntityId ?? db.buffs[0]?.id ?? ''}
-                onChange={(e) => onChange({ ...value, refEntityId: e.target.value })}
-                className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
-              >
-                {db.buffs.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.name}
-                  </option>
-                ))}
-              </select>
+                onChange={(val) => onChange({ ...value, refEntityId: val })}
+                placeholder="Select buff..."
+                searchPlaceholder="Search buffs..."
+              />
             </div>
           )}
           <div>
@@ -269,17 +270,18 @@ export function ValueFormulaEditor({
                       Quick Battlefield Element Query Builder
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <select
+                      <SearchableSelect
+                        options={allElements.map((el) => ({
+                          value: el.id,
+                          label: `[${el._cat}] ${el.name}`,
+                          subtitle: el.id,
+                        }))}
                         value={selectedElMeta?.id ?? ''}
-                        onChange={(e) => setPickedElementId(e.target.value)}
-                        className="min-w-[140px] flex-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-white"
-                      >
-                        {allElements.map((el) => (
-                          <option key={el.id} value={el.id}>
-                            [{el._cat}] {el.name} ({el.id})
-                          </option>
-                        ))}
-                      </select>
+                        onChange={(val) => setPickedElementId(val)}
+                        placeholder="Select element..."
+                        searchPlaceholder="Search elements..."
+                        className="min-w-[160px] flex-1"
+                      />
                       <select
                         value={pickedScope}
                         onChange={(e) => setPickedScope(e.target.value as 'all' | 'allies' | 'foes')}

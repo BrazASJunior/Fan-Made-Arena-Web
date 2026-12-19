@@ -33,7 +33,8 @@ import type {
   ValueFormula,
 } from '../types/game';
 import { generateAiOrderForCharacter } from './ai';
-import { clampDecisionForSkill, resolveRuntimeDecisionChoices } from './decisions';
+import { clampDecisionForSkill, resolveActionIcon, resolveRuntimeDecisionChoices } from './decisions';
+import { getMinionInnateBuffIds } from './entityLinks';
 import { evaluateExpression } from './formulaExpr';
 import { getHeroMaxItemSlots, pruneHeroEquipment } from './items';
 import { createRng, type SeededRng } from './rng';
@@ -133,6 +134,18 @@ function syncSortIds(state: BattleState, ids: string[]): string[] {
   });
 }
 
+interface ResolveTargetsExtra {
+  triggerCaster?: BattleCharacter;
+  triggerTarget?: BattleCharacter;
+  storedTarget?: BattleCharacter;
+  linkPartner?: BattleCharacter;
+}
+
+function filterTargetsByDefId(list: BattleCharacter[], filterDefId?: string): BattleCharacter[] {
+  if (!filterDefId) return list;
+  return list.filter((c) => c.defId === filterDefId);
+}
+
 function resolveTargets(
   state: BattleState,
   rng: SeededRng,
@@ -140,7 +153,8 @@ function resolveTargets(
   actCaster: BattleCharacter,
   fxCaster: BattleCharacter,
   aim: BattleCharacter,
-  extra?: { triggerCaster?: BattleCharacter; triggerTarget?: BattleCharacter; storedTarget?: BattleCharacter }
+  extra?: ResolveTargetsExtra,
+  filterDefId?: string
 ): BattleCharacter[] {
   const living = state.livingIds.map((id) => state.characters[id]).filter((c) => c && c.alive);
   const allyTeam = fxCaster.team;
@@ -154,17 +168,25 @@ function resolveTargets(
   let pool: BattleCharacter[] = [];
   switch (target) {
     case 'Caster':
-      return [actCaster];
+      return filterTargetsByDefId([actCaster], filterDefId);
     case 'Self':
-      return [fxCaster];
+      return filterTargetsByDefId([fxCaster], filterDefId);
     case 'Aim':
-      return [aim];
+      return filterTargetsByDefId([aim], filterDefId);
+    case 'Master': {
+      const m = fxCaster.masterId ? state.characters[fxCaster.masterId] : undefined;
+      return m && m.alive ? filterTargetsByDefId([m], filterDefId) : [];
+    }
+    case 'LinkPartner':
+      return extra?.linkPartner && extra.linkPartner.alive
+        ? filterTargetsByDefId([extra.linkPartner], filterDefId)
+        : [];
     case 'TriggerCaster':
-      return extra?.triggerCaster ? [extra.triggerCaster] : [actCaster];
+      return filterTargetsByDefId(extra?.triggerCaster ? [extra.triggerCaster] : [actCaster], filterDefId);
     case 'TriggerTarget':
-      return extra?.triggerTarget ? [extra.triggerTarget] : [aim];
+      return filterTargetsByDefId(extra?.triggerTarget ? [extra.triggerTarget] : [aim], filterDefId);
     case 'StoredTarget':
-      return extra?.storedTarget ? [extra.storedTarget] : [aim];
+      return filterTargetsByDefId(extra?.storedTarget ? [extra.storedTarget] : [aim], filterDefId);
     case 'World':
       return [];
     case 'All':
@@ -205,6 +227,7 @@ function resolveTargets(
       break;
   }
 
+  pool = filterTargetsByDefId(pool, filterDefId);
   if (target.startsWith('Random')) {
     if (pool.length === 0) return [];
     const sortedIds = syncSortIds(state, pool.map((p) => p.instanceId));
@@ -246,7 +269,8 @@ function resolveDynamicElementDefId(
   category: ElementCategory,
   caster: BattleCharacter,
   target: BattleCharacter,
-  decision?: number
+  decision?: number,
+  excludeSealed?: boolean
 ): string | undefined {
   if (!selector || selector === 'Static') return staticId;
 
@@ -280,7 +304,8 @@ function resolveDynamicElementDefId(
     return host?.storage[0]?.value;
   }
 
-  const list = getElementList(state, holder, category);
+  const rawList = getElementList(state, holder, category);
+  const list = excludeSealed ? rawList.filter((e) => !e.sealed) : rawList;
   if (list.length === 0) return undefined;
 
   switch (selector) {
@@ -350,9 +375,15 @@ function buildActionQueueItems(
   sourceName: string,
   sourceDefId: string,
   act?: 'Q' | 'W' | 'E' | 'R',
-  meta?: { triggerChain?: string[]; triggerContextSnapshot?: TriggerContextSnapshot; atbPriorityOverride?: number }
+  meta?: {
+    triggerChain?: string[];
+    triggerContextSnapshot?: TriggerContextSnapshot;
+    atbPriorityOverride?: number;
+    iconOverride?: string;
+  }
 ): QueuedAction[] {
   const results: QueuedAction[] = [];
+  const resolvedActionIcon = meta?.iconOverride || actionDef.icon;
   const resolvedCasters = resolveTargets(state, rng, actionDef.caster, caster, caster, aim);
 
   for (const fxCaster of resolvedCasters) {
@@ -363,6 +394,9 @@ function buildActionQueueItems(
 
     for (const fxTargetId of resolvedTargetIds) {
       const fxTarget = state.characters[fxTargetId] ?? aim;
+      if (actionDef.condition && !evaluateStandaloneCondition(state, actionDef.condition, fxCaster, fxTarget, decision)) {
+        continue;
+      }
       const eligible = actionDef.effects
         .filter((fx) => {
           if (fx.decisionBound === 0 || decision === 0) return true;
@@ -387,7 +421,11 @@ function buildActionQueueItems(
           : Math.floor(10000 - ((ct / speed) * 100) + rng.rangeFloat(0, 5));
 
       const queuedEffects: QueuedEffect[] = [];
-      for (const fxBase of eligible) {
+      for (let fxIdx = 0; fxIdx < eligible.length; fxIdx++) {
+        const fxBase = eligible[fxIdx];
+        if (fxBase.condition && !evaluateStandaloneCondition(state, fxBase.condition, fxCaster, fxTarget, decision)) {
+          continue;
+        }
         let include = false;
         if (fxBase.absoluteChance) {
           include = rng.rangeInt(0, 99) < fxBase.chance;
@@ -399,41 +437,69 @@ function buildActionQueueItems(
         }
         if (!include) continue;
 
-        const fxCasters = resolveTargets(state, rng, fxBase.caster, fxCaster, fxCaster, fxTarget);
-        const fxTargetIds =
-          fxBase.target === 'World'
-            ? [WORLD_TARGET_ID]
-            : resolveTargets(state, rng, fxBase.target, fxCaster, fxCaster, fxTarget).map((t) => t.instanceId);
+        const repeats = fxBase.repeatFormula
+          ? Math.max(
+              0,
+              Math.min(
+                50,
+                Math.floor(
+                  evaluateFormula(state, fxBase.repeatFormula, undefined, 0, fxCaster, fxTarget, {
+                    holderOverride: fxCaster,
+                    decision,
+                  })
+                )
+              )
+            )
+          : 1;
 
-        for (const c of fxCasters) {
-          for (const tId of fxTargetIds) {
-            const tChar = state.characters[tId] ?? fxTarget;
-            const fxPriorityVal = fxBase.priorityFormula
-              ? evaluateFormula(state, fxBase.priorityFormula, undefined, 0, c, tChar, {
-                  holderOverride: c,
-                  decision,
-                })
-              : fxBase.priority;
-            queuedEffects.push({
-              instanceId: nextId(state, 'fx'),
-              sourceName: actionDef.name || sourceName,
-              sourceIcon: actionDef.icon,
-              sourceDefId,
-              actionInstanceId: actInstId,
-              actionClass: actionDef.actionClass,
-              actionType: actionDef.actionType,
-              actionStyle: actionDef.actionStyle,
-              actionAct: act,
-              decision,
-              effect: fxBase,
-              casterId: c.instanceId,
-              targetId: tId,
-              priority: fxBase.absolutePriority ? fxPriorityVal : computedPriority + fxPriorityVal,
-              intensity: fxBase.intensity,
-              failed: false,
-              triggerChain: meta?.triggerChain,
-              triggerContextSnapshot: meta?.triggerContextSnapshot,
-            });
+        for (let rep = 0; rep < repeats; rep++) {
+          const fxCasters = resolveTargets(state, rng, fxBase.caster, fxCaster, fxCaster, fxTarget);
+          const fxTargetIds =
+            fxBase.target === 'World'
+              ? [WORLD_TARGET_ID]
+              : resolveTargets(
+                  state,
+                  rng,
+                  fxBase.target,
+                  fxCaster,
+                  fxCaster,
+                  fxTarget,
+                  undefined,
+                  fxBase.targetFilterDefId
+                ).map((t) => t.instanceId);
+
+          for (const c of fxCasters) {
+            for (const tId of fxTargetIds) {
+              const tChar = state.characters[tId] ?? fxTarget;
+              const fxPriorityVal = fxBase.priorityFormula
+                ? evaluateFormula(state, fxBase.priorityFormula, undefined, 0, c, tChar, {
+                    holderOverride: c,
+                    decision,
+                  })
+                : fxBase.priority;
+              queuedEffects.push({
+                instanceId: nextId(state, 'fx'),
+                sourceName: actionDef.name || sourceName,
+                sourceIcon: resolvedActionIcon,
+                sourceDefId,
+                actionInstanceId: actInstId,
+                actionClass: actionDef.actionClass,
+                actionType: actionDef.actionType,
+                actionStyle: actionDef.actionStyle,
+                actionAct: act,
+                decision,
+                effect: fxBase,
+                casterId: c.instanceId,
+                targetId: tId,
+                priority: fxBase.absolutePriority
+                  ? fxPriorityVal
+                  : computedPriority + fxPriorityVal - fxIdx * 0.001 - rep * 0.00001,
+                intensity: fxBase.intensity,
+                failed: false,
+                triggerChain: meta?.triggerChain,
+                triggerContextSnapshot: meta?.triggerContextSnapshot,
+              });
+            }
           }
         }
       }
@@ -441,7 +507,7 @@ function buildActionQueueItems(
       results.push({
         instanceId: actInstId,
         name: actionDef.name,
-        icon: actionDef.icon,
+        icon: resolvedActionIcon,
         sourceName,
         sourceDefId,
         actionClass: actionDef.actionClass,
@@ -474,6 +540,7 @@ function evaluateFormula(
   extra?: {
     triggerPriority?: number;
     triggerAccuracy?: number;
+    triggerOverheal?: number;
     holderOverride?: BattleCharacter;
     decision?: number;
   }
@@ -487,6 +554,7 @@ function evaluateFormula(
       state,
       element,
       triggerIntensity,
+      triggerOverheal: extra?.triggerOverheal,
       triggerPriority: extra?.triggerPriority,
       triggerAccuracy: extra?.triggerAccuracy,
       decision: extra?.decision,
@@ -568,7 +636,43 @@ interface TriggerContext {
   casterId?: string;
   targetId?: string;
   intensity: number;
+  overheal?: number;
+  isFadingReversal?: boolean;
   triggerChain?: string[];
+}
+
+function evaluateStandaloneCondition(
+  state: BattleState,
+  cond: TriggerCondition,
+  caster: BattleCharacter,
+  target: BattleCharacter,
+  decision?: number
+): boolean {
+  const virtualEl: ActiveElementInstance = {
+    instanceId: '__cond__',
+    defId: '',
+    category: 'Buff',
+    name: '',
+    icon: '',
+    charges: 1,
+    duration: 0,
+    stackable: false,
+    permanent: false,
+    unique: false,
+    casterId: caster.instanceId,
+    holderId: caster.instanceId,
+    priority: 0,
+    storage: [],
+    appliedModifiers: [],
+    triggers: [],
+    periodicEffects: [],
+  };
+  return checkCondition(state, cond, virtualEl, {
+    event: 'Acting',
+    casterId: caster.instanceId,
+    targetId: target.instanceId,
+    intensity: decision ?? 0,
+  });
 }
 
 function checkCondition(
@@ -588,6 +692,7 @@ function checkCondition(
       state,
       element,
       triggerIntensity: ctx.intensity,
+      triggerOverheal: ctx.overheal,
       triggerPriority: ctx.triggeringEffect?.priority ?? ctx.triggeringAction?.priority,
       triggerAccuracy: ctx.triggeringEffect?.effect.accuracy,
       triggerCaster: trigCaster,
@@ -624,6 +729,9 @@ function checkCondition(
       break;
     case 'EffectElementId':
       actual = fx?.effect.entityId ?? '';
+      break;
+    case 'SourceElementId':
+      actual = fx?.sourceDefId ?? '';
       break;
     case 'EffectIntensity':
       actual = ctx.intensity;
@@ -933,6 +1041,7 @@ function fireTriggers(tc: TurnContext, ctx: TriggerContext) {
   for (const el of elements) {
     for (const rule of el.triggers) {
       if (rule.event !== ctx.event) continue;
+      if (ctx.isFadingReversal && !rule.includeFadingReversals) continue;
 
       const ruleKey = `${el.instanceId}:${rule.id}`;
       // Cycle guard: allow arbitrarily long trigger chains, break only if THIS rule already exists on the chain
@@ -945,20 +1054,40 @@ function fireTriggers(tc: TurnContext, ctx: TriggerContext) {
         continue;
       }
 
+      const trigCaster = ctx.casterId ? tc.state.characters[ctx.casterId] : undefined;
+      const trigTarget = ctx.targetId ? tc.state.characters[ctx.targetId] : undefined;
+      const rawHolder =
+        el.holderId !== 'FIELD' ? tc.state.characters[el.holderId] : trigCaster ?? trigTarget;
+      const masterChar =
+        rawHolder?.masterId && tc.state.characters[rawHolder.masterId]?.alive
+          ? tc.state.characters[rawHolder.masterId]
+          : undefined;
+
+      const scope = rule.listenerScope ?? 'Holder';
+      let matchedOwnerId: string | undefined;
       if (ctx.event !== 'ActionGenerating' && el.holderId !== 'FIELD') {
-        const ownerId = el.holderId;
-        if (passive && ctx.targetId !== ownerId) continue;
-        if (!passive && ctx.casterId !== ownerId) continue;
+        const subjectId = passive ? ctx.targetId : ctx.casterId;
+        const candidateIds: string[] = [];
+        if (scope === 'Holder' || scope === 'HolderAndMaster') candidateIds.push(el.holderId);
+        if ((scope === 'Master' || scope === 'HolderAndMaster') && masterChar) {
+          candidateIds.push(masterChar.instanceId);
+        }
+        if (!subjectId || !candidateIds.includes(subjectId)) continue;
+        matchedOwnerId = subjectId;
       }
 
       const allMet = rule.conditions.every((cond) => checkCondition(tc.state, cond, el, ctx));
       if (!allMet) continue;
 
       const nextChain = [...baseChain, ruleKey];
-      const trigCaster = ctx.casterId ? tc.state.characters[ctx.casterId] : undefined;
-      const trigTarget = ctx.targetId ? tc.state.characters[ctx.targetId] : undefined;
       const holderChar =
-        el.holderId !== 'FIELD' ? tc.state.characters[el.holderId] : trigCaster ?? trigTarget;
+        (matchedOwnerId ? tc.state.characters[matchedOwnerId] : undefined) ?? rawHolder;
+      const linkPartner =
+        scope === 'HolderAndMaster'
+          ? matchedOwnerId === masterChar?.instanceId
+            ? rawHolder
+            : masterChar
+          : masterChar;
       const storedChar =
         el.storage[0]?.kind === 'character' ? tc.state.characters[el.storage[0].value] : undefined;
 
@@ -989,12 +1118,22 @@ function fireTriggers(tc: TurnContext, ctx: TriggerContext) {
                     {
                       triggerPriority: trigPrio,
                       triggerAccuracy: trigAcc,
+                      triggerOverheal: ctx.overheal,
                       decision: ctx.triggeringEffect?.decision ?? ctx.triggeringAction?.decision,
                     }
                   )
                 : fxDef.intensity * el.charges;
 
-              if (reaction.intensityFormula && computedIntensity <= 0 && (fxDef.type === 'Damage' || fxDef.type === 'Heal' || fxDef.type === 'Buff' || fxDef.type === 'Barrier')) {
+              if (
+                reaction.intensityFormula &&
+                computedIntensity <= 0 &&
+                (fxDef.type === 'Damage' ||
+                  fxDef.type === 'Heal' ||
+                  fxDef.type === 'Buff' ||
+                  fxDef.type === 'Barrier' ||
+                  fxDef.type === 'Status' ||
+                  (fxDef.type === 'Minion' && fxDef.scaleMinionHpByIntensity))
+              ) {
                 continue;
               }
 
@@ -1010,7 +1149,9 @@ function fireTriggers(tc: TurnContext, ctx: TriggerContext) {
                   triggerCaster: trigCaster,
                   triggerTarget: trigTarget,
                   storedTarget: storedChar,
-                }
+                  linkPartner,
+                },
+                fxDef.targetFilterDefId
               );
               const casterList = resolveTargets(
                 tc.state,
@@ -1023,6 +1164,7 @@ function fireTriggers(tc: TurnContext, ctx: TriggerContext) {
                   triggerCaster: trigCaster,
                   triggerTarget: trigTarget,
                   storedTarget: storedChar,
+                  linkPartner,
                 }
               );
 
@@ -1147,6 +1289,7 @@ function fireTriggers(tc: TurnContext, ctx: TriggerContext) {
                       triggerCaster: trigCaster,
                       triggerTarget: trigTarget,
                       storedTarget: storedChar,
+                      linkPartner,
                     })
                   : [tc.state.characters[baseEv.casterId]].filter(Boolean);
                 const targets = p.target
@@ -1154,6 +1297,7 @@ function fireTriggers(tc: TurnContext, ctx: TriggerContext) {
                       triggerCaster: trigCaster,
                       triggerTarget: trigTarget,
                       storedTarget: storedChar,
+                      linkPartner,
                     })
                   : [tc.state.characters[baseEv.targetId]].filter(Boolean);
 
@@ -1178,6 +1322,7 @@ function fireTriggers(tc: TurnContext, ctx: TriggerContext) {
                       priority: baseEv.priority + 1 + (p.priorityDelta ?? 0),
                       intensity: nextIntensity,
                       failed: false,
+                      isFadingReversal: baseEv.isFadingReversal,
                       triggerChain: nextChain,
                       intensityFrozen: true,
                     });
@@ -1549,9 +1694,10 @@ function applyStatusOp(
   key2: StatusKey,
   op: ElementChanger,
   intensity: number
-) {
+): { stolenAmt: number; targetOverheal: number; casterOverheal: number } {
   const prevTargetMomentum = target.status.Momentum;
   const prevCasterMomentum = caster.status.Momentum;
+  let stolenAmt = 0;
 
   switch (op) {
     case 'Add':
@@ -1564,6 +1710,7 @@ function applyStatusOp(
       const amt = Math.min(Math.max(0, target.status[key1]), intensity);
       target.status[key1] -= amt;
       caster.status[key2] += amt;
+      stolenAmt = amt;
       break;
     }
     case 'GiveAway': {
@@ -1592,6 +1739,10 @@ function applyStatusOp(
       break;
   }
 
+  const targetOverheal = Math.max(0, target.status.Current_Life - target.status.Maximum_Life);
+  const casterOverheal =
+    caster !== target ? Math.max(0, caster.status.Current_Life - caster.status.Maximum_Life) : 0;
+
   for (const ch of [target, caster]) {
     if (ch.status.Current_Life > ch.status.Maximum_Life) {
       ch.status.Current_Life = ch.status.Maximum_Life;
@@ -1607,6 +1758,8 @@ function applyStatusOp(
       caster.activeCast.elapsed = Math.max(0, caster.activeCast.elapsed + (caster.status.Momentum - prevCasterMomentum));
     }
   }
+
+  return { stolenAmt, targetOverheal, casterOverheal };
 }
 
 function applyWorldStatusOp(
@@ -1789,19 +1942,26 @@ function addElementToTarget(
 ): ActiveElementInstance {
   const list = getElementList(tc.state, target, def.category);
 
-  if (def.unique) {
+  if (def.unique || def.uniqueGroup) {
     const existingGlobal: ActiveElementInstance[] = [];
     for (const cId of tc.state.livingIds) {
       const c = tc.state.characters[cId];
       for (const item of getElementList(tc.state, c, def.category)) {
-        if (item.defId === def.id && !(item.holderId === target.instanceId)) {
+        const matchSameDef = def.unique && item.defId === def.id && item.holderId !== target.instanceId;
+        const matchGroup =
+          Boolean(def.uniqueGroup) &&
+          item.uniqueGroup === def.uniqueGroup &&
+          !(item.defId === def.id && item.holderId === target.instanceId);
+        if (matchSameDef || matchGroup) {
           existingGlobal.push(item);
         }
       }
     }
     if (def.category === 'Field') {
       for (const f of tc.state.activeFields) {
-        if (f.defId === def.id) existingGlobal.push(f);
+        if ((def.unique && f.defId === def.id) || (def.uniqueGroup && f.uniqueGroup === def.uniqueGroup)) {
+          existingGlobal.push(f);
+        }
       }
     }
     for (const prev of existingGlobal) {
@@ -1843,6 +2003,8 @@ function addElementToTarget(
     stackable: def.stackable,
     permanent: def.permanent,
     unique: def.unique,
+    sealed: Boolean(def.sealed),
+    uniqueGroup: def.uniqueGroup,
     casterId: caster.instanceId,
     holderId: def.category === 'Field' ? 'FIELD' : target.instanceId,
     priority,
@@ -2167,6 +2329,7 @@ function maybeInterruptActiveCast(tc: TurnContext, target: BattleCharacter, reas
   }
   if (blocked) {
     const interruptedSkill = target.activeCast.skillName;
+    const remTime = Math.max(0, target.activeCast.totalCastTime - target.activeCast.elapsed);
     target.activeCast = null;
     target.status.Momentum = 0;
     recordStep(
@@ -2177,6 +2340,12 @@ function maybeInterruptActiveCast(tc: TurnContext, target: BattleCharacter, reas
       `${target.name}'s cast [${interruptedSkill}] was interrupted (${reason})!`,
       { targetId: target.instanceId, failed: true }
     );
+    fireTriggers(tc, {
+      event: 'CastInterrupted',
+      casterId: target.instanceId,
+      targetId: target.instanceId,
+      intensity: Math.round(remTime),
+    });
   }
 }
 
@@ -2434,8 +2603,24 @@ function resolveNextEffect(tc: TurnContext) {
       const scaledHeal = computeScaledForceAmount(ev.intensity, caster, target, fx.force, fx.secondaryForce);
       const { amount: healAmt } = maybeApplyCrit(tc, ev, caster, target, scaledHeal);
       ev.intensity = healAmt;
-      fireTriggers(tc, { event: 'Healing', triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: ev.intensity });
-      fireTriggers(tc, { event: 'BeingHealed', triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: ev.intensity });
+      const missingBefore = Math.max(0, target.status.Maximum_Life - target.status.Current_Life);
+      const overheal = Math.max(0, ev.intensity - missingBefore);
+      fireTriggers(tc, {
+        event: 'Healing',
+        triggeringEffect: ev,
+        casterId: ev.casterId,
+        targetId: ev.targetId,
+        intensity: ev.intensity,
+        overheal,
+      });
+      fireTriggers(tc, {
+        event: 'BeingHealed',
+        triggeringEffect: ev,
+        casterId: ev.casterId,
+        targetId: ev.targetId,
+        intensity: ev.intensity,
+        overheal,
+      });
       if (ev.failed) break;
       if (ev.effect.type !== 'Heal' && !ev.transformed) {
         tc.eventQueue.push({
@@ -2451,6 +2636,17 @@ function resolveNextEffect(tc: TurnContext) {
       const before = activeTarget.status.Current_Life;
       activeTarget.status.Current_Life = Math.min(activeTarget.status.Maximum_Life, activeTarget.status.Current_Life + finalHeal);
       const gained = activeTarget.status.Current_Life - before;
+      const finalOverheal = Math.max(0, before + finalHeal - activeTarget.status.Maximum_Life);
+      if (finalOverheal > 0) {
+        fireTriggers(tc, {
+          event: 'BeingOverhealed',
+          triggeringEffect: ev,
+          casterId: ev.casterId,
+          targetId: activeTarget.instanceId,
+          intensity: finalOverheal,
+          overheal: finalOverheal,
+        });
+      }
       recordStep(
         tc,
         'effect',
@@ -2577,22 +2773,60 @@ function resolveNextEffect(tc: TurnContext) {
           { casterId: ev.casterId, targetId: ev.targetId }
         );
       } else {
-        applyStatusOp(target, caster, s1, s2, op, ev.intensity);
+        if (fx.force && !ev.isFadingReversal) {
+          const scaledStatus = computeScaledForceAmount(ev.intensity, caster, target, fx.force, fx.secondaryForce);
+          const { amount: statusAmt } = maybeApplyCrit(tc, ev, caster, target, scaledStatus);
+          ev.intensity = statusAmt;
+        }
+        const res = applyStatusOp(target, caster, s1, s2, op, ev.intensity);
+        const reportedIntensity = op === 'Steal' ? res.stolenAmt : ev.intensity;
 
         if (!ev.isFadingReversal) {
-          fireTriggers(tc, { event: 'Statusing', triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: ev.intensity });
-          fireTriggers(tc, { event: 'BeingStatused', triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: ev.intensity });
+          fireTriggers(tc, {
+            event: 'Statusing',
+            triggeringEffect: ev,
+            casterId: ev.casterId,
+            targetId: ev.targetId,
+            intensity: reportedIntensity,
+            overheal: res.casterOverheal,
+          });
+        }
+        fireTriggers(tc, {
+          event: 'BeingStatused',
+          triggeringEffect: ev,
+          casterId: ev.casterId,
+          targetId: ev.targetId,
+          intensity: reportedIntensity,
+          overheal: res.targetOverheal,
+          isFadingReversal: ev.isFadingReversal,
+        });
+        if (!ev.isFadingReversal && res.targetOverheal > 0) {
+          fireTriggers(tc, {
+            event: 'BeingOverhealed',
+            triggeringEffect: ev,
+            casterId: ev.casterId,
+            targetId: ev.targetId,
+            intensity: res.targetOverheal,
+            overheal: res.targetOverheal,
+          });
+        }
+        if (!ev.isFadingReversal && res.casterOverheal > 0) {
+          fireTriggers(tc, {
+            event: 'BeingOverhealed',
+            triggeringEffect: ev,
+            casterId: ev.casterId,
+            targetId: ev.casterId,
+            intensity: res.casterOverheal,
+            overheal: res.casterOverheal,
+          });
         }
         enqueueDeathIfLethal(tc, target, ev.casterId, ev.sourceName, ev.sourceIcon, ev.priority);
         enqueueDeathIfLethal(tc, caster, ev.casterId, ev.sourceName, ev.sourceIcon, ev.priority);
-        recordStep(
-          tc,
-          'effect',
-          ev.priority,
-          ev.sourceIcon,
-          `[${ev.sourceName}] ${op === 'Remove' ? 'reduced' : 'modified'} ${target.name}'s ${s1.replace('_', ' ')} (${op} ${ev.intensity}).${critTag(ev)}`,
-          { casterId: ev.casterId, targetId: ev.targetId }
-        );
+        const msg =
+          op === 'Steal' && s1 === 'Current_Life'
+            ? `[${ev.sourceName}] drained ${res.stolenAmt}${fx.force ? ` (${fx.force})` : ''} Current Life from ${target.name} to ${caster.name}.${critTag(ev)}`
+            : `[${ev.sourceName}] ${op === 'Remove' ? 'reduced' : 'modified'} ${target.name}'s ${s1.replace('_', ' ')} (${op} ${reportedIntensity}).${critTag(ev)}`;
+        recordStep(tc, 'effect', ev.priority, ev.sourceIcon, msg, { casterId: ev.casterId, targetId: ev.targetId });
       }
       break;
     }
@@ -2603,6 +2837,7 @@ function resolveNextEffect(tc: TurnContext) {
     case 'Field': {
       const category = fx.type as ElementCategory;
       const op = fx.operation ?? 'Add';
+      const excludeSealed = op === 'Remove' || op === 'Steal' || op === 'GiveAway';
       const resolvedDefId = resolveDynamicElementDefId(
         tc.state,
         tc.rng,
@@ -2612,7 +2847,8 @@ function resolveNextEffect(tc: TurnContext) {
         category,
         caster,
         target,
-        ev.decision ?? ev.triggerContextSnapshot?.decision
+        ev.decision ?? ev.triggerContextSnapshot?.decision,
+        excludeSealed
       );
       const def = findElementDef(tc.db, category, resolvedDefId);
 
@@ -2649,6 +2885,14 @@ function resolveNextEffect(tc: TurnContext) {
         const list = getElementList(tc.state, target, category);
         const found = list.find((e) => e.defId === def.id);
         if (found) {
+          if (found.sealed) {
+            recordStep(tc, 'effect', ev.priority, found.icon, `${found.name} is Sealed and cannot be removed!`, {
+              casterId: ev.casterId,
+              targetId: ev.targetId,
+              failed: true,
+            });
+            break;
+          }
           fadeElement(tc, found, ev.priority + 1);
           const evtMap: Record<ElementCategory, [TriggerEvent, TriggerEvent]> = {
             Buff: ['Dispelling', 'GettingDispelled'],
@@ -2669,6 +2913,13 @@ function resolveNextEffect(tc: TurnContext) {
         if (category === 'Field') {
           const fld = tc.state.activeFields.find((f) => f.defId === def.id);
           if (fld) {
+            if (fld.sealed) {
+              recordStep(tc, 'effect', ev.priority, fld.icon, `${fld.name} is Sealed and cannot be claimed!`, {
+                casterId: ev.casterId,
+                failed: true,
+              });
+              break;
+            }
             fld.casterId = caster.instanceId;
             fireTriggers(tc, { event: 'Claiming', triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: fld.charges });
             recordStep(tc, 'effect', ev.priority, def.icon, `${caster.name} claimed field "${def.name}".`, { casterId: ev.casterId });
@@ -2677,6 +2928,14 @@ function resolveNextEffect(tc: TurnContext) {
           const list = getElementList(tc.state, target, category);
           const stolen = list.find((e) => e.defId === def.id);
           if (stolen) {
+            if (stolen.sealed) {
+              recordStep(tc, 'effect', ev.priority, stolen.icon, `${stolen.name} is Sealed and cannot be stolen!`, {
+                casterId: ev.casterId,
+                targetId: ev.targetId,
+                failed: true,
+              });
+              break;
+            }
             addElementToTarget(tc, def, caster, caster, stolen.charges, 0, ev.priority);
             fadeElement(tc, stolen, ev.priority + 1);
             const evtMap: Record<ElementCategory, [TriggerEvent, TriggerEvent]> = {
@@ -2697,6 +2956,14 @@ function resolveNextEffect(tc: TurnContext) {
         if (category === 'Field') {
           const fld = tc.state.activeFields.find((f) => f.defId === def.id);
           if (fld) {
+            if (fld.sealed) {
+              recordStep(tc, 'effect', ev.priority, fld.icon, `${fld.name} is Sealed and cannot be passed!`, {
+                casterId: ev.casterId,
+                targetId: ev.targetId,
+                failed: true,
+              });
+              break;
+            }
             fld.casterId = target.instanceId;
             fireTriggers(tc, { event: 'Passing', triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: fld.charges });
             recordStep(tc, 'effect', ev.priority, def.icon, `${caster.name} passed field "${def.name}" to ${target.name}.`, {
@@ -2708,6 +2975,14 @@ function resolveNextEffect(tc: TurnContext) {
           const list = getElementList(tc.state, caster, category);
           const given = list.find((e) => e.defId === def.id);
           if (given) {
+            if (given.sealed) {
+              recordStep(tc, 'effect', ev.priority, given.icon, `${given.name} is Sealed and cannot be transferred!`, {
+                casterId: ev.casterId,
+                targetId: ev.targetId,
+                failed: true,
+              });
+              break;
+            }
             addElementToTarget(tc, def, caster, target, given.charges, 0, ev.priority);
             fadeElement(tc, given, ev.priority + 1);
             const evtMap: Record<ElementCategory, [TriggerEvent, TriggerEvent]> = {
@@ -2744,8 +3019,21 @@ function resolveNextEffect(tc: TurnContext) {
           caster,
           target.team !== caster.team ? target : defaultEnemy ?? target
         );
+        if (fx.scaleMinionHpByIntensity && ev.intensity > 0) {
+          const hpVal = Math.max(1, Math.round(ev.intensity));
+          minion.status.Maximum_Life = hpVal;
+          minion.status.Current_Life = hpVal;
+        }
         tc.state.characters[minion.instanceId] = minion;
         tc.state.livingIds.push(minion.instanceId);
+
+        // Apply optional innate passive Buffs (e.g. sealed symbiosis/passive traits) onto Minion
+        for (const innateBuffId of getMinionInnateBuffIds(minionDef)) {
+          const innateDef = tc.db.buffs.find((b) => b.id === innateBuffId);
+          if (innateDef) {
+            addElementToTarget(tc, innateDef, minion, minion, 1, 0, ev.priority + 1);
+          }
+        }
 
         // Apply active field modifiers to newly spawned minion
         for (const fld of tc.state.activeFields) {
@@ -3085,7 +3373,9 @@ export function createBattleState(
       if (trait) {
         for (const actDef of trait.actions) {
           tc.orderedActions.push(
-            ...buildActionQueueItems(state, rng, actDef, c, c, 0, trait.name, trait.id)
+            ...buildActionQueueItems(state, rng, actDef, c, c, 0, trait.name, trait.id, undefined, {
+              iconOverride: resolveActionIcon(actDef, trait),
+            })
           );
         }
       }
@@ -3130,25 +3420,54 @@ function executeWorldTurnTick(tc: TurnContext) {
 
   for (const el of elementsToCheck) {
     for (const pFx of el.periodicEffects) {
-      const targets =
-        el.category === 'Field'
-          ? state.livingIds.map((id) => state.characters[id]).filter((c) => c && c.alive)
-          : [state.characters[el.holderId]].filter((c) => c && c.alive);
+      let casters: BattleCharacter[];
+      if (
+        el.category === 'Field' &&
+        ((pFx.caster && pFx.caster !== 'Caster' && pFx.caster !== 'Self') || Boolean(pFx.casterFilterDefId))
+      ) {
+        const fieldOwner = state.characters[el.casterId];
+        casters = fieldOwner
+          ? resolveTargets(state, tc.rng, pFx.caster, fieldOwner, fieldOwner, fieldOwner, undefined, pFx.casterFilterDefId)
+          : [];
+      } else {
+        casters = state.characters[el.casterId] ? [state.characters[el.casterId]] : [];
+      }
+      if (casters.length === 0) continue;
 
-      for (const t of targets) {
-        tc.eventQueue.push({
-          instanceId: nextId(state, 'fx'),
-          sourceName: el.name,
-          sourceIcon: el.icon,
-          sourceDefId: el.defId,
-          sourceElementInstanceId: el.instanceId,
-          effect: pFx,
-          casterId: el.casterId,
-          targetId: t.instanceId,
-          priority: 2 + periodicIdx++,
-          intensity: pFx.intensity * el.charges,
-          failed: false,
-        });
+      let targets: BattleCharacter[];
+      if (el.category === 'Field') {
+        if (pFx.target !== 'Aim') {
+          const fieldCaster = state.characters[el.casterId];
+          targets = fieldCaster
+            ? resolveTargets(state, tc.rng, pFx.target, fieldCaster, fieldCaster, fieldCaster, undefined, pFx.targetFilterDefId)
+            : [];
+        } else {
+          targets = filterTargetsByDefId(
+            state.livingIds.map((id) => state.characters[id]).filter((c) => c && c.alive),
+            pFx.targetFilterDefId
+          );
+        }
+      } else {
+        targets = [state.characters[el.holderId]].filter((c) => c && c.alive);
+      }
+
+      for (const c of casters) {
+        for (const t of targets) {
+          if (pFx.operation === 'Steal' && c.instanceId === t.instanceId) continue;
+          tc.eventQueue.push({
+            instanceId: nextId(state, 'fx'),
+            sourceName: el.name,
+            sourceIcon: el.icon,
+            sourceDefId: el.defId,
+            sourceElementInstanceId: el.instanceId,
+            effect: pFx,
+            casterId: c.instanceId,
+            targetId: t.instanceId,
+            priority: 50 - periodicIdx++ * 0.01,
+            intensity: pFx.intensity * el.charges,
+            failed: false,
+          });
+        }
       }
     }
 
@@ -3167,16 +3486,27 @@ function executeWorldTurnTick(tc: TurnContext) {
   }
   drainQueues(tc);
 
-  // Increment age and decrement Denials/Protections
+  // Increment age and decrement Denials/Protections (while keeping active Modifier floors intact)
   for (const id of state.livingIds) {
     const ch = state.characters[id];
     if (!ch || !ch.alive) continue;
     ch.age += 1;
+    const modFloorD: Partial<Record<Denial, number>> = {};
+    const modFloorP: Partial<Record<Protection, number>> = {};
+    for (const activeEl of [...ch.buffs, ...ch.barriers, ...ch.items]) {
+      for (const mod of activeEl.appliedModifiers) {
+        if (mod.effect.type === 'Denial' && (mod.effect.operation ?? 'Add') === 'Add' && mod.effect.denial) {
+          modFloorD[mod.effect.denial] = (modFloorD[mod.effect.denial] ?? 0) + Math.max(0, mod.appliedIntensity);
+        } else if (mod.effect.type === 'Protection' && (mod.effect.operation ?? 'Add') === 'Add' && mod.effect.protection) {
+          modFloorP[mod.effect.protection] = (modFloorP[mod.effect.protection] ?? 0) + Math.max(0, mod.appliedIntensity);
+        }
+      }
+    }
     for (const d of ALL_DENIALS) {
-      if (ch.denial[d] > 0) ch.denial[d] -= 1;
+      if (ch.denial[d] > (modFloorD[d] ?? 0)) ch.denial[d] -= 1;
     }
     for (const p of ALL_PROTECTIONS) {
-      if (ch.protection[p] > 0) ch.protection[p] -= 1;
+      if (ch.protection[p] > (modFloorP[p] ?? 0)) ch.protection[p] -= 1;
     }
   }
 
@@ -3284,6 +3614,7 @@ function startHeroOrMinionCast(
     tc.orderedActions.push(
       ...buildActionQueueItems(tc.state, tc.rng, actDef, ch, aim, decision, skill.name, skill.id, ch.act, {
         atbPriorityOverride: 9500,
+        iconOverride: resolveActionIcon(actDef, skill),
       })
     );
   }
@@ -3318,6 +3649,13 @@ function startHeroOrMinionCast(
     `${ch.name} began casting [${skill.name}] (${totalCastTime} cast).`,
     { casterId: ch.instanceId, targetId: aim.instanceId }
   );
+  fireTriggers(tc, {
+    event: 'CastStarting',
+    casterId: ch.instanceId,
+    targetId: aim.instanceId,
+    intensity: totalCastTime,
+  });
+  drainQueues(tc);
 }
 
 function advanceAtbLoop(
@@ -3360,7 +3698,10 @@ function advanceAtbLoop(
                 caster.activeCast.skillName,
                 caster.activeCast.skillId,
                 caster.activeCast.act,
-                { atbPriorityOverride: 9000 + effectiveAtbSpeed(caster.status.Speed) }
+                {
+                  atbPriorityOverride: 9000 + effectiveAtbSpeed(caster.status.Speed),
+                  iconOverride: resolveActionIcon(stepAct.actionDef, tc.db.skills.find((s) => s.id === caster.activeCast?.skillId)),
+                }
               )
             );
           }
@@ -3625,6 +3966,7 @@ export function submitTurn(
             tc.orderedActions.push(
               ...buildActionQueueItems(state, rng, actDef, ch, aim, decision, skill.name, skill.id, ch.act, {
                 atbPriorityOverride: atbPrio,
+                iconOverride: resolveActionIcon(actDef, skill),
               })
             );
           }
@@ -3652,25 +3994,54 @@ export function submitTurn(
 
   for (const el of elementsToCheck) {
     for (const pFx of el.periodicEffects) {
-      const targets =
-        el.category === 'Field'
-          ? state.livingIds.map((id) => state.characters[id]).filter((c) => c && c.alive)
-          : [state.characters[el.holderId]].filter((c) => c && c.alive);
+      let casters: BattleCharacter[];
+      if (
+        el.category === 'Field' &&
+        ((pFx.caster && pFx.caster !== 'Caster' && pFx.caster !== 'Self') || Boolean(pFx.casterFilterDefId))
+      ) {
+        const fieldOwner = state.characters[el.casterId];
+        casters = fieldOwner
+          ? resolveTargets(state, tc.rng, pFx.caster, fieldOwner, fieldOwner, fieldOwner, undefined, pFx.casterFilterDefId)
+          : [];
+      } else {
+        casters = state.characters[el.casterId] ? [state.characters[el.casterId]] : [];
+      }
+      if (casters.length === 0) continue;
 
-      for (const t of targets) {
-        tc.eventQueue.push({
-          instanceId: nextId(state, 'fx'),
-          sourceName: el.name,
-          sourceIcon: el.icon,
-          sourceDefId: el.defId,
-          sourceElementInstanceId: el.instanceId,
-          effect: pFx,
-          casterId: el.casterId,
-          targetId: t.instanceId,
-          priority: 2 + periodicIdx++,
-          intensity: pFx.intensity * el.charges,
-          failed: false,
-        });
+      let targets: BattleCharacter[];
+      if (el.category === 'Field') {
+        if (pFx.target !== 'Aim') {
+          const fieldCaster = state.characters[el.casterId];
+          targets = fieldCaster
+            ? resolveTargets(state, tc.rng, pFx.target, fieldCaster, fieldCaster, fieldCaster, undefined, pFx.targetFilterDefId)
+            : [];
+        } else {
+          targets = filterTargetsByDefId(
+            state.livingIds.map((id) => state.characters[id]).filter((c) => c && c.alive),
+            pFx.targetFilterDefId
+          );
+        }
+      } else {
+        targets = [state.characters[el.holderId]].filter((c) => c && c.alive);
+      }
+
+      for (const c of casters) {
+        for (const t of targets) {
+          if (pFx.operation === 'Steal' && c.instanceId === t.instanceId) continue;
+          tc.eventQueue.push({
+            instanceId: nextId(state, 'fx'),
+            sourceName: el.name,
+            sourceIcon: el.icon,
+            sourceDefId: el.defId,
+            sourceElementInstanceId: el.instanceId,
+            effect: pFx,
+            casterId: c.instanceId,
+            targetId: t.instanceId,
+            priority: 50 - periodicIdx++ * 0.01,
+            intensity: pFx.intensity * el.charges,
+            failed: false,
+          });
+        }
       }
     }
 
@@ -3689,16 +4060,27 @@ export function submitTurn(
   }
   drainQueues(tc);
 
-  // 5. End of Turn: increment age, decrement all 20 Denials and 20 Protections by 1
+  // 5. End of Turn: increment age, decrement all 20 Denials and 20 Protections by 1 (preserving active Modifier floors)
   for (const id of state.livingIds) {
     const ch = state.characters[id];
     if (!ch || !ch.alive) continue;
     ch.age += 1;
+    const modFloorD: Partial<Record<Denial, number>> = {};
+    const modFloorP: Partial<Record<Protection, number>> = {};
+    for (const activeEl of [...ch.buffs, ...ch.barriers, ...ch.items]) {
+      for (const mod of activeEl.appliedModifiers) {
+        if (mod.effect.type === 'Denial' && (mod.effect.operation ?? 'Add') === 'Add' && mod.effect.denial) {
+          modFloorD[mod.effect.denial] = (modFloorD[mod.effect.denial] ?? 0) + Math.max(0, mod.appliedIntensity);
+        } else if (mod.effect.type === 'Protection' && (mod.effect.operation ?? 'Add') === 'Add' && mod.effect.protection) {
+          modFloorP[mod.effect.protection] = (modFloorP[mod.effect.protection] ?? 0) + Math.max(0, mod.appliedIntensity);
+        }
+      }
+    }
     for (const d of ALL_DENIALS) {
-      if (ch.denial[d] > 0) ch.denial[d] -= 1;
+      if (ch.denial[d] > (modFloorD[d] ?? 0)) ch.denial[d] -= 1;
     }
     for (const p of ALL_PROTECTIONS) {
-      if (ch.protection[p] > 0) ch.protection[p] -= 1;
+      if (ch.protection[p] > (modFloorP[p] ?? 0)) ch.protection[p] -= 1;
     }
   }
 

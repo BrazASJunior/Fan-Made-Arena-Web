@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
-import { Image as ImageIcon, Link2, Upload, X } from 'lucide-react';
-import { ASSET_GALLERY } from '../../data/seedDatabase';
-import { resolveAssetUrl } from '../../utils/assets';
+import React, { useMemo, useState } from 'react';
+import { Image as ImageIcon, Link2, Search, Upload, X } from 'lucide-react';
+import localAssets from 'virtual:local-assets';
+import { useDatabase } from '../../context/DatabaseContext';
+import { buildDynamicAssetGallery, resolveAssetUrl } from '../../utils/assets';
 
 interface IconPickerModalProps {
   currentIcon: string;
@@ -38,9 +39,28 @@ function resizeImageFile(file: File, maxSize = 256): Promise<string> {
 }
 
 export function IconPickerModal({ currentIcon, onSelect, onClose }: IconPickerModalProps) {
+  const { db } = useDatabase();
   const [tab, setTab] = useState<'gallery' | 'url' | 'upload'>('gallery');
   const [urlInput, setUrlInput] = useState(currentIcon);
+  const [gallerySearch, setGallerySearch] = useState('');
   const [error, setError] = useState('');
+
+  const galleryGroups = useMemo(() => {
+    const allGroups = buildDynamicAssetGallery(db, localAssets);
+    const q = gallerySearch.trim().toLowerCase();
+    if (!q) return allGroups;
+    return allGroups
+      .map((g) => ({
+        ...g,
+        items: g.items.filter(
+          (item) =>
+            item.label.toLowerCase().includes(q) ||
+            item.path.toLowerCase().includes(q) ||
+            g.title.toLowerCase().includes(q)
+        ),
+      }))
+      .filter((g) => g.items.length > 0);
+  }, [db, gallerySearch]);
 
   const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -102,46 +122,58 @@ export function IconPickerModal({ currentIcon, onSelect, onClose }: IconPickerMo
 
         <div className="flex-1 overflow-y-auto p-5">
           {tab === 'gallery' && (
-            <div className="space-y-5">
-              {(
-                [
-                  ['Characters', ASSET_GALLERY.characters],
-                  ['Skills', ASSET_GALLERY.skills],
-                  ['Elements & Minions', ASSET_GALLERY.elements],
-                  ['Universes', ASSET_GALLERY.universes],
-                ] as const
-              ).map(([groupTitle, items]) => (
-                <div key={groupTitle}>
-                  <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                    {groupTitle}
-                  </h4>
-                  <div className="grid grid-cols-4 gap-2.5 sm:grid-cols-5">
-                    {items.map((item) => (
-                      <button
-                        key={item.path}
-                        onClick={() => {
-                          onSelect(item.path);
-                          onClose();
-                        }}
-                        className={`group flex flex-col items-center rounded-xl border p-2 text-center transition ${
-                          currentIcon === item.path
-                            ? 'border-amber-400 bg-amber-500/15'
-                            : 'border-slate-800 bg-slate-950/60 hover:border-slate-600'
-                        }`}
-                      >
-                        <img
-                          src={resolveAssetUrl(item.path)}
-                          alt={item.label}
-                          className="h-14 w-14 rounded-lg object-cover"
-                        />
-                        <span className="mt-1.5 line-clamp-1 text-[11px] text-slate-300 group-hover:text-white">
-                          {item.label}
-                        </span>
-                      </button>
-                    ))}
+            <div className="space-y-4">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={gallerySearch}
+                  onChange={(e) => setGallerySearch(e.target.value)}
+                  placeholder="Filter gallery images..."
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 py-1.5 pl-8 pr-3 text-xs text-white focus:border-amber-400 focus:outline-none"
+                />
+              </div>
+
+              {galleryGroups.length === 0 ? (
+                <p className="py-8 text-center text-xs text-slate-500">
+                  No images match &ldquo;{gallerySearch}&rdquo;.
+                </p>
+              ) : (
+                galleryGroups.map((group) => (
+                  <div key={group.title}>
+                    <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+                      {group.title} ({group.items.length})
+                    </h4>
+                    <div className="grid grid-cols-4 gap-2.5 sm:grid-cols-5">
+                      {group.items.map((item) => (
+                        <button
+                          key={item.path}
+                          type="button"
+                          title={item.label}
+                          onClick={() => {
+                            onSelect(item.path);
+                            onClose();
+                          }}
+                          className={`group flex flex-col items-center rounded-xl border p-2 text-center transition ${
+                            currentIcon === item.path
+                              ? 'border-amber-400 bg-amber-500/15'
+                              : 'border-slate-800 bg-slate-950/60 hover:border-slate-600'
+                          }`}
+                        >
+                          <img
+                            src={resolveAssetUrl(item.path)}
+                            alt={item.label}
+                            className="h-14 w-14 rounded-lg object-cover"
+                          />
+                          <span className="mt-1.5 line-clamp-1 text-[11px] text-slate-300 group-hover:text-white">
+                            {item.label}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                </div>
-              ))}
+                ))
+              )}
             </div>
           )}
 

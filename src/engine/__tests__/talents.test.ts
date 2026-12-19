@@ -422,7 +422,7 @@ describe('Ranked Talents (Compile-Time Kit Patching + Rank Variable)', () => {
           maxRank: 1,
           name: 'Ivysaur',
           title: 'Blooming Bulbasaur',
-          icon: './assets/images/Biomass.png',
+          icon: './assets/images/elements/Biomass.png',
           addTags: ['Ivysaur'],
         },
         {
@@ -440,7 +440,7 @@ describe('Ranked Talents (Compile-Time Kit Patching + Rank Variable)', () => {
           maxRank: 2,
           name: 'Venusaur',
           title: 'Ancient Titan',
-          icon: './assets/images/Feral_Swipe.png',
+          icon: './assets/images/skills/ILLI The Hunt.jpg',
           addTags: ['Ivysaur', 'Venusaur'],
         },
         {
@@ -468,7 +468,7 @@ describe('Ranked Talents (Compile-Time Kit Patching + Rank Variable)', () => {
       patches: [{ id: 'p_spd', kind: 'modifyHeroStat', stat: 'Speed', amountExpr: 'rank' }],
     };
 
-    db.heroes = [...db.heroes, bulbaBase];
+    db.heroes = [...db.heroes.filter((h) => h.id !== bulbaBase.id), bulbaBase];
     db.talents = [...(db.talents ?? []), evolveTalent, ivyCommonTalent];
 
     // Prerequisite check: common post-evolution talent requires Overgrowth Evolution R1
@@ -493,7 +493,7 @@ describe('Ranked Talents (Compile-Time Kit Patching + Rank Variable)', () => {
     const ivyHero = r1.matchDb.heroes.find((h) => h.id === r1.allyHeroIds[0])!;
     expect(ivyHero.name).toBe('Ivysaur');
     expect(ivyHero.title).toBe('Blooming Bulbasaur');
-    expect(ivyHero.icon).toBe('./assets/images/Biomass.png');
+    expect(ivyHero.icon).toBe('./assets/images/elements/Biomass.png');
     expect(ivyHero.tags).toContain('Ivysaur');
     expect(ivyHero.stats.maximumLife).toBe(bulbaBase.stats.maximumLife + 15);
     expect(ivyHero.stats.speed).toBe(bulbaBase.stats.speed + 2);
@@ -508,7 +508,7 @@ describe('Ranked Talents (Compile-Time Kit Patching + Rank Variable)', () => {
     const venuHero = r2.matchDb.heroes.find((h) => h.id === r2.allyHeroIds[0])!;
     expect(venuHero.name).toBe('Venusaur');
     expect(venuHero.title).toBe('Ancient Titan');
-    expect(venuHero.icon).toBe('./assets/images/Feral_Swipe.png');
+    expect(venuHero.icon).toBe('./assets/images/skills/ILLI The Hunt.jpg');
     expect(venuHero.tags).toContain('Venusaur');
     expect(venuHero.stats.maximumLife).toBe(bulbaBase.stats.maximumLife + 40);
   });

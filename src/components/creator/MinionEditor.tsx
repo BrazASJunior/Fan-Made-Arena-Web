@@ -1,8 +1,10 @@
-import { Save } from 'lucide-react';
+import { Plus, Save, Trash2 } from 'lucide-react';
 import { evaluateMinionBalance } from '../../engine/balance';
+import { getMinionInnateBuffIds } from '../../engine/entityLinks';
 import { buildStartingLifePresetsForMaxHp, getPresetsFromDb } from '../../engine/presets';
 import type { EntityCollection, GameDatabase, MinionDef } from '../../types/game';
 import { resolveAssetUrl } from '../../utils/assets';
+import { SearchableSelect } from '../common/SearchableSelect';
 import { ActionCardEditor } from './ActionCardEditor';
 import { BalanceMeter } from './BalanceMeter';
 import { BaseForcesEditor } from './BaseForcesEditor';
@@ -61,13 +63,25 @@ export function MinionEditor({
             </div>
             <div className="sm:col-span-2">
               <label className="mb-1 block text-xs font-medium text-slate-400">
-                Flavor Text <span className="text-slate-500">(Optional)</span>
+                Brief <span className="text-slate-500">(Succinct functional summary)</span>
               </label>
               <textarea
                 rows={2}
                 value={minion.text}
-                placeholder="Optional lore or flavor quote (minion action is auto-described)..."
+                placeholder="Concise summary of this minion's role (action is auto-described below)..."
                 onChange={(e) => onChange({ ...minion, text: e.target.value })}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200 placeholder:text-slate-600"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-medium text-slate-400">
+                Lore <span className="text-slate-500">(Optional — pure immersion / flavor text)</span>
+              </label>
+              <textarea
+                rows={2}
+                value={minion.lore ?? ''}
+                placeholder="Optional in-universe flavor quote..."
+                onChange={(e) => onChange({ ...minion, lore: e.target.value || undefined })}
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs italic text-slate-300 placeholder:not-italic placeholder:text-slate-600"
               />
             </div>
@@ -120,6 +134,95 @@ export function MinionEditor({
           onChange={(next) => onChange({ ...minion, baseForces: next })}
           title="Innate Minion Force Affinities"
         />
+
+        {(() => {
+          const innateList =
+            minion.innateBuffIds !== undefined
+              ? minion.innateBuffIds
+              : getMinionInnateBuffIds(minion);
+          const buffOptions = db.buffs.map((b) => ({
+            value: b.id,
+            label: b.name,
+            subtitle: b.sealed ? `${b.id} · Sealed` : b.id,
+            keywords: `${b.title} ${b.text}`,
+          }));
+          const updateInnateList = (nextIds: string[]) =>
+            onChange({
+              ...minion,
+              innateBuffId: undefined,
+              innateBuffIds: nextIds.length > 0 ? nextIds : undefined,
+            });
+          return (
+            <div className="mt-4 space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-bold text-slate-200">
+                    Innate Passive Buffs ({innateList.filter(Boolean).length})
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    Automatically applied when this minion spawns (use Sealed buffs for un-dispellable passives).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => updateInnateList([...innateList, ''])}
+                  className="flex items-center gap-1 rounded-lg bg-emerald-500/20 px-2.5 py-1 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/30"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Add Innate Buff
+                </button>
+              </div>
+
+              {innateList.length === 0 ? (
+                <p className="text-[11px] italic text-slate-500">
+                  No innate passive buffs attached. Click &ldquo;Add Innate Buff&rdquo; to attach one.
+                </p>
+              ) : (
+                <div className="space-y-1.5">
+                  {innateList.map((buffId, idx) => (
+                    <div key={idx} className="flex items-center gap-1.5">
+                      <div className="min-w-0 flex-1">
+                        <SearchableSelect
+                          options={buffOptions}
+                          value={buffId}
+                          onChange={(nextVal) => {
+                            const copy = [...innateList];
+                            copy[idx] = nextVal;
+                            updateInnateList(copy);
+                          }}
+                          placeholder="-- Select Buff --"
+                          searchPlaceholder="Search buffs..."
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onCreateLinkedEntity('buffs', (newId) => {
+                            const copy = [...innateList];
+                            copy[idx] = newId;
+                            updateInnateList(copy);
+                          })
+                        }
+                        className="flex shrink-0 items-center gap-1 rounded-lg border border-teal-500/40 bg-teal-500/15 px-2.5 py-1.5 text-xs font-medium text-teal-300 hover:bg-teal-500/25"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        New
+                      </button>
+                      <button
+                        type="button"
+                        title="Remove innate buff"
+                        onClick={() => updateInnateList(innateList.filter((_, i) => i !== idx))}
+                        className="shrink-0 rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         <div className="mt-4">
           <BalanceMeter title="Minion Power Value" report={balanceReport} compact />

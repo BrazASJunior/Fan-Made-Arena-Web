@@ -1,5 +1,6 @@
-import { Plus, ShieldAlert, Trash2 } from 'lucide-react';
+import { Plus, RotateCcw, ShieldAlert, Trash2 } from 'lucide-react';
 import { evaluateActionBalance } from '../../engine/balance';
+import { isExplicitIcon, resolveActionIcon } from '../../engine/decisions';
 import { getPresetsFromDb } from '../../engine/presets';
 import {
   ACTION_TAXONOMY,
@@ -9,11 +10,14 @@ import {
 import type {
   ActionClass,
   ActionDefinition,
+  ConditionOperator,
   EffectDefinition,
   EntityCollection,
   GameDatabase,
   SkillDecisionConfig,
+  SkillDef,
   TargetResolver,
+  TraitDef,
 } from '../../types/game';
 import { resolveAssetUrl } from '../../utils/assets';
 import { BalanceMeter } from './BalanceMeter';
@@ -24,6 +28,7 @@ import { ValueFormulaEditor } from './ValueFormulaEditor';
 interface ActionCardEditorProps {
   action: ActionDefinition;
   db: GameDatabase;
+  parentEntity?: SkillDef | TraitDef;
   decisionBounds?: number;
   decisionLabels?: string[];
   decisionConfig?: SkillDecisionConfig;
@@ -55,6 +60,7 @@ export function createBlankEffect(order: number): EffectDefinition {
 export function ActionCardEditor({
   action,
   db,
+  parentEntity,
   decisionBounds = 0,
   decisionLabels,
   decisionConfig,
@@ -67,6 +73,31 @@ export function ActionCardEditor({
   const blocking = getBlockingTaxonomy(action.actionClass, action.actionType, action.actionStyle);
   const actionBalance = evaluateActionBalance(action, db, true);
   const presets = getPresetsFromDb(db);
+  const resolvedIcon = resolveActionIcon(action, parentEntity);
+  const hasExplicitActionIcon = isExplicitIcon(action.icon);
+
+  const elementIconShortcuts = Array.from(
+    new Map(
+      action.effects
+        .filter((e) => e.entityId && (e.type === 'Buff' || e.type === 'Barrier' || e.type === 'Item' || e.type === 'Field' || e.type === 'Minion'))
+        .map((e) => {
+          const found =
+            e.type === 'Buff'
+              ? db.buffs.find((x) => x.id === e.entityId)
+              : e.type === 'Barrier'
+              ? db.barriers.find((x) => x.id === e.entityId)
+              : e.type === 'Item'
+              ? db.items.find((x) => x.id === e.entityId)
+              : e.type === 'Field'
+              ? db.fields.find((x) => x.id === e.entityId)
+              : db.minions.find((x) => x.id === e.entityId);
+          return found && isExplicitIcon(found.icon)
+            ? ([found.icon, { name: found.name, icon: found.icon }] as const)
+            : null;
+        })
+        .filter((x): x is readonly [string, { name: string; icon: string }] => Boolean(x))
+    ).values()
+  ).slice(0, 3);
 
   const pooledEffects = action.effects.filter((e) => !e.absoluteChance);
   const totalWeight = pooledEffects.reduce((acc, e) => acc + Math.max(0, e.chance), 0);
@@ -98,14 +129,56 @@ export function ActionCardEditor({
       {/* Action Header */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
         <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={onPickIcon}
-            className="group relative h-12 w-12 overflow-hidden rounded-xl border border-slate-600 hover:border-amber-400"
-            title="Change Action Icon"
-          >
-            <img src={resolveAssetUrl(action.icon)} alt={action.name} className="h-full w-full object-cover" />
-          </button>
+          <div className="flex flex-col items-center gap-1">
+            <div className="relative">
+              <button
+                type="button"
+                onClick={onPickIcon}
+                className="group relative h-12 w-12 overflow-hidden rounded-xl border border-slate-600 hover:border-amber-400"
+                title={
+                  hasExplicitActionIcon
+                    ? 'Change Action Icon (Custom)'
+                    : 'Change Action Icon (Currently Inherited from Decision/Skill)'
+                }
+              >
+                <img src={resolveAssetUrl(resolvedIcon)} alt={action.name} className="h-full w-full object-cover" />
+                {!hasExplicitActionIcon && (
+                  <span className="absolute inset-x-0 bottom-0 bg-slate-950/75 py-px text-[8px] font-semibold uppercase tracking-wide text-slate-300">
+                    Inherit
+                  </span>
+                )}
+              </button>
+              {hasExplicitActionIcon && (
+                <button
+                  type="button"
+                  onClick={() => onChange({ ...action, icon: '' })}
+                  title="Reset to inherit icon from Decision / Skill"
+                  className="absolute -right-1.5 -top-1.5 rounded-full border border-slate-600 bg-slate-950 p-0.5 text-slate-300 shadow hover:border-amber-400 hover:text-amber-300"
+                >
+                  <RotateCcw className="h-2.5 w-2.5" />
+                </button>
+              )}
+            </div>
+            {elementIconShortcuts.length > 0 && (
+              <div className="flex items-center gap-1">
+                {elementIconShortcuts.map((sc) => (
+                  <button
+                    key={sc.icon}
+                    type="button"
+                    onClick={() => onChange({ ...action, icon: sc.icon })}
+                    title={`Use ${sc.name}'s image as Action icon`}
+                    className={`h-5 w-5 overflow-hidden rounded border transition ${
+                      action.icon === sc.icon
+                        ? 'border-amber-400 ring-1 ring-amber-400/50'
+                        : 'border-slate-700 opacity-75 hover:border-amber-300 hover:opacity-100'
+                    }`}
+                  >
+                    <img src={resolveAssetUrl(sc.icon)} alt={sc.name} className="h-full w-full object-cover" />
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           <div>
             <input
               type="text"
@@ -337,6 +410,81 @@ export function ActionCardEditor({
               <option value={-1}>When Decision &gt; 1</option>
             )}
           </select>
+        </div>
+      </div>
+
+      <div className="mb-4">
+        <div className="mb-1">
+          <FieldLabel
+            label="Action Pre-Condition Expression (optional)"
+            tooltip="If set, this Action only executes when Left Expr compared to Right Expr holds true. Leave Left Expr blank to always run."
+          />
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            value={action.condition?.leftExpr ?? ''}
+            onChange={(e) => {
+              const leftExpr = e.target.value;
+              if (!leftExpr.trim()) {
+                onChange({ ...action, condition: undefined });
+                return;
+              }
+              onChange({
+                ...action,
+                condition: {
+                  id: action.condition?.id ?? `cond_${action.id}`,
+                  mode: 'expr',
+                  property: action.condition?.property ?? 'EffectIntensity',
+                  operator: action.condition?.operator ?? '>',
+                  value: action.condition?.value ?? 0,
+                  leftExpr,
+                  rightExpr: action.condition?.rightExpr ?? '0',
+                },
+              });
+            }}
+            placeholder="Left expr (e.g. countMinions('minion_bulb', 'allies'))"
+            className="min-w-[180px] flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-xs text-white"
+          />
+          {action.condition && (
+            <>
+              <select
+                value={action.condition.operator}
+                onChange={(e) =>
+                  onChange({
+                    ...action,
+                    condition: {
+                      ...action.condition!,
+                      operator: e.target.value as ConditionOperator,
+                    },
+                  })
+                }
+                className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white"
+              >
+                <option value="==">==</option>
+                <option value="!=">!=</option>
+                <option value=">">&gt;</option>
+                <option value=">=">&gt;=</option>
+                <option value="<">&lt;</option>
+                <option value="<=">&lt;=</option>
+              </select>
+              <input
+                type="text"
+                value={action.condition.rightExpr ?? '0'}
+                onChange={(e) =>
+                  onChange({
+                    ...action,
+                    condition: {
+                      ...action.condition!,
+                      rightExpr: e.target.value,
+                    },
+                  })
+                }
+                placeholder="Right expr (e.g. 0)"
+                className="w-28 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white"
+              />
+            </>
+          )}
         </div>
       </div>
 

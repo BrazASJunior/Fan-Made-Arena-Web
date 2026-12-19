@@ -210,7 +210,7 @@ export function HomeScreen({ onNavigate, onOpenDbSettings }: HomeScreenProps) {
 
         <div className="mt-8 flex items-center gap-2 text-xs text-slate-500">
           <Swords className="h-3.5 w-3.5" />
-          <span>Legacy Unity project faithfully ported & upgraded for the Web</span>
+          <span>Fan-Made Arena Web — Custom Heroes, Reactive Triggers &amp; Online Battles</span>
         </div>
       </div>
     </div>

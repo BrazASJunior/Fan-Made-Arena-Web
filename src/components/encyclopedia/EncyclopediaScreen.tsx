@@ -121,7 +121,7 @@ export function EncyclopediaScreen() {
       <section className="rounded-2xl border border-slate-800 bg-slate-900/75 p-5">
         <h2 className="mb-3 flex items-center gap-2 text-base font-bold text-orange-300">
           <Flame className="h-4 w-4" />
-          3. The 16 Forces, 5 Groups & Damage/Heal Formula
+          3. The 20 Forces, 6 Groups & Damage/Heal Formula
         </h2>
         <div className="mb-4 rounded-xl border border-amber-500/30 bg-amber-950/20 p-3 text-xs text-amber-100">
           <strong>Formula:</strong>{' '}

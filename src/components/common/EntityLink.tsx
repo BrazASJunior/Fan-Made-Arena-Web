@@ -280,6 +280,15 @@ export function EntityLink({
                 </p>
               )}
 
+            {/* Discreet Flavor Text */}
+            {entity.text &&
+              entityRef.collection !== 'heroes' &&
+              entityRef.collection !== 'universes' && (
+                <p className="mt-2.5 line-clamp-3 border-l-2 border-slate-700/80 pl-2 whitespace-pre-line text-[11px] italic leading-relaxed text-slate-400">
+                  {entity.text}
+                </p>
+              )}
+
             {/* Mechanics Preview */}
             {cardDetails.mechanics && (
               <div className="mt-2.5 rounded-lg border border-indigo-500/30 bg-indigo-950/30 p-2">
@@ -292,15 +301,6 @@ export function EntityLink({
                 </pre>
               </div>
             )}
-
-            {/* Discreet Flavor Text */}
-            {entity.text &&
-              entityRef.collection !== 'heroes' &&
-              entityRef.collection !== 'universes' && (
-                <p className="mt-2 line-clamp-3 border-l-2 border-slate-700/80 pl-2 whitespace-pre-line text-[11px] italic leading-relaxed text-slate-400">
-                  {entity.text}
-                </p>
-              )}
 
             {/* Linked entities mini-chips */}
             {cardDetails.linked.length > 0 && (
