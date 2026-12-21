@@ -177,9 +177,15 @@ export function SkillMechanicsView({
             {model.sharedPriority && (
               <span
                 className="rounded-md border border-slate-700 bg-slate-900/80 px-2 py-0.5 text-[10px] font-semibold text-slate-300"
-                title={`ATB Casting Time ${model.sharedPriority.priority}`}
+                title={
+                  model.sharedSequenceCount && model.sharedSequenceCount > 1
+                    ? `${model.sharedSequenceCount} sequential casts × ${model.sharedPriority.priority} ATB cast time (${model.sharedSequenceCount * model.sharedPriority.priority} total)`
+                    : `ATB Casting Time ${model.sharedPriority.priority}`
+                }
               >
-                Cast {model.sharedPriority.priority}
+                {model.sharedSequenceCount && model.sharedSequenceCount > 1
+                  ? `${model.sharedSequenceCount}× · ${model.sharedPriority.priority} cast`
+                  : `Cast ${model.sharedPriority.priority}`}
                 {model.sharedPriority.adverb ? ` · ${model.sharedPriority.adverb}` : ''}
               </span>
             )}
@@ -251,7 +257,7 @@ export function SkillMechanicsView({
                     {da.classificationLabel}
                   </span>
                   <span className="rounded border border-slate-800 bg-slate-950 px-2 py-0.5 text-slate-300">
-                    Cast {da.priority}
+                    {da.sequenceCount > 1 ? `${da.sequenceCount}× · ${da.priority} cast` : `Cast ${da.priority}`}
                   </span>
                   <span className="rounded border border-slate-800 bg-slate-950 px-2 py-0.5 text-slate-400">
                     {da.action.caster} → {da.action.target}

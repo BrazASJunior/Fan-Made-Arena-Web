@@ -316,7 +316,7 @@ describe('ATB Combat, Symmetrical Pooled Forces, Criticals, Momentum & World Clo
       icon: './assets/images/Empty.png',
       links: [],
       universeId: 'univ_custom',
-      // 200 Crit Potential = guaranteed tier-2 Over-Crit; +100 Crit Power -> critBonus = +100% per tier => 1 + 2*1.0 = 3.0x!
+      // 200 Crit Potential = guaranteed tier-2 Over-Crit; +100 Crit Power -> critBonus = +150% per tier => 1 + 2*1.5 = 4.0x!
       stats: { maximumLife: 200, currentLife: 150, minimumLife: 0, speed: 100 },
       baseForces: { bonus: { Critical: 200 }, power: { Critical: 100 } },
       traitId: 'trait_crit_react',
@@ -357,7 +357,7 @@ describe('ATB Combat, Symmetrical Pooled Forces, Criticals, Momentum & World Clo
     const atkId = s0.livingIds.find((id) => s0.characters[id].defId === critHero.id)!;
     const defId = s0.livingIds.find((id) => s0.characters[id].defId === dummy.id)!;
 
-    // 1. Over-Crit tier 2 with +100 Crit Power: 20 dmg * 3.0 = 60 damage, plus CriticalHitting heals caster +5 (150 -> 155)
+    // 1. Over-Crit tier 2 with +100 Crit Power: 20 dmg * 4.0 = 80 damage, plus CriticalHitting heals caster +5 (150 -> 155)
     const t1 = submitTurn(
       s0,
       [
@@ -366,7 +366,7 @@ describe('ATB Combat, Symmetrical Pooled Forces, Criticals, Momentum & World Clo
       ],
       db
     );
-    expect(t1.state.characters[defId].status.Current_Life).toBe(200 - 60);
+    expect(t1.state.characters[defId].status.Current_Life).toBe(200 - 80);
     expect(t1.state.characters[atkId].status.Current_Life).toBe(155);
     expect(t1.steps.some((st) => st.summary.includes('[OVER-CRIT x2!]'))).toBe(true);
 
@@ -379,9 +379,9 @@ describe('ATB Combat, Symmetrical Pooled Forces, Criticals, Momentum & World Clo
       ],
       db
     );
-    expect(t2.state.characters[defId].status.Current_Life).toBe(140 - 20);
+    expect(t2.state.characters[defId].status.Current_Life).toBe(120 - 20);
 
-    // 3. Non-damage intensities also crit (Heal 20 * 3 = 60 HP, Mute 2 * 3 - 1 world decrement = 5t)
+    // 3. Non-damage intensities also crit (Heal 20 * 4 = 80 HP, Mute 2 * 4 - 1 world decrement = 7t)
     t2.state.characters[defId].status.Current_Life = 50;
     const t3 = submitTurn(
       t2.state,
@@ -391,8 +391,8 @@ describe('ATB Combat, Symmetrical Pooled Forces, Criticals, Momentum & World Clo
       ],
       db
     );
-    expect(t3.state.characters[defId].status.Current_Life).toBe(110);
-    expect(t3.state.characters[defId].denial.Silence).toBe(5);
+    expect(t3.state.characters[defId].status.Current_Life).toBe(130);
+    expect(t3.state.characters[defId].denial.Silence).toBe(7);
   });
 
   it('gives Fast Heroes 2x actions while keeping World Turn Clock periodic ticks speed-independent', () => {
@@ -684,7 +684,7 @@ describe('ATB Combat, Symmetrical Pooled Forces, Criticals, Momentum & World Clo
     };
 
     const migrated = migrateDatabaseToLatest(legacyV3);
-    expect(migrated.version).toBe(4);
+    expect(migrated.version).toBeGreaterThanOrEqual(4);
     expect(migrated.buffs[0].icon).toBe('./assets/images/skills/ILLI Evasion.jpg');
     expect(migrated.skills[0].actions[0].effects[0].force).toBe('Dark');
     expect(migrated.skills[0].actions[0].effects[0].secondaryForce).toBe('Grass');

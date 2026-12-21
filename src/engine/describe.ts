@@ -121,6 +121,31 @@ export function prettifyFormulaExpr(expr: string, db?: GameDatabase): string {
     }
   );
 
+  // periodicDamage(target[, 'Force'])
+  out = out.replace(
+    /periodicDamage\s*\(\s*([a-zA-Z_]+)(?:\s*,\s*['"]([^'"]+)['"])?\s*\)/gi,
+    (_full, whoRaw, forceName) => {
+      const who = whoRaw.toLowerCase();
+      const owner =
+        who === 'caster' || who === 'holder' || who === 'self'
+          ? 'your'
+          : "the target's";
+      return forceName
+        ? `${owner} periodic ${forceName} damage`
+        : `${owner} periodic damage`;
+    }
+  );
+
+  // Current Health % ratio (e.g. holder.hp / holder.maxHp or caster.hp / caster.maxHp)
+  out = out.replace(
+    /\b(?:holder|caster|self)\.hp\s*\/\s*(?:holder|caster|self)\.maxHp\b/gi,
+    'your Current Health %'
+  );
+  out = out.replace(
+    /\btarget\.hp\s*\/\s*target\.maxHp\b/gi,
+    "the target's Current Health %"
+  );
+
   // Humanize standard tokens
   const tokenMap: Array<[RegExp, string]> = [
     [/\btrigger\.overheal\b/g, 'overhealing'],
@@ -129,6 +154,7 @@ export function prettifyFormulaExpr(expr: string, db?: GameDatabase): string {
     [/\bcaster\.missingHp\b/g, 'your Missing Health'],
     [/\bcaster\.hp\b/g, 'your Current Health'],
     [/\bcaster\.speed\b/g, 'your Speed'],
+    [/\bcaster\.skillStreak\b/g, 'consecutive uses'],
     [/\btarget\.maxHp\b/g, "the target's Maximum Health"],
     [/\btarget\.missingHp\b/g, "the target's Missing Health"],
     [/\btarget\.hp\b/g, "the target's Current Health"],
@@ -139,6 +165,18 @@ export function prettifyFormulaExpr(expr: string, db?: GameDatabase): string {
     [/\bliving\.all\b/g, 'living combatants'],
     [/\bdecision\b/g, 'your chosen value'],
   ];
+  // effectiveSequence(N)
+  out = out.replace(/effectiveSequence\s*\(\s*(\d+)\s*\)/gi, (_full, n) => `total sequence count (${n})`);
+  // buffStacks(who, 'id')
+  out = out.replace(
+    /buffStacks\s*\(\s*[a-zA-Z_]+\s*,\s*['"]([^'"]+)['"]\s*\)/gi,
+    (_full, buffId) => (db && lookupAnyEntityName(db, buffId)) ?? buffId
+  );
+  // stat(who, 'key')
+  out = out.replace(
+    /stat\s*\(\s*[a-zA-Z_]+\s*,\s*['"]([^'"]+)['"]\s*\)/gi,
+    (_full, key) => humanizeVarKey(key)
+  );
   for (const [re, replacement] of tokenMap) {
     out = out.replace(re, replacement);
   }
@@ -384,6 +422,9 @@ const DYNAMIC_SELECTOR_META: Record<
   DynamicSelectorMeta
 > = {
   RandomOnTarget: { kind: 'random', adj: 'a random', scope: 'target' },
+  RandomDebuffOnTarget: { kind: 'random', adj: 'a random debuff', scope: 'target' },
+  NewestDebuffOnTarget: { kind: 'superlative', adj: 'the newest debuff', scope: 'target' },
+  OldestDebuffOnTarget: { kind: 'superlative', adj: 'the oldest debuff', scope: 'target' },
   NewestOnTarget: { kind: 'superlative', adj: 'the newest', scope: 'target' },
   OldestOnTarget: { kind: 'superlative', adj: 'the oldest', scope: 'target' },
   StrongestOnTarget: { kind: 'superlative', adj: 'the strongest', scope: 'target' },
@@ -393,6 +434,9 @@ const DYNAMIC_SELECTOR_META: Record<
   StoredInTarget: { kind: 'stored', adj: 'the stored', scope: 'target' },
   StoredInTargetByDecision: { kind: 'stored', adj: 'the chosen stored', scope: 'target' },
   RandomOnCaster: { kind: 'random', adj: 'a random', scope: 'caster' },
+  RandomDebuffOnCaster: { kind: 'random', adj: 'a random debuff', scope: 'caster' },
+  NewestDebuffOnCaster: { kind: 'superlative', adj: 'the newest debuff', scope: 'caster' },
+  OldestDebuffOnCaster: { kind: 'superlative', adj: 'the oldest debuff', scope: 'caster' },
   NewestOnCaster: { kind: 'superlative', adj: 'the newest', scope: 'caster' },
   OldestOnCaster: { kind: 'superlative', adj: 'the oldest', scope: 'caster' },
   StrongestOnCaster: { kind: 'superlative', adj: 'the strongest', scope: 'caster' },
@@ -770,6 +814,15 @@ export function describeCondition(cond: TriggerCondition, db: GameDatabase): str
     }
     if (/^trigger\.overheal$/i.test(leftRaw) && rightRaw === '0' && cond.operator === '>') {
       return 'there is overhealing';
+    }
+    const periodicCondMatch = leftRaw.match(
+      /^periodicDamage\s*\(\s*([a-zA-Z_]+)(?:\s*,\s*['"]([^'"]+)['"])?\s*\)$/i
+    );
+    if (periodicCondMatch && rightRaw === '0' && (cond.operator === '>' || cond.operator === '!=')) {
+      const who = periodicCondMatch[1].toLowerCase();
+      const owner = who === 'caster' || who === 'holder' || who === 'self' ? 'you have' : 'the target has';
+      const f = periodicCondMatch[2];
+      return f ? `${owner} periodic ${f} damage` : `${owner} periodic damage`;
     }
     return `${prettifyFormulaExpr(leftRaw, db)} ${cond.operator} ${prettifyFormulaExpr(rightRaw, db)}`;
   }
@@ -1274,12 +1327,15 @@ export function describeActionFluid(
     combined = `if ${describeCondition(action.condition, db)}, ${lowercaseFirst(combined)}`;
   }
 
+  const seqCount = Math.max(1, Math.floor(action.sequenceCount ?? 1));
   const adverb =
     options?.includePriorityAdverb === true
       ? getPriorityAdverb(resolveActionCastTimeLocal(action), db)
       : '';
 
-  const sentence = adverb ? `${adverb} ${lowercaseFirst(combined)}` : capitalizeFirst(combined);
+  const seqPrefix = seqCount > 1 ? `${seqCount}× sequence: ` : '';
+  const body = adverb ? `${adverb} ${lowercaseFirst(combined)}` : capitalizeFirst(combined);
+  const sentence = `${seqPrefix}${seqPrefix ? lowercaseFirst(body) : body}`;
   return sentence.endsWith('.') ? sentence : `${sentence}.`;
 }
 
@@ -1305,16 +1361,59 @@ export function describeElement(el: ElementDef, db: GameDatabase): string {
     parts.push(describeTriggerRule(rule, db, { isField: el.category === 'Field' }));
   }
 
+  if (el.statScalings && el.statScalings.length > 0) {
+    for (const s of el.statScalings) {
+      const exprText = prettifyFormulaExpr(s.multiplierExpr, db);
+      parts.push(`${s.force} ${s.statType} is multiplied by ${exprText}`);
+    }
+  }
+
+  if (el.castModifiers) {
+    const cm = el.castModifiers;
+    const scopeLabel = cm.applyToSequencesOnly !== false ? 'Action sequence' : 'Action';
+    const modClauses: string[] = [];
+    if (cm.castTimeMultiplierPct !== undefined && cm.castTimeMultiplierPct !== 100) {
+      if (cm.castTimeMultiplierPct === 50) modClauses.push(`${scopeLabel} casting time is halved`);
+      else if (cm.castTimeMultiplierPct === 200) modClauses.push(`${scopeLabel} casting time is doubled`);
+      else modClauses.push(`${scopeLabel} casting time is multiplied by ${cm.castTimeMultiplierPct}%`);
+    }
+    if (cm.sequenceCountMultiplierPct !== undefined && cm.sequenceCountMultiplierPct !== 100) {
+      if (cm.sequenceCountMultiplierPct === 200) modClauses.push('Action sequences are doubled');
+      else if (cm.sequenceCountMultiplierPct === 50) modClauses.push('Action sequences are halved');
+      else modClauses.push(`Action sequences are multiplied by ${cm.sequenceCountMultiplierPct}%`);
+    }
+    if (cm.randomizeTargetPerAction) {
+      modClauses.push('targets are randomly chosen per action among suitable targets');
+    }
+    if (modClauses.length > 0) {
+      parts.push(capitalizeFirst(modClauses.join(', and ')));
+    }
+  }
+
   if (parts.length === 0) {
     if (el.text) parts.push(el.text.replace(/\.+$/, ''));
   }
 
-  if (!hasPeriodicTimingAttached) {
+  if (el.expireOn === 'nextActionResolve') {
+    parts.push('Lasts until your next action resolves');
+  } else if (el.expireOn === 'castEnd') {
+    parts.push('Lasts until this cast finishes');
+  } else if (!hasPeriodicTimingAttached) {
     if (el.permanent) {
       parts.push('Lasts for the rest of the battle');
     } else if (el.duration > 0) {
-      parts.push(`Lasts ${el.duration} turn${el.duration === 1 ? '' : 's'}`);
+      parts.push(
+        `Lasts ${el.duration} turn${el.duration === 1 ? '' : 's'}${
+          el.decaying ? ' (Decaying: drops 1 stack on expiry instead of fading completely)' : ''
+        }`
+      );
     }
+  } else if (el.decaying && !el.permanent && el.duration > 0) {
+    parts.push('Decaying: drops 1 stack on expiry instead of fading completely');
+  }
+
+  if (el.independent) {
+    parts.push('Multiple instances can coexist independently');
   }
 
   if (el.category === 'Item') {
@@ -1361,6 +1460,7 @@ export interface DescribedActionNode {
   action: ActionDefinition;
   classificationLabel: string;
   priority: number;
+  sequenceCount: number;
   adverb: string;
   decisionLabel?: string;
   fluidSummary: string;
@@ -1379,6 +1479,7 @@ export interface SkillDescriptionModel {
     priority: number;
     adverb: string;
   };
+  sharedSequenceCount?: number;
   summaryText: string;
   actions: DescribedActionNode[];
 }
@@ -1417,6 +1518,11 @@ export function buildSkillDescriptionModel(
   const sharedPriority = allSamePriority
     ? { priority: firstCastTime, adverb: getPriorityAdverb(firstCastTime, db) }
     : undefined;
+  const firstSeq = Math.max(1, Math.floor(first.sequenceCount ?? 1));
+  const sharedSequenceCount =
+    firstSeq > 1 && actions.every((a) => Math.max(1, Math.floor(a.sequenceCount ?? 1)) === firstSeq)
+      ? firstSeq
+      : undefined;
 
   const describedActions: DescribedActionNode[] = actions.map((act) => {
     const orTotal = act.effects
@@ -1457,10 +1563,12 @@ export function buildSkillDescriptionModel(
         : undefined;
 
     const actCt = resolveActionCastTimeLocal(act);
+    const actSeq = Math.max(1, Math.floor(act.sequenceCount ?? 1));
     return {
       action: act,
       classificationLabel: `${act.actionType} · ${act.actionStyle} · ${act.actionClass}`,
       priority: actCt,
+      sequenceCount: actSeq,
       adverb: getPriorityAdverb(actCt, db),
       decisionLabel,
       fluidSummary: describeActionFluid(act, db, {
@@ -1481,6 +1589,7 @@ export function buildSkillDescriptionModel(
   return {
     sharedClassification,
     sharedPriority,
+    sharedSequenceCount,
     summaryText: summaryLines.join('\n'),
     actions: describedActions,
   };

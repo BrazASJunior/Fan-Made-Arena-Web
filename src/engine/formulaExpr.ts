@@ -337,6 +337,8 @@ function resolveIdentifier(name: string, ctx: FormulaEvalContext): number {
         return ch.status.Minimum_Life;
       case 'speed':
         return ch.status.Speed;
+      case 'skillstreak':
+        return ch.skillStreak ?? 0;
       default:
         return 0;
     }
@@ -447,6 +449,94 @@ function evalNode(node: ExprNode, ctx: FormulaEvalContext): number {
           if (args.length < 3) return 0;
           const cond = evalNode(args[0], ctx);
           return cond !== 0 ? evalNode(args[1], ctx) : evalNode(args[2], ctx);
+        }
+        case 'effectivesequence': {
+          const base = args[0] ? Math.max(1, Math.floor(evalNode(args[0], ctx))) : 1;
+          if (base <= 1) return base;
+          const host = ctx.triggerCaster ?? ctx.holder;
+          let seq = base;
+          if (host) {
+            const sources = [...host.buffs, ...host.barriers, ...host.items, ...ctx.state.activeFields];
+            for (const el of sources) {
+              const pct = el.castModifiers?.sequenceCountMultiplierPct;
+              if (pct !== undefined) {
+                seq = Math.max(1, Math.floor((seq * pct) / 100));
+              }
+            }
+          }
+          return seq;
+        }
+        case 'stat': {
+          const ch = resolveCharacterArg(args[0], ctx);
+          const statName = resolveStringArg(args[1]);
+          if (!ch || !statName) return 0;
+          const rec = ctx.state.stats?.[ch.instanceId];
+          if (!rec) return 0;
+          const v = (rec as unknown as Record<string, unknown>)[statName];
+          return typeof v === 'number' ? safeNum(v) : 0;
+        }
+        case 'periodicdamage': {
+          const ch = resolveCharacterArg(args[0], ctx);
+          if (!ch) return 0;
+          const forceFilter = args[1] ? resolveStringArg(args[1]).toLowerCase() : '';
+          const matchesForce = (pFx: ActiveElementInstance['periodicEffects'][number]): boolean => {
+            if (!forceFilter) return true;
+            return (
+              (pFx.force ?? '').toLowerCase() === forceFilter ||
+              (pFx.secondaryForce ?? '').toLowerCase() === forceFilter
+            );
+          };
+          const evalPeriodicDmg = (
+            el: ActiveElementInstance,
+            pFx: ActiveElementInstance['periodicEffects'][number]
+          ): number => {
+            if (pFx.type !== 'Damage' || !matchesForce(pFx)) return 0;
+            let base = pFx.intensity;
+            if (pFx.intensityFormula) {
+              if (pFx.intensityFormula.mode === 'flat') {
+                base = pFx.intensityFormula.value;
+              } else if (pFx.intensityFormula.mode === 'expr') {
+                base = evaluateExpressionFloat(pFx.intensityFormula.expression, {
+                  ...ctx,
+                  element: el,
+                  holder: ch,
+                });
+              }
+            }
+            return Math.max(0, base) * Math.max(1, el.charges);
+          };
+
+          let total = 0;
+          for (const el of [...ch.buffs, ...ch.barriers, ...ch.items]) {
+            for (const pFx of el.periodicEffects) {
+              total += evalPeriodicDmg(el, pFx);
+            }
+          }
+          for (const fld of ctx.state.activeFields) {
+            const fldOwner = ctx.state.characters[fld.casterId];
+            for (const pFx of fld.periodicEffects) {
+              if (pFx.type !== 'Damage') continue;
+              const t = pFx.target;
+              let applies = false;
+              if (t === 'Aim' || t === 'All') {
+                applies = true;
+              } else if (t === 'AllHeroes') {
+                applies = ch.kind === 'Hero';
+              } else if (t === 'AllMinions') {
+                applies = ch.kind === 'Minion';
+              } else if (fldOwner) {
+                const sameTeam = ch.team === fldOwner.team;
+                if (t === 'AllAllies') applies = sameTeam;
+                else if (t === 'AllFoes') applies = !sameTeam;
+                else if (t === 'AllAlliedHeroes') applies = sameTeam && ch.kind === 'Hero';
+                else if (t === 'AllEnemyHeroes') applies = !sameTeam && ch.kind === 'Hero';
+                else if (t === 'AllAlliedMinions') applies = sameTeam && ch.kind === 'Minion';
+                else if (t === 'AllEnemyMinions') applies = !sameTeam && ch.kind === 'Minion';
+              }
+              if (applies) total += evalPeriodicDmg(fld, pFx);
+            }
+          }
+          return safeNum(total);
         }
         case 'buffstacks': {
           const ch = resolveCharacterArg(args[0], ctx);
@@ -648,6 +738,7 @@ export const FORMULA_TOKEN_GROUPS: Array<{
       { label: 'target.missingHp', insert: 'target.missingHp', hint: 'Trigger target (MaxHP - HP)' },
       { label: 'holder.hp', insert: 'holder.hp', hint: 'Element holder Current HP' },
       { label: 'holder.missingHp', insert: 'holder.missingHp', hint: 'Element holder (MaxHP - HP)' },
+      { label: 'caster.skillStreak', insert: 'caster.skillStreak', hint: 'Consecutive times the caster used the current skill' },
     ],
   },
   {
@@ -684,6 +775,9 @@ export const FORMULA_TOKEN_GROUPS: Array<{
       { label: 'if(c,a,b)', insert: 'if( > , , )', hint: 'Conditional branch: if(cond, trueVal, falseVal)' },
       { label: 'buffStacks(...)', insert: "buffStacks(target, '')", hint: 'Stacks of a specific buff on caster/target/holder' },
       { label: 'barrierTotal(...)', insert: 'barrierTotal(target)', hint: 'Total barrier points on character' },
+      { label: 'periodicDamage(...)', insert: 'periodicDamage(target)', hint: 'Total periodic damage per turn active on target (optional 2nd arg: force name)' },
+      { label: 'effectiveSequence(...)', insert: 'effectiveSequence(10)', hint: 'Sequence count after active cast-sequence modifiers (e.g. Obsessed/Grumpy)' },
+      { label: 'stat(...)', insert: "stat(caster, 'damageMitigatedTotal')", hint: 'Read a battle statistic from a combatant' },
     ],
   },
 ];

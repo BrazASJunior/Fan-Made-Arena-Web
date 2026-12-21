@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BarChart3,
   Clock,
   Crosshair,
   FastForward,
@@ -39,6 +40,7 @@ import type {
 import { isSfxMuted, playSfx, setSfxMuted } from '../../utils/sound';
 import { resolveAssetUrl } from '../../utils/assets';
 import { DetailsModal } from '../common/DetailsModal';
+import { BattleStatsModal } from './BattleStatsModal';
 import type { MatchLaunchConfig } from '../lobby/HeroSelectScreen';
 
 interface BattleScreenProps {
@@ -170,6 +172,7 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
   // Modals / logs
   const [inspectRef, setInspectRef] = useState<{ hero?: ReturnType<typeof db.heroes.find>; ref?: EntityRef } | null>(null);
   const [showLog, setShowLog] = useState(true);
+  const [showStats, setShowStats] = useState(false);
 
   const isAnimating = cursor < stepQueue.length;
   const activeStep: BattleStep | undefined = isAnimating
@@ -187,6 +190,7 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
       allyIds: battleState.livingIds.filter((id) => battleState.characters[id]?.team === 'allies'),
       enemyIds: battleState.livingIds.filter((id) => battleState.characters[id]?.team === 'enemies'),
       activeFields: battleState.activeFields,
+      stats: battleState.stats ?? {},
     };
   }, [activeStep, battleState]);
 
@@ -880,6 +884,16 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
 
           <button
             type="button"
+            onClick={() => setShowStats(true)}
+            className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 hover:bg-slate-700"
+            title="Inspect Battle Statistics"
+          >
+            <BarChart3 className="h-3.5 w-3.5 text-amber-300" />
+            Stats
+          </button>
+
+          <button
+            type="button"
             onClick={() => setShowLog((s) => !s)}
             className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 hover:bg-slate-700"
           >
@@ -1082,7 +1096,17 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
             <p className="mt-2 text-sm text-slate-300">
               Battle finished on Turn {displayedSnapshot.turn}.
             </p>
-            <div className="mt-6 flex justify-center gap-3">
+            <div className="mt-4 flex justify-center">
+              <button
+                type="button"
+                onClick={() => setShowStats(true)}
+                className="flex items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-950/35 px-4 py-2 text-xs font-bold text-cyan-200 hover:bg-cyan-900/40"
+              >
+                <BarChart3 className="h-4 w-4" />
+                View Battle Statistics
+              </button>
+            </div>
+            <div className="mt-4 flex justify-center gap-3">
               {config.adventureMeta && onAdventureResult ? (
                 <button
                   onClick={() => {
@@ -1126,6 +1150,15 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
             </div>
           </div>
         </div>
+      )}
+
+      {showStats && (
+        <BattleStatsModal
+          stats={displayedSnapshot.stats ?? battleState.stats ?? {}}
+          myTeam={myCanonicalTeam}
+          turn={displayedSnapshot.turn}
+          onClose={() => setShowStats(false)}
+        />
       )}
 
       {inspectRef && (

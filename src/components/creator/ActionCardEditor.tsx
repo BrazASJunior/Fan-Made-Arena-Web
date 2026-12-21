@@ -379,6 +379,30 @@ export function ActionCardEditor({
         <div>
           <div className="mb-1">
             <FieldLabel
+              label="Sequence Count"
+              tooltip="Runs this action N sequential times at castTime, 2×castTime, …, N×castTime (total cast time = N × castTime). Affected by sequence modifiers like Obsessed / Grumpy / Stubborn."
+            />
+          </div>
+          <input
+            type="number"
+            min={1}
+            max={50}
+            value={action.sequenceCount ?? 1}
+            onChange={(e) => {
+              const n = Math.max(1, Math.min(50, Math.floor(Number(e.target.value) || 1)));
+              onChange({ ...action, sequenceCount: n === 1 ? undefined : n });
+            }}
+            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+          />
+          {(action.sequenceCount ?? 1) > 1 && (
+            <p className="mt-1 text-[10px] text-amber-300">
+              Total cast: {(action.sequenceCount ?? 1) * (action.castTime ?? 500)} ({action.sequenceCount}×{action.castTime ?? 500})
+            </p>
+          )}
+        </div>
+        <div>
+          <div className="mb-1">
+            <FieldLabel
               label="Decision Choice"
               tooltip="If the Skill has multiple Decisions, bind this Action to a specific choice or choose Always Runs."
             />

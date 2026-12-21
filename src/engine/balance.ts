@@ -630,12 +630,17 @@ export function evaluateActionBalance(
   const nodes: BalanceNode[] = [];
   let total = 0;
 
+  const seqCount = Math.max(1, Math.floor(action.sequenceCount ?? 1));
+
   if (includePriority) {
     const ct = resolveActionCastTime(action);
-    const prioPts = scorePriority(ct, cfg);
-    breakdown.push({ label: `Casting Time (${ct})`, points: prioPts });
+    const totalCt = ct * seqCount;
+    const prioPts = scorePriority(totalCt, cfg);
+    const ctLabel =
+      seqCount > 1 ? `Casting Time (${seqCount}×${ct} = ${totalCt})` : `Casting Time (${ct})`;
+    breakdown.push({ label: ctLabel, points: prioPts });
     nodes.push({
-      label: `Casting Time (${ct})`,
+      label: ctLabel,
       points: prioPts,
       layer: 'nested',
     });
@@ -650,9 +655,9 @@ export function evaluateActionBalance(
   // AND effects (all execute independently)
   for (const fx of andEffects) {
     const res = evaluateEffectBalance(fx, db, undefined, visited, { inElement: false });
-    const mult = actionScope;
+    const mult = actionScope * seqCount;
     const scaled = roundScore(res.score * mult);
-    const label = `${fx.type} (${fx.intensity}${fx.chance < 100 ? `, ${fx.chance}%` : ''})`;
+    const label = `${fx.type} (${fx.intensity}${fx.chance < 100 ? `, ${fx.chance}%` : ''}${seqCount > 1 ? ` ×${seqCount}` : ''})`;
     breakdown.push({ label, points: scaled });
     nodes.push({
       label,
@@ -669,11 +674,11 @@ export function evaluateActionBalance(
     let poolSum = 0;
     for (const fx of orEffects) {
       const res = evaluateEffectBalance(fx, db, poolTotalWeight || 1, visited, { inElement: false });
-      const scaled = roundScore(res.score * actionScope);
+      const scaled = roundScore(res.score * actionScope * seqCount);
       const pct = poolTotalWeight > 0 ? Math.round((fx.chance / poolTotalWeight) * 100) : 0;
       poolSum += scaled;
       branchNodes.push({
-        label: `${fx.type} (${fx.intensity}, ${pct}% pool share)`,
+        label: `${fx.type} (${fx.intensity}, ${pct}% pool share${seqCount > 1 ? ` ×${seqCount}` : ''})`,
         points: scaled,
         layer: 'raw',
       });
@@ -732,11 +737,53 @@ export function evaluateElementBalance(
         ? `Modifier × Permanent (${factor.toFixed(1)})`
         : `Modifier × ${element.duration}t (${factor.toFixed(2)})`;
     }
+    if (element.decaying && element.stackable && !element.permanent && (fx.classification === 'Periodic' || fx.classification === 'Modifier')) {
+      factor *= 1.35;
+      factorDesc += ' · Decaying ×1.35';
+    }
     const pts = roundScore(rawRes.score * factor);
     const label = `${fx.classification} ${fx.type}`;
     breakdown.push({ label, points: pts });
     nodes.push({ label, points: pts, layer: 'nested', detail: factorDesc });
     total += pts;
+  }
+
+  if (element.statScalings && element.statScalings.length > 0) {
+    for (const s of element.statScalings) {
+      const expr = s.multiplierExpr.toLowerCase();
+      const isHpRatio = expr.includes('hp') && expr.includes('maxhp');
+      const pts = isHpRatio ? -12 : 0;
+      if (pts !== 0) {
+        const label = `Dynamic Scaling (${s.force} ${s.statType})`;
+        breakdown.push({ label, points: pts });
+        nodes.push({ label, points: pts, layer: 'nested', detail: s.multiplierExpr });
+        total += pts;
+      }
+    }
+  }
+
+  if (element.castModifiers) {
+    const cm = element.castModifiers;
+    if (cm.sequenceCountMultiplierPct !== undefined && cm.sequenceCountMultiplierPct !== 100) {
+      const pts = roundScore((cm.sequenceCountMultiplierPct - 100) * 0.3);
+      const label = `Sequence Count (${cm.sequenceCountMultiplierPct}%)`;
+      breakdown.push({ label, points: pts });
+      nodes.push({ label, points: pts, layer: 'nested' });
+      total += pts;
+    }
+    if (cm.castTimeMultiplierPct !== undefined && cm.castTimeMultiplierPct !== 100) {
+      const pts = roundScore((100 - cm.castTimeMultiplierPct) * 0.35);
+      const label = `Cast Time (${cm.castTimeMultiplierPct}%)`;
+      breakdown.push({ label, points: pts });
+      nodes.push({ label, points: pts, layer: 'nested' });
+      total += pts;
+    }
+    if (cm.randomizeTargetPerAction) {
+      const pts = -10;
+      breakdown.push({ label: 'Randomized Targets', points: pts });
+      nodes.push({ label: 'Randomized Targets', points: pts, layer: 'nested' });
+      total += pts;
+    }
   }
 
   const trigFactor = element.permanent

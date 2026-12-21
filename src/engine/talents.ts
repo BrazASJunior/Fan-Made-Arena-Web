@@ -43,6 +43,7 @@ const DUMMY_RANK_STATE: BattleState = {
   livingIds: [],
   deadIds: [],
   activeFields: [],
+  stats: {},
   log: [],
 };
 

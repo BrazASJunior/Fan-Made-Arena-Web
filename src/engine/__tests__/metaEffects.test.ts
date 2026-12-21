@@ -180,12 +180,24 @@ describe('Modern Meta Effects (Expression Engine + Clone/Mutate + Dynamic Bindin
       traitId: 'trait_empty',
       qSkillId: 'skill_test_strike20',
     };
+    const waitSkill: SkillDef = {
+      id: 'skill_test_reflect_wait',
+      name: 'Brace',
+      title: '',
+      text: '',
+      icon: './assets/images/Empty.png',
+      links: [],
+      decisionBounds: 0,
+      actions: [],
+    };
+    db.skills.push(waitSkill);
     const defender: HeroDef = {
       ...db.heroes[0],
       id: 'hero_def',
       name: 'Defender',
       traitId: 'trait_reflect_start',
       qSkillId: 'skill_test_strike20',
+      wSkillId: 'skill_test_reflect_wait',
     };
     db.heroes.push(attacker, defender);
 

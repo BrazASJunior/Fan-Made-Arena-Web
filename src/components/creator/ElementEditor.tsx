@@ -1,12 +1,18 @@
 import { useState } from 'react';
-import { Package, Plus, Save } from 'lucide-react';
+import { Package, Plus, Save, Trash2 } from 'lucide-react';
 import { evaluateElementBalance } from '../../engine/balance';
 import { getPresetsFromDb } from '../../engine/presets';
 import { TALENT_RARITY_META } from '../../engine/talents';
+import { ALL_FORCES } from '../../engine/taxonomy';
 import {
   TALENT_RARITY_LADDER,
+  type ElementCastModifiers,
   type ElementDef,
+  type ElementExpireOn,
+  type ElementPolarity,
+  type ElementStatScaling,
   type EntityCollection,
+  type Force,
   type GameDatabase,
   type ItemConfig,
   type ItemSlotType,
@@ -154,6 +160,20 @@ export function ElementEditor({
           </label>
 
           <label
+            title="Decaying elements lose 1 stack and reset duration when their turn counter hits 0 instead of expiring all stacks at once."
+            className={`flex items-center gap-2 text-xs ${element.permanent ? 'text-slate-500' : 'text-slate-200'}`}
+          >
+            <input
+              type="checkbox"
+              disabled={element.permanent}
+              checked={Boolean(element.decaying) && !element.permanent}
+              onChange={(e) => onChange({ ...element, decaying: e.target.checked || undefined })}
+              className="rounded border-slate-600 bg-slate-950 text-amber-500 disabled:opacity-40"
+            />
+            <span>Decaying (drops 1 stack on expiry)</span>
+          </label>
+
+          <label
             title="Unique elements can only exist once across the entire battlefield; applying a new one fades the previous instance."
             className="flex items-center gap-2 text-xs text-slate-200"
           >
@@ -177,6 +197,53 @@ export function ElementEditor({
             />
             <span>Sealed (cannot be dispelled / stolen / transferred)</span>
           </label>
+          <label
+            title="Independent elements allow multiple separate instances of the same element to coexist with individual timers (e.g. multiple Surf waves)."
+            className="flex items-center gap-2 text-xs text-slate-200"
+          >
+            <input
+              type="checkbox"
+              checked={Boolean(element.independent)}
+              onChange={(e) => onChange({ ...element, independent: e.target.checked || undefined })}
+              className="rounded border-slate-600 bg-slate-950 text-cyan-400"
+            />
+            <span>Independent (coexisting instances)</span>
+          </label>
+        </div>
+
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-400">Polarity (Buff / Debuff)</label>
+            <select
+              value={element.polarity ?? ''}
+              onChange={(e) =>
+                onChange({ ...element, polarity: (e.target.value || undefined) as ElementPolarity | undefined })
+              }
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
+            >
+              <option value="">Auto-detect from effects</option>
+              <option value="buff">Buff (positive)</option>
+              <option value="debuff">Debuff (negative — targetable by debuff cleanses)</option>
+              <option value="neutral">Neutral</option>
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-400">Lifecycle Expiry</label>
+            <select
+              value={element.expireOn ?? 'none'}
+              onChange={(e) =>
+                onChange({
+                  ...element,
+                  expireOn: (e.target.value === 'none' ? undefined : e.target.value) as ElementExpireOn | undefined,
+                })
+              }
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
+            >
+              <option value="none">Normal Turn Duration</option>
+              <option value="nextActionResolve">Next Action Resolves (Stance / Guard)</option>
+              <option value="castEnd">Current Cast Ends (Temporary Sequence Buff)</option>
+            </select>
+          </div>
         </div>
 
         <div className="mt-3">
@@ -191,6 +258,189 @@ export function ElementEditor({
             placeholder="e.g. vine_whip (applying fades any active instance sharing this group)"
             className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-xs text-white"
           />
+        </div>
+
+        {/* Cast-Sequence Modifiers */}
+        <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 className="text-xs font-bold uppercase tracking-wider text-cyan-300">
+                Cast-Sequence Modifiers (optional)
+              </h4>
+              <p className="text-[11px] text-slate-400">
+                Alter how this holder casts action sequences (e.g. Stubborn, Obsessed, Grumpy).
+              </p>
+            </div>
+            {element.castModifiers ? (
+              <button
+                type="button"
+                onClick={() => onChange({ ...element, castModifiers: undefined })}
+                className="flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[11px] text-rose-300 hover:bg-rose-500/20"
+              >
+                <Trash2 className="h-3 w-3" />
+                Remove
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() =>
+                  onChange({
+                    ...element,
+                    castModifiers: {
+                      castTimeMultiplierPct: 100,
+                      sequenceCountMultiplierPct: 100,
+                      randomizeTargetPerAction: false,
+                      applyToSequencesOnly: true,
+                    },
+                  })
+                }
+                className="flex items-center gap-1 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-semibold text-cyan-300 hover:bg-cyan-500/20"
+              >
+                <Plus className="h-3 w-3" />
+                Enable
+              </button>
+            )}
+          </div>
+
+          {element.castModifiers && (() => {
+            const cm: ElementCastModifiers = element.castModifiers;
+            const patchCm = (patch: Partial<ElementCastModifiers>) =>
+              onChange({ ...element, castModifiers: { ...cm, ...patch } });
+            return (
+              <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div>
+                  <label className="mb-1 block text-[11px] text-slate-400">Cast Time %</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={500}
+                    value={cm.castTimeMultiplierPct ?? 100}
+                    onChange={(e) => patchCm({ castTimeMultiplierPct: Math.max(0, Number(e.target.value) || 0) })}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-slate-400">Sequence Count %</label>
+                  <input
+                    type="number"
+                    min={10}
+                    max={500}
+                    value={cm.sequenceCountMultiplierPct ?? 100}
+                    onChange={(e) => patchCm({ sequenceCountMultiplierPct: Math.max(10, Number(e.target.value) || 100) })}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                  />
+                </div>
+                <label className="flex items-center gap-2 pt-4 text-xs text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(cm.randomizeTargetPerAction)}
+                    onChange={(e) => patchCm({ randomizeTargetPerAction: e.target.checked })}
+                    className="rounded border-slate-600 bg-slate-950 text-cyan-400"
+                  />
+                  <span>Randomize target per action</span>
+                </label>
+                <label className="flex items-center gap-2 pt-4 text-xs text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={cm.applyToSequencesOnly !== false}
+                    onChange={(e) => patchCm({ applyToSequencesOnly: e.target.checked })}
+                    className="rounded border-slate-600 bg-slate-950 text-cyan-400"
+                  />
+                  <span>Sequences only (&gt;1)</span>
+                </label>
+              </div>
+            );
+          })()}
+        </div>
+
+        {/* Dynamic Force Stat Scalings */}
+        <div className="mt-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 className="text-xs font-bold uppercase tracking-wider text-orange-300">
+                Dynamic Force Stat Scalings ({(element.statScalings ?? []).length})
+              </h4>
+              <p className="text-[11px] text-slate-400">
+                Live multiplier applied whenever a Force stat is evaluated (e.g. Fire Power × holder.hp / holder.maxHp).
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const next: ElementStatScaling = {
+                  id: `scale_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+                  statType: 'Power',
+                  force: 'Fire',
+                  multiplierExpr: 'holder.hp / holder.maxHp',
+                };
+                onChange({ ...element, statScalings: [...(element.statScalings ?? []), next] });
+              }}
+              className="flex items-center gap-1 rounded-lg border border-orange-500/30 bg-orange-500/10 px-2.5 py-1 text-[11px] font-semibold text-orange-300 hover:bg-orange-500/20"
+            >
+              <Plus className="h-3 w-3" />
+              Add Stat Scaling
+            </button>
+          </div>
+
+          {(element.statScalings ?? []).length > 0 && (
+            <div className="mt-3 space-y-2">
+              {(element.statScalings ?? []).map((sc, idx) => {
+                const updateSc = (patch: Partial<ElementStatScaling>) => {
+                  const copy = [...(element.statScalings ?? [])];
+                  copy[idx] = { ...sc, ...patch };
+                  onChange({ ...element, statScalings: copy });
+                };
+                return (
+                  <div
+                    key={sc.id || idx}
+                    className="grid items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/70 p-2 sm:grid-cols-[120px_130px_1fr_auto]"
+                  >
+                    <select
+                      value={sc.statType}
+                      onChange={(e) => updateSc({ statType: e.target.value as ElementStatScaling['statType'] })}
+                      className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-white"
+                    >
+                      <option value="Power">Power</option>
+                      <option value="Bonus">Potential</option>
+                      <option value="Resistance">Resistance</option>
+                      <option value="Vulnerability">Vulnerability</option>
+                    </select>
+                    <select
+                      value={sc.force}
+                      onChange={(e) => updateSc({ force: e.target.value as Force })}
+                      className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-white"
+                    >
+                      {ALL_FORCES.map((f) => (
+                        <option key={f} value={f}>
+                          {f}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      value={sc.multiplierExpr}
+                      onChange={(e) => updateSc({ multiplierExpr: e.target.value })}
+                      placeholder="e.g. holder.hp / holder.maxHp"
+                      className="rounded border border-slate-700 bg-slate-950 px-2.5 py-1 font-mono text-xs text-orange-200"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onChange({
+                          ...element,
+                          statScalings: (element.statScalings ?? []).filter((_, i) => i !== idx),
+                        })
+                      }
+                      className="rounded p-1 text-rose-300 hover:bg-rose-500/15"
+                      title="Remove scaling"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         <div className="mt-4">

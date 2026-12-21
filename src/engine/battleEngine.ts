@@ -6,6 +6,7 @@ import type {
   BattleSnapshot,
   BattleState,
   BattleStep,
+  CharacterBattleStats,
   Denial,
   DynamicEffectBindings,
   DynamicElementSelector,
@@ -13,6 +14,8 @@ import type {
   ElementCategory,
   ElementChanger,
   ElementDef,
+  ElementExpireOn,
+  ElementPolarity,
   Force,
   GameDatabase,
   HeroDef,
@@ -35,7 +38,7 @@ import type {
 import { generateAiOrderForCharacter } from './ai';
 import { clampDecisionForSkill, resolveActionIcon, resolveRuntimeDecisionChoices } from './decisions';
 import { getMinionInnateBuffIds } from './entityLinks';
-import { evaluateExpression } from './formulaExpr';
+import { evaluateExpression, evaluateExpressionFloat } from './formulaExpr';
 import { getHeroMaxItemSlots, pruneHeroEquipment } from './items';
 import { createRng, type SeededRng } from './rng';
 import {
@@ -95,6 +98,82 @@ function cloneState(state: BattleState): BattleState {
   return structuredClone(state);
 }
 
+function createEmptyCharStats(ch: BattleCharacter): CharacterBattleStats {
+  return {
+    instanceId: ch.instanceId,
+    defId: ch.defId,
+    name: ch.name,
+    icon: ch.icon,
+    kind: ch.kind,
+    team: ch.team,
+    damageProjected: 0,
+    damageDealt: 0,
+    barrierDamageDealt: 0,
+    overkillDamage: 0,
+    damageTaken: 0,
+    damageMitigatedTotal: 0,
+    damageMitigatedByDefense: 0,
+    damageMitigatedByBarrier: 0,
+    damageMitigatedByProtection: 0,
+    damageMitigatedByEffects: 0,
+    healingProjected: 0,
+    healingEffective: 0,
+    overhealing: 0,
+    healingReceived: 0,
+    lifeDrained: 0,
+    lifeDrainedFrom: 0,
+    barrierBuilt: 0,
+    barrierAbsorbed: 0,
+    barrierBroken: 0,
+    denialsApplied: 0,
+    denialsTaken: 0,
+    actionsDenied: 0,
+    protectionsGranted: 0,
+    actionsBlockedByProtection: 0,
+    castsInterrupted: 0,
+    actionsProjected: 0,
+    actionsResolved: 0,
+    actionsFailed: 0,
+    critsLanded: 0,
+    overCritsLanded: 0,
+    timesCrit: 0,
+    buffsApplied: 0,
+    buffsDispelled: 0,
+    fieldsEstablished: 0,
+    minionsSpawned: 0,
+    statusChangesDone: 0,
+    statusChangesTaken: 0,
+    forceModsDone: 0,
+    kills: 0,
+    deaths: 0,
+  };
+}
+
+function ensureCharStats(state: BattleState, ch?: BattleCharacter): CharacterBattleStats | undefined {
+  if (!ch) return undefined;
+  if (!state.stats) state.stats = {};
+  let rec = state.stats[ch.instanceId];
+  if (!rec) {
+    rec = createEmptyCharStats(ch);
+    state.stats[ch.instanceId] = rec;
+  }
+  return rec;
+}
+
+function inferElementPolarity(el: ElementDef | ActiveElementInstance): ElementPolarity {
+  if (el.polarity) return el.polarity;
+  const fxs = 'periodicEffects' in el ? [...el.periodicEffects, ...el.appliedModifiers.map((m) => m.effect)] : el.effects;
+  const isDebuff = fxs.some((fx) => {
+    const op = fx.operation ?? 'Add';
+    if (fx.type === 'Damage' && fx.classification === 'Periodic') return true;
+    if (fx.type === 'Denial' && (op === 'Add' || op === 'Replace')) return true;
+    if (fx.type === 'Vulnerability' && op === 'Add') return true;
+    if ((fx.type === 'Power' || fx.type === 'Bonus' || fx.type === 'Resistance') && op === 'Remove') return true;
+    return false;
+  });
+  return isDebuff ? 'debuff' : 'buff';
+}
+
 function takeSnapshot(state: BattleState): BattleSnapshot {
   const chars = structuredClone(state.characters);
   const allyIds: string[] = [];
@@ -114,6 +193,7 @@ function takeSnapshot(state: BattleState): BattleSnapshot {
     allyIds,
     enemyIds,
     activeFields: structuredClone(state.activeFields),
+    stats: structuredClone(state.stats ?? {}),
   };
 }
 
@@ -305,18 +385,35 @@ function resolveDynamicElementDefId(
   }
 
   const rawList = getElementList(state, holder, category);
-  const list = excludeSealed ? rawList.filter((e) => !e.sealed) : rawList;
+  const isDebuffSelector =
+    selector === 'RandomDebuffOnTarget' ||
+    selector === 'NewestDebuffOnTarget' ||
+    selector === 'OldestDebuffOnTarget' ||
+    selector === 'RandomDebuffOnCaster' ||
+    selector === 'NewestDebuffOnCaster' ||
+    selector === 'OldestDebuffOnCaster';
+  const list = rawList.filter((e) => {
+    if (excludeSealed && e.sealed) return false;
+    if (isDebuffSelector && inferElementPolarity(e) !== 'debuff') return false;
+    return true;
+  });
   if (list.length === 0) return undefined;
 
   switch (selector) {
     case 'RandomOnTarget':
     case 'RandomOnCaster':
+    case 'RandomDebuffOnTarget':
+    case 'RandomDebuffOnCaster':
       return list[rng.rangeInt(0, list.length - 1)].defId;
     case 'NewestOnTarget':
     case 'NewestOnCaster':
+    case 'NewestDebuffOnTarget':
+    case 'NewestDebuffOnCaster':
       return list[list.length - 1].defId;
     case 'OldestOnTarget':
     case 'OldestOnCaster':
+    case 'OldestDebuffOnTarget':
+    case 'OldestDebuffOnCaster':
       return list[0].defId;
     case 'StrongestOnTarget':
     case 'StrongestOnCaster':
@@ -363,6 +460,102 @@ export function getActionCastTime(
   if (p >= 100) return 500;
   if (p >= 50) return 1000;
   return Math.max(0, Math.round(2500 - p * 5));
+}
+
+export function getBaseActionSequenceCount(
+  actionDef: ActionDefinition,
+  state?: BattleState,
+  caster?: BattleCharacter,
+  aim?: BattleCharacter,
+  decision: number = 0
+): number {
+  if (actionDef.sequenceCountFormula && state && caster) {
+    return Math.max(
+      1,
+      Math.floor(
+        evaluateFormula(state, actionDef.sequenceCountFormula, undefined, 0, caster, aim ?? caster, {
+          holderOverride: caster,
+          decision,
+        })
+      )
+    );
+  }
+  return Math.max(1, Math.floor(actionDef.sequenceCount ?? 1));
+}
+
+function getEffectiveCastParams(
+  actionDef: ActionDefinition,
+  state: BattleState,
+  caster: BattleCharacter,
+  aim?: BattleCharacter,
+  decision: number = 0
+): { sequenceCount: number; castTime: number; randomizeTargetPerAction: boolean } {
+  const baseSeq = getBaseActionSequenceCount(actionDef, state, caster, aim, decision);
+  const baseCt = getActionCastTime(actionDef, state, caster, aim, decision);
+  const isSequence = baseSeq > 1;
+
+  let seq = baseSeq;
+  let ct = baseCt;
+  let randomizeTargetPerAction = false;
+
+  const sources = [...caster.buffs, ...caster.barriers, ...caster.items, ...state.activeFields];
+  for (const el of sources) {
+    const cm = el.castModifiers;
+    if (!cm) continue;
+    const seqOnly = cm.applyToSequencesOnly !== false;
+    if (seqOnly && !isSequence) continue;
+
+    if (cm.sequenceCountMultiplierPct !== undefined) {
+      seq = Math.max(1, Math.floor((seq * cm.sequenceCountMultiplierPct) / 100));
+    }
+    if (cm.castTimeMultiplierPct !== undefined) {
+      ct = Math.max(0, Math.floor((ct * cm.castTimeMultiplierPct) / 100));
+    }
+    if (cm.randomizeTargetPerAction) {
+      randomizeTargetPerAction = true;
+    }
+  }
+
+  return { sequenceCount: seq, castTime: ct, randomizeTargetPerAction };
+}
+
+function shouldRandomizeTargetForAction(
+  actionDef: ActionDefinition,
+  state: BattleState,
+  caster: BattleCharacter
+): boolean {
+  const baseSeq = getBaseActionSequenceCount(actionDef);
+  const isSequence = baseSeq > 1;
+  const sources = [...caster.buffs, ...caster.barriers, ...caster.items, ...state.activeFields];
+  for (const el of sources) {
+    const cm = el.castModifiers;
+    if (!cm || !cm.randomizeTargetPerAction) continue;
+    const seqOnly = cm.applyToSequencesOnly !== false;
+    if (!seqOnly || isSequence) return true;
+  }
+  return false;
+}
+
+function resolveRandomizedAimForAction(
+  state: BattleState,
+  rng: SeededRng,
+  actionDef: ActionDefinition,
+  caster: BattleCharacter,
+  originalAim: BattleCharacter
+): BattleCharacter {
+  if (actionDef.target !== 'Aim') return originalAim;
+  let pool: BattleCharacter[];
+  if (originalAim.team !== caster.team) {
+    pool = resolveTargets(state, rng, 'AllFoes', caster, caster, originalAim);
+  } else if (originalAim.instanceId !== caster.instanceId) {
+    pool = resolveTargets(state, rng, 'AllAllies', caster, caster, originalAim);
+  } else {
+    return originalAim;
+  }
+  if (pool.length === 0) return originalAim;
+  const sortedIds = syncSortIds(state, pool.map((p) => p.instanceId));
+  const pickedId = sortedIds[rng.rangeInt(0, sortedIds.length - 1)];
+  return state.characters[pickedId] ?? originalAim;
 }
 
 function buildActionQueueItems(
@@ -504,6 +697,11 @@ function buildActionQueueItems(
         }
       }
 
+      const isSelfTargeted =
+        actionDef.target === 'Self' ||
+        actionDef.target === 'Caster' ||
+        (actionDef.target === 'Aim' && fxTargetId === fxCaster.instanceId);
+
       results.push({
         instanceId: actInstId,
         name: actionDef.name,
@@ -519,6 +717,7 @@ function buildActionQueueItems(
         act,
         decision,
         denied: false,
+        isSelfTargeted,
         ignoredProtections: [],
         effects: queuedEffects,
         triggerChain: meta?.triggerChain,
@@ -639,6 +838,7 @@ interface TriggerContext {
   overheal?: number;
   isFadingReversal?: boolean;
   triggerChain?: string[];
+  expiringElementInstanceId?: string;
 }
 
 function evaluateStandaloneCondition(
@@ -1039,6 +1239,7 @@ function fireTriggers(tc: TurnContext, ctx: TriggerContext) {
     [];
 
   for (const el of elements) {
+    if (ctx.event === 'Expiring' && el.instanceId !== ctx.expiringElementInstanceId) continue;
     for (const rule of el.triggers) {
       if (rule.event !== ctx.event) continue;
       if (ctx.isFadingReversal && !rule.includeFadingReversals) continue;
@@ -1065,7 +1266,7 @@ function fireTriggers(tc: TurnContext, ctx: TriggerContext) {
 
       const scope = rule.listenerScope ?? 'Holder';
       let matchedOwnerId: string | undefined;
-      if (ctx.event !== 'ActionGenerating' && el.holderId !== 'FIELD') {
+      if (ctx.event !== 'ActionGenerating' && ctx.event !== 'Expiring' && el.holderId !== 'FIELD') {
         const subjectId = passive ? ctx.targetId : ctx.casterId;
         const candidateIds: string[] = [];
         if (scope === 'Holder' || scope === 'HolderAndMaster') candidateIds.push(el.holderId);
@@ -1805,7 +2006,22 @@ function applyWorldStatusOp(
   if (state.world.speed < 10) state.world.speed = 10;
 }
 
-function fadeElement(tc: TurnContext, el: ActiveElementInstance, priority: number) {
+function fadeElement(
+  tc: TurnContext,
+  el: ActiveElementInstance,
+  priority: number,
+  opts?: { expiredNaturally?: boolean }
+) {
+  if (opts?.expiredNaturally && el.triggers.some((t) => t.event === 'Expiring')) {
+    fireTriggers(tc, {
+      event: 'Expiring',
+      casterId: el.casterId,
+      targetId: el.holderId === 'FIELD' ? el.casterId : el.holderId,
+      intensity: el.charges,
+      expiringElementInstanceId: el.instanceId,
+    });
+  }
+
   tc.state.lastModifiedElement = {
     defId: el.defId,
     category: el.category,
@@ -1852,6 +2068,164 @@ function fadeElement(tc: TurnContext, el: ActiveElementInstance, priority: numbe
   recordStep(tc, 'fade', priority - 1, el.icon, `${el.name} faded from ${el.holderId === 'FIELD' ? 'the battlefield' : tc.state.characters[el.holderId]?.name ?? 'target'}.`, {
     casterId: el.holderId !== 'FIELD' ? el.holderId : undefined,
   });
+}
+
+function fadeElementsByLifecycle(
+  tc: TurnContext,
+  ch: BattleCharacter,
+  mode: Exclude<ElementExpireOn, 'none'>,
+  priority: number,
+  currentActionId?: string
+) {
+  const candidates = [...ch.buffs, ...ch.barriers, ...ch.items].filter((el) => {
+    if (el.expireOn !== mode) return false;
+    if (mode === 'nextActionResolve' && currentActionId && el.createdByActionId === currentActionId) {
+      return false;
+    }
+    return true;
+  });
+  for (const el of candidates) {
+    fadeElement(tc, el, priority);
+  }
+}
+
+function recordDamageMitigation(
+  tc: TurnContext,
+  target: BattleCharacter,
+  casterId: string,
+  amount: number,
+  source: 'defense' | 'barrier' | 'protection' | 'effects',
+  triggeringEffect?: QueuedEffect,
+  triggeringAction?: QueuedAction
+) {
+  const prevented = Math.max(0, Math.round(amount));
+  if (prevented <= 0 || !target.alive) return;
+  const tStats = ensureCharStats(tc.state, target);
+  if (tStats) {
+    tStats.damageMitigatedTotal += prevented;
+    if (source === 'defense') tStats.damageMitigatedByDefense += prevented;
+    else if (source === 'barrier') tStats.damageMitigatedByBarrier += prevented;
+    else if (source === 'protection') tStats.damageMitigatedByProtection += prevented;
+    else tStats.damageMitigatedByEffects += prevented;
+  }
+  fireTriggers(tc, {
+    event: 'MitigatingDamage',
+    triggeringEffect,
+    triggeringAction,
+    casterId,
+    targetId: target.instanceId,
+    intensity: prevented,
+  });
+}
+
+function updateHeroSkillStreak(ch: BattleCharacter, skillId: string) {
+  if (ch.lastSkillId === skillId) {
+    ch.skillStreak = (ch.skillStreak ?? 0) + 1;
+  } else {
+    ch.lastSkillId = skillId;
+    ch.skillStreak = 1;
+  }
+}
+
+function decayElementStack(tc: TurnContext, el: ActiveElementInstance, priority: number) {
+  let exists = false;
+  if (el.category === 'Field') {
+    exists = tc.state.activeFields.some((f) => f.instanceId === el.instanceId);
+  } else {
+    const holder = tc.state.characters[el.holderId];
+    if (holder) {
+      exists = getElementList(tc.state, holder, el.category).some((item) => item.instanceId === el.instanceId);
+    }
+  }
+  if (!exists || el.charges <= 1) return;
+
+  const prevCharges = el.charges;
+  el.charges -= 1;
+  el.duration = Math.max(1, el.baseDuration || 1);
+
+  tc.state.lastModifiedElement = {
+    defId: el.defId,
+    category: el.category,
+    name: el.name,
+    charges: el.charges,
+    instanceId: el.instanceId,
+  };
+
+  // Group applied modifiers by (effect.id, targetId) and reverse 1 stack's worth
+  const groups = new Map<
+    string,
+    {
+      effect: EffectDefinition;
+      targetId: string;
+      totalApplied: number;
+      entries: Array<{ index: number; appliedIntensity: number }>;
+    }
+  >();
+
+  for (let i = 0; i < el.appliedModifiers.length; i++) {
+    const mod = el.appliedModifiers[i];
+    const key = `${mod.effect.id}::${mod.targetId}`;
+    let grp = groups.get(key);
+    if (!grp) {
+      grp = { effect: mod.effect, targetId: mod.targetId, totalApplied: 0, entries: [] };
+      groups.set(key, grp);
+    }
+    grp.totalApplied += mod.appliedIntensity;
+    grp.entries.push({ index: i, appliedIntensity: mod.appliedIntensity });
+  }
+
+  const removeIndices = new Set<number>();
+  for (const grp of groups.values()) {
+    if (grp.totalApplied <= 0) continue;
+    const toReverse = Math.min(grp.totalApplied, Math.max(1, Math.round(grp.totalApplied / prevCharges)));
+    let remaining = toReverse;
+    // Deduct from newest entries first so remaining entries sum to the exact un-reversed amount
+    for (let j = grp.entries.length - 1; j >= 0 && remaining > 0; j--) {
+      const entry = grp.entries[j];
+      const mod = el.appliedModifiers[entry.index];
+      const take = Math.min(mod.appliedIntensity, remaining);
+      mod.appliedIntensity -= take;
+      remaining -= take;
+      if (mod.appliedIntensity <= 0) {
+        removeIndices.add(entry.index);
+      }
+    }
+
+    const t = tc.state.characters[grp.targetId];
+    if (t && t.alive) {
+      tc.eventQueue.push({
+        instanceId: nextId(tc.state, 'fx'),
+        sourceName: `${el.name} (decaying)`,
+        sourceIcon: el.icon,
+        sourceDefId: el.defId,
+        effect: {
+          ...grp.effect,
+          operation: grp.effect.operation === 'Remove' ? 'Add' : 'Remove',
+        },
+        casterId: el.casterId,
+        targetId: grp.targetId,
+        priority,
+        intensity: toReverse,
+        failed: false,
+        isFadingReversal: true,
+      });
+    }
+  }
+
+  if (removeIndices.size > 0) {
+    el.appliedModifiers = el.appliedModifiers.filter((_, idx) => !removeIndices.has(idx));
+  }
+
+  const holderName =
+    el.holderId === 'FIELD' ? 'the battlefield' : tc.state.characters[el.holderId]?.name ?? 'target';
+  recordStep(
+    tc,
+    'fade',
+    priority - 1,
+    el.icon,
+    `${el.name} decayed by 1 stack on ${holderName} (${el.charges} left).`,
+    { casterId: el.holderId !== 'FIELD' ? el.holderId : undefined }
+  );
 }
 
 function enqueueDeathIfLethal(tc: TurnContext, target: BattleCharacter, casterId: string, sourceName: string, sourceIcon: string, priority: number) {
@@ -1938,7 +2312,7 @@ function addElementToTarget(
   charges: number,
   extraDuration: number,
   priority: number,
-  extraMeta?: { equipped?: boolean }
+  extraMeta?: { equipped?: boolean; createdByActionId?: string }
 ): ActiveElementInstance {
   const list = getElementList(tc.state, target, def.category);
 
@@ -1969,13 +2343,15 @@ function addElementToTarget(
     }
   }
 
-  const existing = list.find((e) => e.defId === def.id);
+  const existing = def.independent ? undefined : list.find((e) => e.defId === def.id);
   const newDuration = extraDuration > 0 ? def.duration + extraDuration : def.duration;
 
   if (existing) {
     const added = def.stackable ? charges : 0;
     if (def.stackable) existing.charges += charges;
     if (newDuration > existing.duration) existing.duration = newDuration;
+    if (newDuration > (existing.baseDuration ?? 0)) existing.baseDuration = newDuration;
+    if (extraMeta?.createdByActionId) existing.createdByActionId = extraMeta.createdByActionId;
     tc.state.lastModifiedElement = {
       defId: existing.defId,
       category: existing.category,
@@ -2000,11 +2376,19 @@ function addElementToTarget(
     icon: def.icon,
     charges,
     duration: newDuration,
+    baseDuration: newDuration,
     stackable: def.stackable,
+    decaying: Boolean(def.decaying),
+    independent: Boolean(def.independent),
+    polarity: def.polarity ?? inferElementPolarity(def),
+    expireOn: def.expireOn ?? 'none',
+    createdByActionId: extraMeta?.createdByActionId,
     permanent: def.permanent,
     unique: def.unique,
     sealed: Boolean(def.sealed),
     uniqueGroup: def.uniqueGroup,
+    castModifiers: def.castModifiers ? { ...def.castModifiers } : undefined,
+    statScalings: def.statScalings ? def.statScalings.map((s) => ({ ...s })) : undefined,
     casterId: caster.instanceId,
     holderId: def.category === 'Field' ? 'FIELD' : target.instanceId,
     priority,
@@ -2071,6 +2455,7 @@ function createCharacterFromMinion(
     minionAction: structuredClone(def.action),
   };
   applyInitialBaseForces(ch, def.baseForces);
+  ensureCharStats(state, ch);
   return ch;
 }
 
@@ -2104,6 +2489,10 @@ function resolveNextAction(tc: TurnContext) {
   const effectiveCaster = tc.state.characters[act.casterId] ?? caster;
   const isWorldAction2 = act.targetId === WORLD_TARGET_ID;
 
+  // Record action projection stat
+  const casterStats = ensureCharStats(tc.state, caster);
+  if (casterStats) casterStats.actionsProjected += 1;
+
   // Check caster Denials
   if (!act.denied) {
     const isAllyTarget = isWorldAction2 ? true : effectiveCaster.team === (target?.team ?? effectiveCaster.team);
@@ -2125,12 +2514,12 @@ function resolveNextAction(tc: TurnContext) {
     }
   }
 
-  // Check target alive & target Protections
+  // Check target alive & target Protections (explicitly self-targeted actions skip own Protections)
   if (!act.denied && !isWorldAction2) {
     if (!target || !target.alive) {
       act.denied = true;
       act.failReason = 'Death';
-    } else {
+    } else if (!(effectiveCaster.instanceId === target.instanceId && (act.isSelfTargeted ?? false))) {
       const ignoreAll = act.ignoredProtections.includes('All');
       const isIgnored = (p: Protection) => ignoreAll || act.ignoredProtections.includes(p);
       const isAllyCaster = effectiveCaster.team === target.team;
@@ -2155,6 +2544,32 @@ function resolveNextAction(tc: TurnContext) {
   }
 
   if (act.denied) {
+    if (casterStats) casterStats.actionsFailed += 1;
+    if (act.failReason && ALL_DENIALS.includes(act.failReason as Denial)) {
+      if (casterStats) casterStats.actionsDenied += 1;
+    } else if (act.failReason && ALL_PROTECTIONS.includes(act.failReason as Protection) && target) {
+      const tStats = ensureCharStats(tc.state, target);
+      if (tStats) tStats.actionsBlockedByProtection += 1;
+      let prevented = 0;
+      for (const child of act.effects) {
+        if (child.effect.type === 'Damage') {
+          const tempChild = { ...child };
+          evaluateEffectDefinitionFormula(tc.state, tempChild);
+          prevented += computeScaledForceAmount(
+            tc.state,
+            tempChild.intensity,
+            effectiveCaster,
+            target,
+            tempChild.effect.force,
+            tempChild.effect.secondaryForce,
+            { ignoreTargetDefense: true }
+          );
+        }
+      }
+      if (prevented > 0) {
+        recordDamageMitigation(tc, target, effectiveCaster.instanceId, prevented, 'protection', undefined, act);
+      }
+    }
     tc.eventQueue.push({
       instanceId: nextId(tc.state, 'fx'),
       sourceName: act.name,
@@ -2190,6 +2605,7 @@ function resolveNextAction(tc: TurnContext) {
       triggerChain: act.triggerChain,
     });
   } else {
+    if (casterStats) casterStats.actionsResolved += 1;
     tc.eventQueue.push({
       instanceId: nextId(tc.state, 'fx'),
       sourceName: act.name,
@@ -2239,13 +2655,66 @@ function resolveNextAction(tc: TurnContext) {
   }
 }
 
+export function getEffectiveForceStat(
+  state: BattleState,
+  ch: BattleCharacter,
+  statType: 'Power' | 'Bonus' | 'Resistance' | 'Vulnerability',
+  forceKey: StatForceKey
+): number {
+  let val =
+    statType === 'Power'
+      ? ch.power[forceKey] ?? 0
+      : statType === 'Bonus'
+      ? ch.bonus[forceKey] ?? 0
+      : statType === 'Resistance'
+      ? ch.resistance[forceKey] ?? 0
+      : ch.vulnerability[forceKey] ?? 0;
+
+  const sources = [...ch.buffs, ...ch.barriers, ...ch.items, ...state.activeFields];
+  for (const el of sources) {
+    if (!el.statScalings || el.statScalings.length === 0) continue;
+    for (const scaling of el.statScalings) {
+      if (scaling.statType !== statType) continue;
+      if (!expandForce(scaling.force).includes(forceKey)) continue;
+      const mult = evaluateExpressionFloat(scaling.multiplierExpr, {
+        state,
+        element: el,
+        triggerIntensity: 0,
+        holder: ch,
+        triggerCaster: state.characters[el.casterId] ?? ch,
+        triggerTarget: ch,
+      });
+      val = val * mult;
+    }
+  }
+  return val;
+}
+
 export function computeCriticalParams(
   caster: BattleCharacter,
-  target?: BattleCharacter
+  target?: BattleCharacter,
+  state?: BattleState
 ): { critChancePct: number; critBonusMultiplier: number } {
-  const critChancePct = (caster.bonus.Critical ?? 0) - (target?.resistance.Critical ?? 0);
-  const critScale = symmetricalMultiplier((caster.power.Critical ?? 0) + (target?.vulnerability.Critical ?? 0));
-  const critBonusMultiplier = 0.5 * critScale;
+  const casterCritPot = state
+    ? getEffectiveForceStat(state, caster, 'Bonus', 'Critical')
+    : caster.bonus.Critical ?? 0;
+  const targetCritRes = target
+    ? state
+      ? getEffectiveForceStat(state, target, 'Resistance', 'Critical')
+      : target.resistance.Critical ?? 0
+    : 0;
+  const casterCritPow = state
+    ? getEffectiveForceStat(state, caster, 'Power', 'Critical')
+    : caster.power.Critical ?? 0;
+  const targetCritVuln = target
+    ? state
+      ? getEffectiveForceStat(state, target, 'Vulnerability', 'Critical')
+      : target.vulnerability.Critical ?? 0
+    : 0;
+  const critChancePct = casterCritPot - targetCritRes;
+  const netCritPower = casterCritPow + targetCritVuln;
+  // Base crit bonus is +50%; +1 Crit Power = +1% crit bonus damage (+100 -> +150% bonus = 2.5x)
+  const critBonusMultiplier = netCritPower >= 0 ? 0.5 + netCritPower / 100 : 0.5 * (50 / (50 - netCritPower));
   return { critChancePct, critBonusMultiplier };
 }
 
@@ -2266,7 +2735,7 @@ function maybeApplyCrit(
   ) {
     return { amount: baseAmount, critTier: ev.critTier ?? 0 };
   }
-  const { critChancePct, critBonusMultiplier } = computeCriticalParams(caster, target);
+  const { critChancePct, critBonusMultiplier } = computeCriticalParams(caster, target, tc.state);
   if (critChancePct <= 0) {
     return { amount: baseAmount, critTier: 0 };
   }
@@ -2281,7 +2750,14 @@ function maybeApplyCrit(
   const critAmount = Math.max(baseAmount, Math.round(baseAmount * totalMult));
   ev.critTier = tier;
   ev.intensity = critAmount;
+  const cStats = ensureCharStats(tc.state, caster);
+  if (cStats) {
+    cStats.critsLanded += 1;
+    if (tier > 1) cStats.overCritsLanded += 1;
+  }
   if (target) {
+    const tStats = ensureCharStats(tc.state, target);
+    if (tStats) tStats.timesCrit += 1;
     fireTriggers(tc, {
       event: 'CriticalHitting',
       triggeringEffect: ev,
@@ -2332,6 +2808,9 @@ function maybeInterruptActiveCast(tc: TurnContext, target: BattleCharacter, reas
     const remTime = Math.max(0, target.activeCast.totalCastTime - target.activeCast.elapsed);
     target.activeCast = null;
     target.status.Momentum = 0;
+    const tStats = ensureCharStats(tc.state, target);
+    if (tStats) tStats.castsInterrupted += 1;
+    fadeElementsByLifecycle(tc, target, 'castEnd', priority);
     recordStep(
       tc,
       'cast_interrupt',
@@ -2350,11 +2829,13 @@ function maybeInterruptActiveCast(tc: TurnContext, target: BattleCharacter, reas
 }
 
 function computeScaledForceAmount(
+  state: BattleState,
   baseIntensity: number,
   caster: BattleCharacter,
   target: BattleCharacter,
   primary: Force = 'Slashing',
-  secondary?: Force
+  secondary?: Force,
+  opts?: { ignoreTargetDefense?: boolean }
 ): number {
   const forces: StatForceKey[] = [expandForce(primary)[0]];
   if (secondary) {
@@ -2367,10 +2848,12 @@ function computeScaledForceAmount(
   let vulnerability = 0;
 
   for (const f of forces) {
-    potential += caster.bonus[f] ?? 0;
-    resistance += target.resistance[f] ?? 0;
-    power += caster.power[f] ?? 0;
-    vulnerability += target.vulnerability[f] ?? 0;
+    potential += getEffectiveForceStat(state, caster, 'Bonus', f);
+    power += getEffectiveForceStat(state, caster, 'Power', f);
+    if (!opts?.ignoreTargetDefense) {
+      resistance += getEffectiveForceStat(state, target, 'Resistance', f);
+      vulnerability += getEffectiveForceStat(state, target, 'Vulnerability', f);
+    }
   }
 
   const netBase = Math.max(0, baseIntensity + 0.1 * (potential - resistance));
@@ -2401,6 +2884,9 @@ function resolveNextEffect(tc: TurnContext) {
 
   // Handle Failed Event
   if (ev.failed) {
+    if (ev.effect.type === 'Action' && ev.actionInstanceId) {
+      fadeElementsByLifecycle(tc, caster, 'nextActionResolve', ev.priority - 0.5, ev.actionInstanceId);
+    }
     const reason = ev.failReason ?? 'Failed';
     if (ALL_DENIALS.includes(reason as Denial)) {
       fireTriggers(tc, { event: 'CounteredByDenial', triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: ev.intensity });
@@ -2457,6 +2943,7 @@ function resolveNextEffect(tc: TurnContext) {
 
   switch (fx.type) {
     case 'Action': {
+      fadeElementsByLifecycle(tc, caster, 'nextActionResolve', ev.priority + 0.5, ev.actionInstanceId);
       fireTriggers(tc, { event: 'Acting', triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: 0 });
       fireTriggers(tc, { event: 'BeingTargeted', triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: 0 });
       const targetDesc = isWorldTarget ? 'World Turn Clock' : ev.casterId === ev.targetId ? 'self' : target.name;
@@ -2468,8 +2955,16 @@ function resolveNextEffect(tc: TurnContext) {
     }
 
     case 'Damage': {
-      const scaledDmg = computeScaledForceAmount(ev.intensity, caster, target, fx.force, fx.secondaryForce);
+      const unmitigatedDmg = computeScaledForceAmount(tc.state, ev.intensity, caster, target, fx.force, fx.secondaryForce, {
+        ignoreTargetDefense: true,
+      });
+      const scaledDmg = computeScaledForceAmount(tc.state, ev.intensity, caster, target, fx.force, fx.secondaryForce);
       const { amount: dmg } = maybeApplyCrit(tc, ev, caster, target, scaledDmg);
+      const cStatsDmg = ensureCharStats(tc.state, caster);
+      if (cStatsDmg) cStatsDmg.damageProjected += Math.max(unmitigatedDmg, dmg);
+      if (unmitigatedDmg > scaledDmg) {
+        recordDamageMitigation(tc, target, ev.casterId, unmitigatedDmg - scaledDmg, 'defense', ev);
+      }
       ev.intensity = dmg;
       if (dmg <= 0) {
         recordStep(tc, 'effect', ev.priority, ev.sourceIcon, `[${ev.sourceName}] dealt 0 damage to ${target.name}.`, {
@@ -2504,9 +2999,11 @@ function resolveNextEffect(tc: TurnContext) {
           { casterId: ev.casterId, targetId: ev.targetId }
         );
       } else {
+        const preTriggerDmg = ev.intensity;
         fireTriggers(tc, { event: 'DealingLifeDamage', triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: ev.intensity });
         fireTriggers(tc, { event: 'TakingLifeDamage', triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: ev.intensity });
         if (ev.failed) {
+          recordDamageMitigation(tc, target, ev.casterId, preTriggerDmg, 'effects', ev);
           recordStep(tc, 'effect', ev.priority, ev.sourceIcon, `[${ev.sourceName}] was canceled (${ev.failReason ?? 'Countered'}).`, {
             casterId: ev.casterId,
             targetId: ev.targetId,
@@ -2515,6 +3012,7 @@ function resolveNextEffect(tc: TurnContext) {
           break;
         }
         if (ev.effect.type !== 'Damage' && !ev.transformed) {
+          recordDamageMitigation(tc, target, ev.casterId, preTriggerDmg, 'effects', ev);
           tc.eventQueue.push({
             ...ev,
             instanceId: nextId(tc.state, 'fx'),
@@ -2525,10 +3023,25 @@ function resolveNextEffect(tc: TurnContext) {
         }
         const activeTarget = tc.state.characters[ev.targetId] ?? target;
         const finalDmg = Math.max(0, ev.intensity);
+        if (preTriggerDmg > finalDmg) {
+          recordDamageMitigation(tc, activeTarget, ev.casterId, preTriggerDmg - finalDmg, 'effects', ev);
+        }
+        const hpBefore = activeTarget.status.Current_Life;
         activeTarget.status.Current_Life -= finalDmg;
         if (activeTarget.status.Current_Life <= activeTarget.status.Minimum_Life) {
+          const overkill = Math.max(0, activeTarget.status.Minimum_Life - activeTarget.status.Current_Life);
           activeTarget.status.Current_Life = activeTarget.status.Minimum_Life;
+          if (cStatsDmg) {
+            cStatsDmg.damageDealt += Math.max(0, hpBefore - activeTarget.status.Minimum_Life);
+            cStatsDmg.overkillDamage += overkill;
+          }
+          const tStatsDmg = ensureCharStats(tc.state, activeTarget);
+          if (tStatsDmg) tStatsDmg.damageTaken += Math.max(0, hpBefore - activeTarget.status.Minimum_Life);
           enqueueDeathIfLethal(tc, activeTarget, ev.casterId, ev.sourceName, ev.sourceIcon, ev.priority);
+        } else {
+          if (cStatsDmg) cStatsDmg.damageDealt += finalDmg;
+          const tStatsDmg = ensureCharStats(tc.state, activeTarget);
+          if (tStatsDmg) tStatsDmg.damageTaken += finalDmg;
         }
         recordStep(
           tc,
@@ -2546,8 +3059,13 @@ function resolveNextEffect(tc: TurnContext) {
       maybeApplyCrit(tc, ev, caster, target, ev.intensity);
       if (target.barriers.length === 0) break;
       const barrier = target.barriers[target.barriers.length - 1];
+      const cStatsBar = ensureCharStats(tc.state, caster);
+      const tStatsBar = ensureCharStats(tc.state, target);
       if (barrier.charges > ev.intensity) {
         barrier.charges -= ev.intensity;
+        if (cStatsBar) cStatsBar.barrierDamageDealt += ev.intensity;
+        if (tStatsBar) tStatsBar.barrierAbsorbed += ev.intensity;
+        recordDamageMitigation(tc, target, ev.casterId, ev.intensity, 'barrier', ev);
         fireTriggers(tc, { event: 'DealingBarrierDamage', triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: ev.intensity });
         fireTriggers(tc, { event: 'TakingBarrierDamage', triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: ev.intensity });
         recordStep(tc, 'effect', ev.priority, barrier.icon, `${barrier.name} on ${target.name} absorbed ${ev.intensity} damage (${barrier.charges} left).${critTag(ev)}`, {
@@ -2557,6 +3075,12 @@ function resolveNextEffect(tc: TurnContext) {
       } else {
         const overflow = ev.intensity - barrier.charges;
         const absorbed = barrier.charges;
+        if (cStatsBar) cStatsBar.barrierDamageDealt += absorbed;
+        if (tStatsBar) {
+          tStatsBar.barrierAbsorbed += absorbed;
+          tStatsBar.barrierBroken += 1;
+        }
+        recordDamageMitigation(tc, target, ev.casterId, absorbed, 'barrier', ev);
         fadeElement(tc, barrier, ev.priority + 2);
         fireTriggers(tc, { event: 'BreakingBarrier', triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: absorbed });
         fireTriggers(tc, { event: 'TakingBarrierBreaking', triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: absorbed });
@@ -2580,11 +3104,18 @@ function resolveNextEffect(tc: TurnContext) {
           if (target.barriers.length > 0) {
             tc.eventQueue.push(overflowEv);
           } else {
+            const preOv = overflowEv.intensity;
             fireTriggers(tc, { event: 'DealingLifeDamage', triggeringEffect: overflowEv, casterId: ev.casterId, targetId: ev.targetId, intensity: overflow });
             fireTriggers(tc, { event: 'TakingLifeDamage', triggeringEffect: overflowEv, casterId: ev.casterId, targetId: ev.targetId, intensity: overflow });
-            target.status.Current_Life -= overflowEv.intensity;
+            if (preOv > overflowEv.intensity) {
+              recordDamageMitigation(tc, target, ev.casterId, preOv - Math.max(0, overflowEv.intensity), 'effects', overflowEv);
+            }
+            const ovDmg = Math.max(0, overflowEv.intensity);
+            target.status.Current_Life -= ovDmg;
+            if (cStatsBar) cStatsBar.damageDealt += ovDmg;
+            if (tStatsBar) tStatsBar.damageTaken += ovDmg;
             enqueueDeathIfLethal(tc, target, ev.casterId, ev.sourceName, ev.sourceIcon, ev.priority);
-            recordStep(tc, 'effect', ev.priority, ev.sourceIcon, `${barrier.name} shattered! ${overflowEv.intensity} overflow damage hit ${target.name}.${critTag(ev)}`, {
+            recordStep(tc, 'effect', ev.priority, ev.sourceIcon, `${barrier.name} shattered! ${ovDmg} overflow damage hit ${target.name}.${critTag(ev)}`, {
               casterId: ev.casterId,
               targetId: ev.targetId,
             });
@@ -2600,9 +3131,11 @@ function resolveNextEffect(tc: TurnContext) {
     }
 
     case 'Heal': {
-      const scaledHeal = computeScaledForceAmount(ev.intensity, caster, target, fx.force, fx.secondaryForce);
+      const scaledHeal = computeScaledForceAmount(tc.state, ev.intensity, caster, target, fx.force, fx.secondaryForce);
       const { amount: healAmt } = maybeApplyCrit(tc, ev, caster, target, scaledHeal);
       ev.intensity = healAmt;
+      const cStatsHeal = ensureCharStats(tc.state, caster);
+      if (cStatsHeal) cStatsHeal.healingProjected += Math.max(0, ev.intensity);
       const missingBefore = Math.max(0, target.status.Maximum_Life - target.status.Current_Life);
       const overheal = Math.max(0, ev.intensity - missingBefore);
       fireTriggers(tc, {
@@ -2637,6 +3170,12 @@ function resolveNextEffect(tc: TurnContext) {
       activeTarget.status.Current_Life = Math.min(activeTarget.status.Maximum_Life, activeTarget.status.Current_Life + finalHeal);
       const gained = activeTarget.status.Current_Life - before;
       const finalOverheal = Math.max(0, before + finalHeal - activeTarget.status.Maximum_Life);
+      if (cStatsHeal) {
+        cStatsHeal.healingEffective += gained;
+        cStatsHeal.overhealing += finalOverheal;
+      }
+      const tStatsHeal = ensureCharStats(tc.state, activeTarget);
+      if (tStatsHeal) tStatsHeal.healingReceived += gained;
       if (finalOverheal > 0) {
         fireTriggers(tc, {
           event: 'BeingOverhealed',
@@ -2686,6 +3225,8 @@ function resolveNextEffect(tc: TurnContext) {
       );
 
       if (!ev.isFadingReversal) {
+        const cStatsF = ensureCharStats(tc.state, caster);
+        if (cStatsF) cStatsF.forceModsDone += 1;
         const activeEvt: TriggerEvent =
           fx.type === 'Power'
             ? 'Powering'
@@ -2723,6 +3264,12 @@ function resolveNextEffect(tc: TurnContext) {
       fireTriggers(tc, { event: 'Denying', triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: ev.intensity });
       fireTriggers(tc, { event: 'BeingDenied', triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: ev.intensity });
       applyEnumCounterOp(target.denial, caster.denial, target.protection as unknown as Record<Denial, number>, d1, d2, op, ev.intensity);
+      if (!ev.isFadingReversal && (op === 'Add' || op === 'Replace')) {
+        const cStatsD = ensureCharStats(tc.state, caster);
+        const tStatsD = ensureCharStats(tc.state, target);
+        if (cStatsD) cStatsD.denialsApplied += 1;
+        if (tStatsD) tStatsD.denialsTaken += 1;
+      }
       recordStep(
         tc,
         'effect',
@@ -2744,6 +3291,10 @@ function resolveNextEffect(tc: TurnContext) {
       fireTriggers(tc, { event: 'Protecting', triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: ev.intensity });
       fireTriggers(tc, { event: 'BeingProtected', triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: ev.intensity });
       applyEnumCounterOp(target.protection, caster.protection, target.denial as unknown as Record<Protection, number>, p1, p2, op, ev.intensity);
+      if (!ev.isFadingReversal && (op === 'Add' || op === 'Replace')) {
+        const cStatsP = ensureCharStats(tc.state, caster);
+        if (cStatsP) cStatsP.protectionsGranted += 1;
+      }
       recordStep(
         tc,
         'effect',
@@ -2774,12 +3325,22 @@ function resolveNextEffect(tc: TurnContext) {
         );
       } else {
         if (fx.force && !ev.isFadingReversal) {
-          const scaledStatus = computeScaledForceAmount(ev.intensity, caster, target, fx.force, fx.secondaryForce);
+          const scaledStatus = computeScaledForceAmount(tc.state, ev.intensity, caster, target, fx.force, fx.secondaryForce);
           const { amount: statusAmt } = maybeApplyCrit(tc, ev, caster, target, scaledStatus);
           ev.intensity = statusAmt;
         }
         const res = applyStatusOp(target, caster, s1, s2, op, ev.intensity);
         const reportedIntensity = op === 'Steal' ? res.stolenAmt : ev.intensity;
+        if (!ev.isFadingReversal) {
+          const cStatsS = ensureCharStats(tc.state, caster);
+          const tStatsS = ensureCharStats(tc.state, target);
+          if (cStatsS) cStatsS.statusChangesDone += 1;
+          if (tStatsS) tStatsS.statusChangesTaken += 1;
+          if (op === 'Steal' && s1 === 'Current_Life' && res.stolenAmt > 0) {
+            if (cStatsS) cStatsS.lifeDrained += res.stolenAmt;
+            if (tStatsS) tStatsS.lifeDrainedFrom += res.stolenAmt;
+          }
+        }
 
         if (!ev.isFadingReversal) {
           fireTriggers(tc, {
@@ -2862,7 +3423,22 @@ function resolveNextEffect(tc: TurnContext) {
       }
 
       if (op === 'Add') {
-        addElementToTarget(tc, def, caster, target, Math.max(1, ev.intensity), fx.durationInTurns ?? 0, ev.priority);
+        if ((category === 'Buff' || category === 'Barrier') && fx.force && !ev.isFadingReversal) {
+          ev.intensity = Math.max(
+            1,
+            computeScaledForceAmount(tc.state, ev.intensity, caster, target, fx.force, fx.secondaryForce)
+          );
+        }
+        const addAmt = Math.max(1, ev.intensity);
+        addElementToTarget(tc, def, caster, target, addAmt, fx.durationInTurns ?? 0, ev.priority, {
+          createdByActionId: ev.actionInstanceId,
+        });
+        const cStatsEl = ensureCharStats(tc.state, caster);
+        if (cStatsEl) {
+          if (category === 'Buff') cStatsEl.buffsApplied += addAmt;
+          else if (category === 'Barrier') cStatsEl.barrierBuilt += addAmt;
+          else if (category === 'Field') cStatsEl.fieldsEstablished += 1;
+        }
         const evtMap: Record<ElementCategory, [TriggerEvent, TriggerEvent]> = {
           Buff: ['Applying', 'GettingApplied'],
           Barrier: ['Building', 'GettingBuilt'],
@@ -2885,7 +3461,11 @@ function resolveNextEffect(tc: TurnContext) {
         const list = getElementList(tc.state, target, category);
         const found = list.find((e) => e.defId === def.id);
         if (found) {
-          if (found.sealed) {
+          const allowSelfStaticRemove =
+            category !== 'Field' &&
+            caster.instanceId === target.instanceId &&
+            (!fx.elementSelector || fx.elementSelector === 'Static');
+          if (found.sealed && !allowSelfStaticRemove) {
             recordStep(tc, 'effect', ev.priority, found.icon, `${found.name} is Sealed and cannot be removed!`, {
               casterId: ev.casterId,
               targetId: ev.targetId,
@@ -2894,6 +3474,8 @@ function resolveNextEffect(tc: TurnContext) {
             break;
           }
           fadeElement(tc, found, ev.priority + 1);
+          const cStatsRem = ensureCharStats(tc.state, caster);
+          if (cStatsRem && category === 'Buff') cStatsRem.buffsDispelled += 1;
           const evtMap: Record<ElementCategory, [TriggerEvent, TriggerEvent]> = {
             Buff: ['Dispelling', 'GettingDispelled'],
             Barrier: ['Detaching', 'GettingDetached'],
@@ -3080,6 +3662,8 @@ function resolveNextEffect(tc: TurnContext) {
         }
 
         fireTriggers(tc, { event: 'Spawning', triggeringEffect: ev, casterId: ev.casterId, targetId: minion.instanceId, intensity: 1 });
+        const cStatsMin = ensureCharStats(tc.state, caster);
+        if (cStatsMin) cStatsMin.minionsSpawned += 1;
         recordStep(tc, 'effect', ev.priority, minion.icon, `${caster.name} spawned ${minion.name} (${minion.status.Current_Life}/${minion.status.Maximum_Life} HP).`, {
           casterId: ev.casterId,
           targetId: minion.instanceId,
@@ -3134,6 +3718,13 @@ function resolveNextEffect(tc: TurnContext) {
       // Fade all elements held by dead unit
       for (const el of [...target.buffs, ...target.barriers, ...target.items]) {
         fadeElement(tc, el, ev.priority + 1);
+      }
+
+      const tStatsDeath = ensureCharStats(tc.state, target);
+      if (tStatsDeath) tStatsDeath.deaths += 1;
+      if (ev.casterId !== ev.targetId) {
+        const cStatsKill = ensureCharStats(tc.state, caster);
+        if (cStatsKill) cStatsKill.kills += 1;
       }
 
       if (target.kind === 'Hero') {
@@ -3260,6 +3851,7 @@ function createHeroCharacter(
     },
   };
   applyInitialBaseForces(ch, def.baseForces);
+  ensureCharStats(state, ch);
   return ch;
 }
 
@@ -3297,6 +3889,7 @@ export function createBattleState(
     livingIds: [],
     deadIds: [],
     activeFields: [],
+    stats: {},
     log: [],
   };
 
@@ -3309,6 +3902,7 @@ export function createBattleState(
     const c = createHeroCharacter(state, def, 'allies');
     state.characters[c.instanceId] = c;
     state.livingIds.push(c.instanceId);
+    ensureCharStats(state, c);
     const rawItems = options?.allyItems?.[i] ?? def.equippedItemIds ?? def.defaultItemIds ?? [];
     spawnedSlots.push({ ch: c, def, rawItems });
   }
@@ -3320,6 +3914,7 @@ export function createBattleState(
     const c = createHeroCharacter(state, def, 'enemies');
     state.characters[c.instanceId] = c;
     state.livingIds.push(c.instanceId);
+    ensureCharStats(state, c);
     const rawItems = options?.enemyItems?.[i] ?? def.equippedItemIds ?? def.defaultItemIds ?? [];
     spawnedSlots.push({ ch: c, def, rawItems });
   }
@@ -3417,6 +4012,7 @@ function executeWorldTurnTick(tc: TurnContext) {
   let periodicIdx = 0;
   const elementsToCheck = getAllActiveElements(state);
   const fadingList: ActiveElementInstance[] = [];
+  const decayingList: ActiveElementInstance[] = [];
 
   for (const el of elementsToCheck) {
     for (const pFx of el.periodicEffects) {
@@ -3474,15 +4070,22 @@ function executeWorldTurnTick(tc: TurnContext) {
     if (!el.permanent && el.duration > 0) {
       el.duration -= 1;
       if (el.duration <= 0) {
-        fadingList.push(el);
+        if (el.decaying && el.charges > 1) {
+          decayingList.push(el);
+        } else {
+          fadingList.push(el);
+        }
       }
     }
   }
 
   drainQueues(tc);
 
+  for (const el of decayingList) {
+    decayElementStack(tc, el, 1);
+  }
   for (const el of fadingList) {
-    fadeElement(tc, el, 1);
+    fadeElement(tc, el, 1, { expiredNaturally: true });
   }
   drainQueues(tc);
 
@@ -3539,16 +4142,38 @@ function startHeroOrMinionCast(
   const aim = tc.state.characters[ch.aimId]?.alive ? tc.state.characters[ch.aimId] : ch;
 
   if (ch.kind === 'Minion' && ch.minionAction) {
-    const ct = getActionCastTime(ch.minionAction, tc.state, ch, aim, 0);
+    const { sequenceCount, castTime: ct, randomizeTargetPerAction } = getEffectiveCastParams(
+      ch.minionAction,
+      tc.state,
+      ch,
+      aim,
+      0
+    );
     if (ct <= 0) {
-      tc.orderedActions.push(
-        ...buildActionQueueItems(tc.state, tc.rng, ch.minionAction, ch, aim, 0, ch.name, ch.defId, undefined, {
-          atbPriorityOverride: 9500,
-        })
-      );
+      for (let k = 0; k < sequenceCount; k++) {
+        const effAim = randomizeTargetPerAction
+          ? resolveRandomizedAimForAction(tc.state, tc.rng, ch.minionAction, ch, aim)
+          : aim;
+        tc.orderedActions.push(
+          ...buildActionQueueItems(tc.state, tc.rng, ch.minionAction, ch, effAim, 0, ch.name, ch.defId, undefined, {
+            atbPriorityOverride: 9500 - k * 0.01,
+          })
+        );
+      }
       ch.status.Momentum = Math.max(0, ch.status.Momentum - ATB_THRESHOLD);
       drainQueues(tc);
     } else {
+      const mActions: Array<{ id: string; name: string; castTime: number; fired: boolean; actionDef: ActionDefinition }> = [];
+      for (let k = 0; k < sequenceCount; k++) {
+        mActions.push({
+          id: sequenceCount > 1 ? `${ch.minionAction.id}#${k + 1}` : ch.minionAction.id,
+          name: sequenceCount > 1 ? `${ch.minionAction.name || ch.name} (${k + 1}/${sequenceCount})` : ch.minionAction.name,
+          castTime: ct * (k + 1),
+          fired: false,
+          actionDef: structuredClone(ch.minionAction),
+        });
+      }
+      const totalCastTime = ct * sequenceCount;
       ch.activeCast = {
         skillId: ch.defId,
         skillName: ch.minionAction.name || ch.name,
@@ -3557,21 +4182,20 @@ function startHeroOrMinionCast(
         aimId: aim.instanceId,
         decision: 0,
         elapsed: 0,
-        totalCastTime: ct,
-        actions: [
-          {
-            id: ch.minionAction.id,
-            name: ch.minionAction.name,
-            castTime: ct,
-            fired: false,
-            actionDef: structuredClone(ch.minionAction),
-          },
-        ],
+        totalCastTime,
+        actions: mActions,
       };
-      recordStep(tc, 'cast_start', 50, ch.icon, `${ch.name} began casting [${ch.activeCast.skillName}] (${ct} cast).`, {
-        casterId: ch.instanceId,
-        targetId: aim.instanceId,
-      });
+      recordStep(
+        tc,
+        'cast_start',
+        50,
+        ch.icon,
+        `${ch.name} began casting [${ch.activeCast.skillName}] (${sequenceCount > 1 ? `${sequenceCount}×${ct} = ` : ''}${totalCastTime} cast).`,
+        {
+          casterId: ch.instanceId,
+          targetId: aim.instanceId,
+        }
+      );
     }
     return;
   }
@@ -3581,6 +4205,7 @@ function startHeroOrMinionCast(
     ch.status.Momentum = Math.max(0, ch.status.Momentum - ATB_THRESHOLD);
     return;
   }
+  updateHeroSkillStreak(ch, skill.id);
   const resolvedDec = resolveRuntimeDecisionChoices(tc.state, ch, aim, skill, tc.db);
   const decision = clampDecisionForSkill(ch.decision, resolvedDec);
   ch.decision = decision;
@@ -3592,29 +4217,46 @@ function startHeroOrMinionCast(
       (actDef.decisionBound > 0 ? actDef.decisionBound === decision : decision > -actDef.decisionBound)
   );
 
-  const immediateActs: ActionDefinition[] = [];
+  const immediateActs: Array<{ actionDef: ActionDefinition; randomize: boolean }> = [];
   const timedActs: Array<{ id: string; name: string; castTime: number; fired: boolean; actionDef: ActionDefinition }> = [];
 
   for (const actDef of matchingActs) {
-    const ct = getActionCastTime(actDef, tc.state, ch, aim, decision);
+    const { sequenceCount, castTime: ct, randomizeTargetPerAction } = getEffectiveCastParams(
+      actDef,
+      tc.state,
+      ch,
+      aim,
+      decision
+    );
     if (ct <= 0) {
-      immediateActs.push(actDef);
+      for (let k = 0; k < sequenceCount; k++) {
+        immediateActs.push({ actionDef: actDef, randomize: randomizeTargetPerAction });
+      }
     } else {
-      timedActs.push({
-        id: actDef.id,
-        name: actDef.name || skill.name,
-        castTime: ct,
-        fired: false,
-        actionDef: structuredClone(actDef),
-      });
+      for (let k = 0; k < sequenceCount; k++) {
+        timedActs.push({
+          id: sequenceCount > 1 ? `${actDef.id}#${k + 1}` : actDef.id,
+          name:
+            sequenceCount > 1
+              ? `${actDef.name || skill.name} (${k + 1}/${sequenceCount})`
+              : actDef.name || skill.name,
+          castTime: ct * (k + 1),
+          fired: false,
+          actionDef: structuredClone(actDef),
+        });
+      }
     }
   }
 
-  for (const actDef of immediateActs) {
+  for (let i = 0; i < immediateActs.length; i++) {
+    const item = immediateActs[i];
+    const effAim = item.randomize
+      ? resolveRandomizedAimForAction(tc.state, tc.rng, item.actionDef, ch, aim)
+      : aim;
     tc.orderedActions.push(
-      ...buildActionQueueItems(tc.state, tc.rng, actDef, ch, aim, decision, skill.name, skill.id, ch.act, {
-        atbPriorityOverride: 9500,
-        iconOverride: resolveActionIcon(actDef, skill),
+      ...buildActionQueueItems(tc.state, tc.rng, item.actionDef, ch, effAim, decision, skill.name, skill.id, ch.act, {
+        atbPriorityOverride: 9500 - i * 0.01,
+        iconOverride: resolveActionIcon(item.actionDef, skill),
       })
     );
   }
@@ -3683,17 +4325,20 @@ function advanceAtbLoop(
     if (readyCastActionChars.length > 0) {
       for (const caster of readyCastActionChars) {
         if (!caster.alive || !caster.activeCast) continue;
-        const aim = state.characters[caster.activeCast.aimId]?.alive ? state.characters[caster.activeCast.aimId] : caster;
+        const rawAim = state.characters[caster.activeCast.aimId] ?? caster;
         for (const stepAct of caster.activeCast.actions) {
           if (!stepAct.fired && caster.activeCast.elapsed >= stepAct.castTime - EPS) {
             stepAct.fired = true;
+            const effAim = shouldRandomizeTargetForAction(stepAct.actionDef, state, caster)
+              ? resolveRandomizedAimForAction(state, rng, stepAct.actionDef, caster, rawAim)
+              : rawAim;
             tc.orderedActions.push(
               ...buildActionQueueItems(
                 state,
                 rng,
                 stepAct.actionDef,
                 caster,
-                aim,
+                effAim,
                 caster.activeCast.decision,
                 caster.activeCast.skillName,
                 caster.activeCast.skillId,
@@ -3710,6 +4355,8 @@ function advanceAtbLoop(
         if (caster.alive && caster.activeCast && caster.activeCast.elapsed >= caster.activeCast.totalCastTime - EPS && caster.activeCast.actions.every((a) => a.fired)) {
           caster.activeCast = null;
           caster.status.Momentum = 0;
+          fadeElementsByLifecycle(tc, caster, 'castEnd', 1);
+          drainQueues(tc);
         }
       }
       state.winner = checkWinner(state);
@@ -3949,6 +4596,7 @@ export function submitTurn(
     if (ch.kind === 'Hero') {
       const skill = getHeroSkillForAct(ch, db);
       if (skill) {
+        updateHeroSkillStreak(ch, skill.id);
         const resolvedDec = resolveRuntimeDecisionChoices(state, ch, aim, skill, db);
         const decision = clampDecisionForSkill(ch.decision, resolvedDec);
         ch.decision = decision;
@@ -3960,37 +4608,65 @@ export function submitTurn(
               ? actDef.decisionBound === decision
               : decision > -actDef.decisionBound);
           if (matchesActDecision) {
-            const ct = getActionCastTime(actDef, state, ch, aim, decision);
-            const completionTime = (readyGap + ct) / spd;
-            const atbPrio = Math.floor(10000 - completionTime * 100 + rng.rangeFloat(0, 3));
-            tc.orderedActions.push(
-              ...buildActionQueueItems(state, rng, actDef, ch, aim, decision, skill.name, skill.id, ch.act, {
-                atbPriorityOverride: atbPrio,
-                iconOverride: resolveActionIcon(actDef, skill),
-              })
+            const { sequenceCount, castTime: ct, randomizeTargetPerAction } = getEffectiveCastParams(
+              actDef,
+              state,
+              ch,
+              aim,
+              decision
             );
+            for (let k = 0; k < sequenceCount; k++) {
+              const effAim = randomizeTargetPerAction
+                ? resolveRandomizedAimForAction(state, rng, actDef, ch, aim)
+                : aim;
+              const completionTime = (readyGap + ct * (k + 1)) / spd;
+              const atbPrio = Math.floor(10000 - completionTime * 100 + rng.rangeFloat(0, 3)) - k * 0.01;
+              tc.orderedActions.push(
+                ...buildActionQueueItems(state, rng, actDef, ch, effAim, decision, skill.name, skill.id, ch.act, {
+                  atbPriorityOverride: atbPrio,
+                  iconOverride: resolveActionIcon(actDef, skill),
+                })
+              );
+            }
           }
         }
       }
     } else if (ch.kind === 'Minion' && ch.minionAction) {
-      const ct = getActionCastTime(ch.minionAction, state, ch, aim, 0);
-      const completionTime = (readyGap + ct) / spd;
-      const atbPrio = Math.floor(10000 - completionTime * 100 + rng.rangeFloat(0, 3));
-      tc.orderedActions.push(
-        ...buildActionQueueItems(state, rng, ch.minionAction, ch, aim, 0, ch.name, ch.defId, undefined, {
-          atbPriorityOverride: atbPrio,
-        })
+      const { sequenceCount, castTime: ct, randomizeTargetPerAction } = getEffectiveCastParams(
+        ch.minionAction,
+        state,
+        ch,
+        aim,
+        0
       );
+      for (let k = 0; k < sequenceCount; k++) {
+        const effAim = randomizeTargetPerAction
+          ? resolveRandomizedAimForAction(state, rng, ch.minionAction, ch, aim)
+          : aim;
+        const completionTime = (readyGap + ct * (k + 1)) / spd;
+        const atbPrio = Math.floor(10000 - completionTime * 100 + rng.rangeFloat(0, 3)) - k * 0.01;
+        tc.orderedActions.push(
+          ...buildActionQueueItems(state, rng, ch.minionAction, ch, effAim, 0, ch.name, ch.defId, undefined, {
+            atbPriorityOverride: atbPrio,
+          })
+        );
+      }
     }
   }
 
   // 3. Resolve Actions & Triggered Events
+  drainQueues(tc);
+  for (const id of state.livingIds) {
+    const ch = state.characters[id];
+    if (ch && ch.alive) fadeElementsByLifecycle(tc, ch, 'castEnd', 1);
+  }
   drainQueues(tc);
 
   // 4. Periodic Checking & Duration Decrement
   let periodicIdx = 0;
   const elementsToCheck = getAllActiveElements(state);
   const fadingList: ActiveElementInstance[] = [];
+  const decayingList: ActiveElementInstance[] = [];
 
   for (const el of elementsToCheck) {
     for (const pFx of el.periodicEffects) {
@@ -4048,15 +4724,22 @@ export function submitTurn(
     if (!el.permanent && el.duration > 0) {
       el.duration -= 1;
       if (el.duration <= 0) {
-        fadingList.push(el);
+        if (el.decaying && el.charges > 1) {
+          decayingList.push(el);
+        } else {
+          fadingList.push(el);
+        }
       }
     }
   }
 
   drainQueues(tc);
 
+  for (const el of decayingList) {
+    decayElementStack(tc, el, 1);
+  }
   for (const el of fadingList) {
-    fadeElement(tc, el, 1);
+    fadeElement(tc, el, 1, { expiredNaturally: true });
   }
   drainQueues(tc);
 

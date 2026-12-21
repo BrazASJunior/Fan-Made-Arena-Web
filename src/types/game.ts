@@ -197,6 +197,12 @@ export type DynamicElementSelector =
   | 'StoredInCaster'
   | 'StoredInCasterByDecision'
   | 'StoredInTargetByDecision'
+  | 'RandomDebuffOnTarget'
+  | 'NewestDebuffOnTarget'
+  | 'OldestDebuffOnTarget'
+  | 'RandomDebuffOnCaster'
+  | 'NewestDebuffOnCaster'
+  | 'OldestDebuffOnCaster'
   | 'RandomOnDatabase';
 
 export type TriggerEvent =
@@ -268,6 +274,8 @@ export type TriggerEvent =
   | 'BeingVulnerabilited'
   | 'BeingBonused'
   | 'BeingCriticallyHit'
+  | 'MitigatingDamage'
+  | 'Expiring'
   | 'CastStarting'
   | 'CastInterrupted'
   | 'HeroDying'
@@ -509,6 +517,8 @@ export interface ActionDefinition {
   priorityFormula?: ValueFormula; // Legacy field retained for compatibility
   castTime?: number; // ATB Cast Bar duration (0 = instant, 250 = fast, 500 = normal, 1000 = heavy, 2000 = massive)
   castTimeFormula?: ValueFormula; // Optional dynamic formula for action castTime
+  sequenceCount?: number; // Default 1; >1 runs N sequential ATB cast ticks of castTime each
+  sequenceCountFormula?: ValueFormula; // Optional dynamic formula for action sequenceCount
   condition?: TriggerCondition; // Optional pre-condition gate before queuing this action
   actionClass: ActionClass;
   actionType: ActionType;
@@ -577,16 +587,40 @@ export interface EntityRef {
 
 export interface UniverseDef extends FMThingBase {}
 
+export interface ElementCastModifiers {
+  castTimeMultiplierPct?: number; // 100 = normal, 50 = halved, 200 = doubled
+  sequenceCountMultiplierPct?: number; // 100 = normal, 200 = doubled, 50 = halved (floor, min 1)
+  randomizeTargetPerAction?: boolean; // Re-roll a random suitable target for each action execution
+  applyToSequencesOnly?: boolean; // Default true: only affect actions whose base sequenceCount > 1
+}
+
+export interface ElementStatScaling {
+  id: string;
+  statType: 'Power' | 'Bonus' | 'Resistance' | 'Vulnerability';
+  force: Force;
+  multiplierExpr: string; // Evaluated as float (e.g. "holder.hp / holder.maxHp")
+}
+
+export type ElementPolarity = 'buff' | 'debuff' | 'neutral';
+
+export type ElementExpireOn = 'none' | 'nextActionResolve' | 'castEnd';
+
 export interface ElementDef extends FMThingBase {
   category: ElementCategory;
   duration: number;
   stackable: boolean;
+  decaying?: boolean; // When duration reaches 0 with stacks > 1, drops 1 stack and resets duration
+  independent?: boolean; // Allow multiple coexisting separate instances of the same element
+  polarity?: ElementPolarity; // Optional explicit polarity ('buff' | 'debuff' | 'neutral')
+  expireOn?: ElementExpireOn; // Optional lifecycle expiry trigger
   permanent: boolean;
   unique: boolean;
   sealed?: boolean; // Cannot be Dispelled, Detached, Broken, Destroyed, Stolen, or Given Away
   uniqueGroup?: string; // Shared exclusivity group (e.g. only 1 Vine Whip buff active at once)
   effects: EffectDefinition[];
   triggers: TriggerRule[];
+  castModifiers?: ElementCastModifiers;
+  statScalings?: ElementStatScaling[];
   itemConfig?: ItemConfig;
 }
 
@@ -839,11 +873,19 @@ export interface ActiveElementInstance {
   icon: string;
   charges: number;
   duration: number;
+  baseDuration?: number;
   stackable: boolean;
+  decaying?: boolean;
+  independent?: boolean;
+  polarity?: ElementPolarity;
+  expireOn?: ElementExpireOn;
+  createdByActionId?: string;
   permanent: boolean;
   unique: boolean;
   sealed?: boolean;
   uniqueGroup?: string;
+  castModifiers?: ElementCastModifiers;
+  statScalings?: ElementStatScaling[];
   casterId: string;
   holderId: string; // 'FIELD' for global fields
   priority: number;
@@ -875,6 +917,8 @@ export interface BattleCharacter {
   aimId: string;
   act: 'Q' | 'W' | 'E' | 'R';
   decision: number;
+  lastSkillId?: string;
+  skillStreak?: number;
 
   status: Record<StatusKey, number>;
   bonus: Record<StatForceKey, number>;
@@ -931,6 +975,8 @@ export interface PlayerOrder {
   aimId: string;
   act: 'Q' | 'W' | 'E' | 'R';
   decision: number;
+  lastSkillId?: string;
+  skillStreak?: number;
 }
 
 export interface TriggerContextSnapshot {
@@ -958,6 +1004,7 @@ export interface QueuedAction {
   decision?: number;
   denied: boolean;
   failReason?: string;
+  isSelfTargeted?: boolean;
   ignoredProtections: Array<Protection | 'All'>;
   effects: QueuedEffect[];
   triggerChain?: string[];
@@ -1020,6 +1067,55 @@ export interface BattleStep {
   snapshot: BattleSnapshot;
 }
 
+export interface CharacterBattleStats {
+  instanceId: string;
+  defId: string;
+  name: string;
+  icon: string;
+  kind: 'Hero' | 'Minion';
+  team: TeamSide;
+  damageProjected: number;
+  damageDealt: number;
+  barrierDamageDealt: number;
+  overkillDamage: number;
+  damageTaken: number;
+  damageMitigatedTotal: number;
+  damageMitigatedByDefense: number;
+  damageMitigatedByBarrier: number;
+  damageMitigatedByProtection: number;
+  damageMitigatedByEffects: number;
+  healingProjected: number;
+  healingEffective: number;
+  overhealing: number;
+  healingReceived: number;
+  lifeDrained: number;
+  lifeDrainedFrom: number;
+  barrierBuilt: number;
+  barrierAbsorbed: number;
+  barrierBroken: number;
+  denialsApplied: number;
+  denialsTaken: number;
+  actionsDenied: number;
+  protectionsGranted: number;
+  actionsBlockedByProtection: number;
+  castsInterrupted: number;
+  actionsProjected: number;
+  actionsResolved: number;
+  actionsFailed: number;
+  critsLanded: number;
+  overCritsLanded: number;
+  timesCrit: number;
+  buffsApplied: number;
+  buffsDispelled: number;
+  fieldsEstablished: number;
+  minionsSpawned: number;
+  statusChangesDone: number;
+  statusChangesTaken: number;
+  forceModsDone: number;
+  kills: number;
+  deaths: number;
+}
+
 export interface BattleSnapshot {
   turn: number;
   winner: TeamSide | 'draw' | null;
@@ -1029,6 +1125,7 @@ export interface BattleSnapshot {
   allyIds: string[];
   enemyIds: string[];
   activeFields: ActiveElementInstance[];
+  stats: Record<string, CharacterBattleStats>;
 }
 
 // ---------- Roguelike Adventure Mode Types ----------
@@ -1125,6 +1222,7 @@ export interface BattleState {
   livingIds: string[];
   deadIds: string[];
   activeFields: ActiveElementInstance[];
+  stats: Record<string, CharacterBattleStats>;
   log: BattleStep[];
   lastModifiedElement?: {
     defId: string;

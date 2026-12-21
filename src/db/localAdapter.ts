@@ -270,6 +270,72 @@ function migrateV3ToV4(db: GameDatabase): GameDatabase {
   };
 }
 
+function migrateV4ToV5(db: GameDatabase, seed: GameDatabase): GameDatabase {
+  const mergeMissing = <T extends { id: string }>(existing: T[], fromSeed: T[]): T[] => {
+    const seen = new Set(existing.map((x) => x.id));
+    const extras = fromSeed.filter((x) => !seen.has(x.id));
+    return extras.length > 0 ? [...existing, ...extras] : existing;
+  };
+
+  const universes = mergeMissing(db.universes, seed.universes).map((u) => {
+    if (u.id === 'univ_pokemon' && !u.links.some((l) => l.collection === 'heroes' && l.id === 'hero_charmander')) {
+      return {
+        ...u,
+        links: [...u.links, { collection: 'heroes' as const, id: 'hero_charmander' }],
+      };
+    }
+    return u;
+  });
+
+  return {
+    ...db,
+    version: 5,
+    universes,
+    heroes: mergeMissing(db.heroes, seed.heroes),
+    traits: mergeMissing(db.traits, seed.traits),
+    skills: mergeMissing(db.skills, seed.skills),
+    buffs: mergeMissing(db.buffs, seed.buffs),
+    barriers: mergeMissing(db.barriers, seed.barriers),
+    items: mergeMissing(db.items, seed.items),
+    fields: mergeMissing(db.fields, seed.fields),
+    minions: mergeMissing(db.minions, seed.minions),
+    talents: mergeMissing(db.talents ?? [], seed.talents ?? []),
+  };
+}
+
+function migrateV5ToV6(db: GameDatabase, seed: GameDatabase): GameDatabase {
+  const mergeMissing = <T extends { id: string }>(existing: T[], fromSeed: T[]): T[] => {
+    const seen = new Set(existing.map((x) => x.id));
+    const extras = fromSeed.filter((x) => !seen.has(x.id));
+    return extras.length > 0 ? [...existing, ...extras] : existing;
+  };
+
+  const universes = mergeMissing(db.universes, seed.universes).map((u) => {
+    if (u.id === 'univ_pokemon' && !u.links.some((l) => l.collection === 'heroes' && l.id === 'hero_squirtle')) {
+      return {
+        ...u,
+        links: [...u.links, { collection: 'heroes' as const, id: 'hero_squirtle' }],
+      };
+    }
+    return u;
+  });
+
+  return {
+    ...db,
+    version: 6,
+    universes,
+    heroes: mergeMissing(db.heroes, seed.heroes),
+    traits: mergeMissing(db.traits, seed.traits),
+    skills: mergeMissing(db.skills, seed.skills),
+    buffs: mergeMissing(db.buffs, seed.buffs),
+    barriers: mergeMissing(db.barriers, seed.barriers),
+    items: mergeMissing(db.items, seed.items),
+    fields: mergeMissing(db.fields, seed.fields),
+    minions: mergeMissing(db.minions, seed.minions),
+    talents: mergeMissing(db.talents ?? [], seed.talents ?? []),
+  };
+}
+
 export function migrateDatabaseToLatest(db: GameDatabase): GameDatabase {
   let current = db;
   const seed = createSeedDatabase();
@@ -310,6 +376,14 @@ export function migrateDatabaseToLatest(db: GameDatabase): GameDatabase {
     current = migrateV3ToV4(current);
   }
 
+  if ((current.version ?? 1) < 5) {
+    current = migrateV4ToV5(current, seed);
+  }
+
+  if ((current.version ?? 1) < 6) {
+    current = migrateV5ToV6(current, seed);
+  }
+
   return current;
 }
 
@@ -324,7 +398,7 @@ export function readLocalDatabase(): GameDatabase {
           talents: Array.isArray(parsed.talents) ? parsed.talents : createSeedDatabase().talents,
           balanceConfig: normalizeBalanceConfig(parsed.balanceConfig),
         });
-        if ((parsed.version ?? 1) < 3) {
+        if ((parsed.version ?? 1) < migrated.version) {
           writeLocalDatabase(migrated);
         }
         return migrated;

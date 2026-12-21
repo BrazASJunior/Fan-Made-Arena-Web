@@ -499,17 +499,17 @@ export function EffectBlockEditor({
           ))}
 
         {/* Force / Dual Force */}
-        {(category === 'basic' || category === 'force' || category === 'status') && (
+        {(category === 'basic' || category === 'force' || category === 'status' || effect.type === 'Buff' || effect.type === 'Barrier') && (
           <>
             <div>
               <div className="mb-1">
                 <FieldLabel
-                  label={category === 'status' ? 'Force Scaling (Optional)' : 'Primary Force'}
+                  label={category === 'status' || effect.type === 'Buff' || effect.type === 'Barrier' ? 'Force Scaling (Optional)' : 'Primary Force'}
                   tooltip="Damage/stat element (Slashing, Fire, Grass, Soul, etc.). Group Forces (Physical, Elemental, Natural, Mystical, Sensory, All) affect all forces in that group."
                 />
               </div>
               <select
-                value={category === 'status' ? (effect.force ?? '') : (effect.force ?? 'Slashing')}
+                value={category === 'status' || effect.type === 'Buff' || effect.type === 'Barrier' ? (effect.force ?? '') : (effect.force ?? 'Slashing')}
                 onChange={(e) =>
                   onChange({
                     ...effect,
