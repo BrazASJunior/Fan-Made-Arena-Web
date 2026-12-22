@@ -13,10 +13,14 @@ import {
   X,
 } from 'lucide-react';
 import { useDatabase } from '../../context/DatabaseContext';
-import { SUPABASE_SCHEMA_SQL } from '../../db/supabaseAdapter';
+import {
+  migrateDatabaseImagesToSupabase,
+  SUPABASE_SCHEMA_SQL,
+} from '../../db/supabaseAdapter';
 import type { DbConfig, DbMode } from '../../db/types';
 import type { HeroBundle } from '../../db/bundle';
 import type { GameDatabase } from '../../types/game';
+import { resolveAssetUrl } from '../../utils/assets';
 import { ModalDialog } from '../common/ModalDialog';
 
 interface DatabaseSettingsModalProps {
@@ -32,6 +36,7 @@ export function DatabaseSettingsModal({ onClose }: DatabaseSettingsModalProps) {
     updateConfig,
     pullFromRemote,
     pushToRemote,
+    replaceDatabaseAndPush,
     testRemoteConnection,
     setupGristTables,
     importJsonData,
@@ -42,6 +47,7 @@ export function DatabaseSettingsModal({ onClose }: DatabaseSettingsModalProps) {
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [copiedSql, setCopiedSql] = useState(false);
+  const [migrationStatus, setMigrationStatus] = useState('');
 
   const handleSaveAndTest = async () => {
     setBusy(true);
@@ -84,6 +90,41 @@ export function DatabaseSettingsModal({ onClose }: DatabaseSettingsModalProps) {
       setTestResult({ ok: false, message: err instanceof Error ? err.message : 'Invalid JSON file' });
     }
     e.target.value = '';
+  };
+
+  const handleMigrateImages = async () => {
+    setBusy(true);
+    setTestResult(null);
+    setMigrationStatus('Scanning database for local & base64 images...');
+    try {
+      updateConfig(draft);
+      const res = await migrateDatabaseImagesToSupabase(
+        draft.supabase,
+        db,
+        resolveAssetUrl,
+        ({ done, total, label }) => {
+          setMigrationStatus(
+            total === 0 ? 'No local images found to migrate.' : `Uploading ${done}/${total}: ${label}`
+          );
+        }
+      );
+      if (res.uploadedCount > 0) {
+        await replaceDatabaseAndPush(res.nextDb, draft);
+      }
+      const failNote = res.failed.length > 0 ? ` (${res.failed.length} failed — check bucket SQL)` : '';
+      setTestResult({
+        ok: res.failed.length === 0,
+        message: `Migrated ${res.uploadedCount} image${res.uploadedCount === 1 ? '' : 's'} to Supabase Storage (fma-assets) and updated database URLs.${failNote}`,
+      });
+    } catch (err) {
+      setTestResult({
+        ok: false,
+        message: err instanceof Error ? err.message : 'Image migration failed.',
+      });
+    } finally {
+      setMigrationStatus('');
+      setBusy(false);
+    }
   };
 
   const copySql = () => {
@@ -232,7 +273,7 @@ export function DatabaseSettingsModal({ onClose }: DatabaseSettingsModalProps) {
               </div>
               <div>
                 <div className="mb-1 flex items-center justify-between">
-                  <span className="text-[11px] text-slate-400">SQL Schema (run once in Supabase SQL Editor)</span>
+                  <span className="text-[11px] text-slate-400">SQL Schema (creates fma_entities table + fma-assets Storage bucket)</span>
                   <button
                     type="button"
                     onClick={copySql}
@@ -245,6 +286,20 @@ export function DatabaseSettingsModal({ onClose }: DatabaseSettingsModalProps) {
                 <pre className="max-h-32 overflow-y-auto rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-[10px] text-slate-300">
                   {SUPABASE_SCHEMA_SQL}
                 </pre>
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={busy || !draft.supabase.url.trim() || !draft.supabase.anonKey.trim()}
+                  onClick={handleMigrateImages}
+                  className="flex items-center gap-1.5 rounded-lg bg-indigo-500 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-400 disabled:opacity-50"
+                >
+                  <Cloud className="h-3.5 w-3.5" />
+                  Migrate Local / Base64 Images → Supabase Storage
+                </button>
+                {migrationStatus && (
+                  <span className="text-[11px] text-indigo-200">{migrationStatus}</span>
+                )}
               </div>
             </div>
           )}
@@ -283,7 +338,7 @@ export function DatabaseSettingsModal({ onClose }: DatabaseSettingsModalProps) {
                     setBusy(true);
                     updateConfig(draft);
                     try {
-                      await pushToRemote();
+                      await pushToRemote(draft);
                       setTestResult({ ok: true, message: 'Pushed local database to remote!' });
                     } catch (err) {
                       setTestResult({ ok: false, message: err instanceof Error ? err.message : 'Push failed' });

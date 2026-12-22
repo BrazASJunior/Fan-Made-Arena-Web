@@ -45,9 +45,11 @@ function inferLabelFromPath(path: string, fallbackLabel: string): string {
  */
 export function buildDynamicAssetGallery(
   db: GameDatabase,
-  localAssets: AssetGalleryGroups
+  localAssets: AssetGalleryGroups,
+  cloudAssets?: AssetGalleryGroups
 ): Array<{ title: string; items: GalleryAssetItem[] }> {
   const customMap = new Map<string, GalleryAssetItem>();
+  const cloudUrls = new Set<string>();
   const groups: Record<keyof AssetGalleryGroups, Map<string, GalleryAssetItem>> = {
     characters: new Map(),
     skills: new Map(),
@@ -63,6 +65,7 @@ export function buildDynamicAssetGallery(
     const trimmed = (rawPath ?? '').trim();
     if (!trimmed) return;
     const key = normalizeAssetKey(trimmed);
+    if (cloudUrls.has(key)) return;
     if (isCustomOrUploadedIcon(trimmed)) {
       if (!customMap.has(key)) {
         customMap.set(key, { label: fallbackLabel, path: trimmed });
@@ -76,7 +79,18 @@ export function buildDynamicAssetGallery(
     });
   };
 
-  // 1. Seed with auto-scanned local folder images
+  // 1. Seed with live Supabase Storage cloud assets (so they live under their proper folder)
+  if (cloudAssets) {
+    for (const k of ['characters', 'skills', 'elements', 'universes'] as const) {
+      for (const item of cloudAssets[k] ?? []) {
+        const key = normalizeAssetKey(item.path);
+        cloudUrls.add(key);
+        if (!groups[k].has(key)) groups[k].set(key, item);
+      }
+    }
+  }
+
+  // 2. Seed with auto-scanned local folder images
   for (const k of ['characters', 'skills', 'elements', 'universes'] as const) {
     for (const item of localAssets[k] ?? []) {
       const key = normalizeAssetKey(item.path);
@@ -84,7 +98,7 @@ export function buildDynamicAssetGallery(
     }
   }
 
-  // 2. Merge all icons actively used anywhere in the database
+  // 3. Merge all icons actively used anywhere in the database
   for (const h of db.heroes ?? []) {
     addItem('characters', h.icon, h.name);
   }

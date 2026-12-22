@@ -3,6 +3,7 @@ import { getTalentHeroIds, isTalentBoundToHero } from '../engine/talents';
 import type {
   ActionDefinition,
   EffectDefinition,
+  ElementCategory,
   ElementDef,
   EntityCollection,
   FMThingBase,
@@ -176,12 +177,38 @@ export function mergeBundleIntoDatabase(
       ? bundle.entities
       : (bundle as GameDatabase);
 
+  const expectedCategories: Partial<Record<EntityCollection, ElementCategory>> = {
+    buffs: 'Buff',
+    barriers: 'Barrier',
+    items: 'Item',
+    fields: 'Field',
+  };
+
   for (const col of ALL_COLLECTIONS) {
+    const expectedCat = expectedCategories[col];
+    if (!next[col]) (next[col] as unknown as FMThingBase[]) = [];
+    // Clean any pre-existing misfiled or duplicate entries in current DB
+    const deduped: FMThingBase[] = [];
+    const seen = new Set<string>();
+    for (const existing of next[col] as FMThingBase[]) {
+      if (expectedCat && 'category' in existing) {
+        const cat = (existing as { category?: ElementCategory }).category;
+        if (cat && cat !== expectedCat) continue;
+      }
+      if (seen.has(existing.id)) continue;
+      seen.add(existing.id);
+      deduped.push(existing);
+    }
+    (next[col] as FMThingBase[]) = deduped;
+
     const incoming = sourceEntities[col];
     if (!incoming) continue;
-    if (!next[col]) (next[col] as unknown as FMThingBase[]) = [];
     const list = next[col] as FMThingBase[];
     for (const item of incoming) {
+      if (expectedCat && 'category' in item) {
+        const cat = (item as { category?: ElementCategory }).category;
+        if (cat && cat !== expectedCat) continue;
+      }
       const idx = list.findIndex((existing) => existing.id === item.id);
       if (idx >= 0) {
         list[idx] = structuredClone(item);

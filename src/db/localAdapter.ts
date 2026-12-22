@@ -464,6 +464,34 @@ function migrateV7ToV8(db: GameDatabase, seed: GameDatabase): GameDatabase {
   };
 }
 
+function migrateV8ToV9(db: GameDatabase): GameDatabase {
+  const dedupe = <T extends { id: string }>(list: T[]): T[] => {
+    const seen = new Set<string>();
+    return list.filter((item) => {
+      if (seen.has(item.id)) return false;
+      seen.add(item.id);
+      return true;
+    });
+  };
+  const cleanElements = (list: ElementDef[], expected: ElementDef['category']): ElementDef[] =>
+    dedupe(list.filter((el) => !el.category || el.category === expected));
+
+  return {
+    ...db,
+    version: 9,
+    universes: dedupe(db.universes),
+    heroes: dedupe(db.heroes),
+    traits: dedupe(db.traits),
+    skills: dedupe(db.skills),
+    buffs: cleanElements(db.buffs, 'Buff'),
+    barriers: cleanElements(db.barriers, 'Barrier'),
+    items: cleanElements(db.items, 'Item'),
+    fields: cleanElements(db.fields, 'Field'),
+    minions: dedupe(db.minions),
+    talents: dedupe(db.talents ?? []),
+  };
+}
+
 export function migrateDatabaseToLatest(db: GameDatabase): GameDatabase {
   let current = db;
   const seed = createSeedDatabase();
@@ -518,6 +546,10 @@ export function migrateDatabaseToLatest(db: GameDatabase): GameDatabase {
 
   if ((current.version ?? 1) < 8) {
     current = migrateV7ToV8(current, seed);
+  }
+
+  if ((current.version ?? 1) < 9) {
+    current = migrateV8ToV9(current);
   }
 
   return current;

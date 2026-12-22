@@ -652,6 +652,18 @@ export function CreatorWorkshop({
       {iconPickerState && (
         <IconPickerModal
           currentIcon={iconPickerState.current}
+          defaultFolder={
+            activeCol === 'heroes'
+              ? 'characters'
+              : activeCol === 'skills' ||
+                activeCol === 'traits' ||
+                activeCol === 'talents'
+              ? 'skills'
+              : activeCol === 'universes'
+              ? 'universes'
+              : 'elements'
+          }
+          defaultNameHint={draft?.name ?? ''}
           onSelect={(path) => iconPickerState.apply(path)}
           onClose={() => setIconPickerState(null)}
         />

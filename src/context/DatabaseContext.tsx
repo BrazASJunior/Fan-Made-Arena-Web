@@ -18,7 +18,8 @@ interface DatabaseContextValue {
   updateBalanceConfig: (next: BalanceConfig) => Promise<void>;
   resetBalanceConfig: () => Promise<void>;
   pullFromRemote: () => Promise<void>;
-  pushToRemote: () => Promise<void>;
+  pushToRemote: (cfgOverride?: DbConfig) => Promise<void>;
+  replaceDatabaseAndPush: (nextDb: GameDatabase, cfgOverride?: DbConfig) => Promise<void>;
   testRemoteConnection: (cfg?: DbConfig) => Promise<{ ok: boolean; message: string }>;
   setupGristTables: (cfg: DbConfig) => Promise<void>;
   importJsonData: (data: HeroBundle | GameDatabase) => Promise<void>;
@@ -70,23 +71,55 @@ export function DatabaseProvider({ children }: { children: React.ReactNode }) {
     }
   }, [config.mode, pullFromRemote]);
 
-  const pushToRemote = useCallback(async () => {
-    setSyncStatus({ state: 'syncing', message: `Pushing to ${config.mode}...` });
-    try {
-      await adapter.pushAll(db);
-      setSyncStatus({
-        state: 'ok',
-        message: `Pushed all data to ${config.mode}`,
-        lastSyncedAt: new Date().toLocaleTimeString(),
-      });
-    } catch (err) {
-      setSyncStatus({
-        state: 'error',
-        message: err instanceof Error ? err.message : 'Push failed',
-      });
-      throw err;
-    }
-  }, [adapter, config.mode, db]);
+  const pushToRemote = useCallback(
+    async (cfgOverride?: DbConfig) => {
+      const targetCfg = cfgOverride ?? config;
+      const targetAdapter = cfgOverride ? makeAdapter(cfgOverride) : adapter;
+      setSyncStatus({ state: 'syncing', message: `Pushing to ${targetCfg.mode}...` });
+      try {
+        await targetAdapter.pushAll(db);
+        setSyncStatus({
+          state: 'ok',
+          message: `Pushed all data to ${targetCfg.mode}`,
+          lastSyncedAt: new Date().toLocaleTimeString(),
+        });
+      } catch (err) {
+        setSyncStatus({
+          state: 'error',
+          message: err instanceof Error ? err.message : 'Push failed',
+        });
+        throw err;
+      }
+    },
+    [adapter, config, db]
+  );
+
+  const replaceDatabaseAndPush = useCallback(
+    async (nextDb: GameDatabase, cfgOverride?: DbConfig) => {
+      const targetCfg = cfgOverride ?? config;
+      const targetAdapter = cfgOverride ? makeAdapter(cfgOverride) : adapter;
+      setDb(nextDb);
+      writeLocalDatabase(nextDb);
+      if (targetCfg.mode !== 'local') {
+        setSyncStatus({ state: 'syncing', message: `Syncing updated DB to ${targetCfg.mode}...` });
+        try {
+          await targetAdapter.pushAll(nextDb);
+          setSyncStatus({
+            state: 'ok',
+            message: `Synced updated DB to ${targetCfg.mode}`,
+            lastSyncedAt: new Date().toLocaleTimeString(),
+          });
+        } catch (err) {
+          setSyncStatus({
+            state: 'error',
+            message: err instanceof Error ? err.message : 'Remote sync failed',
+          });
+          throw err;
+        }
+      }
+    },
+    [adapter, config]
+  );
 
   const upsertEntity = useCallback(
     async <T extends FMThingBase>(collection: EntityCollection, entity: T) => {
@@ -237,6 +270,7 @@ export function DatabaseProvider({ children }: { children: React.ReactNode }) {
     resetBalanceConfig,
     pullFromRemote,
     pushToRemote,
+    replaceDatabaseAndPush,
     testRemoteConnection,
     setupGristTables,
     importJsonData,

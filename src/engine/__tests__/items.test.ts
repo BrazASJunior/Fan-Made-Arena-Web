@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { createSeedDatabase } from '../../data/seedDatabase';
+import { mergeBundleIntoDatabase } from '../../db/bundle';
+import { ALL_COLLECTIONS } from '../../db/types';
+import { normalizeSupabaseUrl } from '../../db/supabaseAdapter';
 import type { ElementDef, HeroDef, SkillDef } from '../../types/game';
 import { createBattleState, submitTurn } from '../battleEngine';
 import {
@@ -254,5 +257,34 @@ describe('Item Overhaul (Equippable Gear, Slots, Swapping & Per-Battle Recharge)
     )!;
     expect(pNextBattle.characters[pDefNext].items.length).toBe(1);
     expect(pNextBattle.characters[pDefNext].items[0].usesRemaining).toBe(1);
+  });
+
+  it('keeps zero duplicate IDs in seed database, cleans legacy JSON imports, and normalizes Supabase dashboard URLs', () => {
+    const seed = createSeedDatabase();
+    const seen = new Map<string, string>();
+    for (const col of ALL_COLLECTIONS) {
+      for (const item of seed[col] ?? []) {
+        expect(seen.has(item.id), `Duplicate id ${item.id} in ${col} and ${seen.get(item.id)}`).toBe(false);
+        seen.set(item.id, col);
+      }
+    }
+
+    // Legacy export with an Item accidentally inside buffs and barriers gets cleaned on merge
+    const legacyExport = structuredClone(seed);
+    const aegis = legacyExport.items.find((i) => i.id === 'item_aegis_charm')!;
+    legacyExport.buffs.push(structuredClone(aegis));
+    legacyExport.barriers.push(structuredClone(aegis));
+
+    const merged = mergeBundleIntoDatabase(legacyExport, seed);
+    expect(merged.buffs.some((b) => b.id === 'item_aegis_charm')).toBe(false);
+    expect(merged.barriers.some((b) => b.id === 'item_aegis_charm')).toBe(false);
+    expect(merged.items.filter((i) => i.id === 'item_aegis_charm')).toHaveLength(1);
+
+    expect(
+      normalizeSupabaseUrl('https://supabase.com/dashboard/project/exampleprojectref/editor')
+    ).toBe('https://exampleprojectref.supabase.co');
+    expect(normalizeSupabaseUrl('https://exampleprojectref.supabase.co/')).toBe(
+      'https://exampleprojectref.supabase.co'
+    );
   });
 });
