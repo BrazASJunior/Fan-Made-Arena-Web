@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, HelpCircle } from 'lucide-react';
 import type { NumberPresetSpec, PresetTierColor } from '../../engine/presets';
 
@@ -8,16 +8,105 @@ interface FieldLabelProps {
 }
 
 export function FieldLabel({ label, tooltip }: FieldLabelProps) {
+  const rawId = useId();
+  const tooltipId = `field-tip-${rawId.replace(/:/g, '')}`;
+  const anchorName = `--anchor-${tooltipId}`;
+  const popRef = useRef<HTMLDivElement>(null);
+  const closeTimerRef = useRef<number | null>(null);
+  const [isOpen, setIsOpen] = useState(false);
+
+  const cancelCloseTimer = () => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  };
+
+  const openTip = () => {
+    cancelCloseTimer();
+    const el = popRef.current;
+    if (!el || el.matches(':popover-open')) return;
+    try {
+      el.showPopover();
+    } catch {
+      // Ignore in environments lacking Popover API
+    }
+  };
+
+  const scheduleCloseTip = () => {
+    cancelCloseTimer();
+    closeTimerRef.current = window.setTimeout(() => {
+      const el = popRef.current;
+      if (!el || !el.matches(':popover-open')) return;
+      try {
+        el.hidePopover();
+      } catch {
+        // Ignore in environments lacking Popover API
+      }
+    }, 120);
+  };
+
+  useEffect(() => {
+    const el = popRef.current;
+    if (!el || !tooltip) return;
+
+    const handleBeforeToggle = () => {
+      // Safari fallback: upgrade unsupported popover="hint" to "auto" so click-opened toggletips light-dismiss
+      if (el.getAttribute('popover') === 'hint' && el.popover !== 'hint') {
+        el.setAttribute('popover', 'auto');
+      }
+    };
+
+    const handleToggle = (event: Event) => {
+      const toggleEvent = event as Event & { newState?: string };
+      setIsOpen(toggleEvent.newState === 'open');
+    };
+
+    el.addEventListener('beforetoggle', handleBeforeToggle);
+    el.addEventListener('toggle', handleToggle);
+    return () => {
+      cancelCloseTimer();
+      el.removeEventListener('beforetoggle', handleBeforeToggle);
+      el.removeEventListener('toggle', handleToggle);
+    };
+  }, [tooltip]);
+
+  const popoverAttr = { popover: 'hint' } as Record<string, string>;
+
   return (
     <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400">
       <span>{label}</span>
       {tooltip && (
-        <span className="group relative inline-flex cursor-help items-center">
-          <HelpCircle className="h-3 w-3 text-slate-500 transition group-hover:text-amber-300" />
-          <span className="pointer-events-none absolute bottom-full left-0 z-40 mb-1.5 hidden w-60 rounded-lg border border-slate-700 bg-slate-950 p-2 text-[11px] font-normal leading-relaxed text-slate-200 shadow-xl group-hover:block">
+        <>
+          <button
+            type="button"
+            popoverTarget={tooltipId}
+            popoverTargetAction="toggle"
+            aria-label={`Help for ${label}`}
+            aria-expanded={isOpen}
+            aria-describedby={isOpen ? tooltipId : undefined}
+            style={{ anchorName } as React.CSSProperties}
+            onPointerEnter={openTip}
+            onPointerLeave={scheduleCloseTip}
+            onFocus={openTip}
+            onBlur={scheduleCloseTip}
+            className="inline-flex cursor-help items-center rounded-full text-slate-500 transition hover:text-amber-300 focus-visible:text-amber-300 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-amber-400"
+          >
+            <HelpCircle className="h-3 w-3" />
+          </button>
+          <div
+            ref={popRef}
+            id={tooltipId}
+            role="tooltip"
+            {...popoverAttr}
+            style={{ positionAnchor: anchorName } as React.CSSProperties}
+            onPointerEnter={cancelCloseTimer}
+            onPointerLeave={scheduleCloseTip}
+            className="mwg-toggletip max-w-xs rounded-lg border border-slate-700 bg-slate-950 p-2.5 text-left text-[11px] font-normal leading-relaxed text-slate-200 shadow-2xl"
+          >
             {tooltip}
-          </span>
-        </span>
+          </div>
+        </>
       )}
     </span>
   );

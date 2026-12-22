@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { BookOpen, Link as LinkIcon, X } from 'lucide-react';
 import { describeActionFluid, describeElement, describeSkillOrTrait } from '../../engine/describe';
 import { collectEntityReferences, getMinionInnateBuffIds, resolveEntity } from '../../engine/entityLinks';
@@ -13,6 +13,7 @@ import type {
   TraitDef,
 } from '../../types/game';
 import { EntityLink } from './EntityLink';
+import { ModalDialog } from './ModalDialog';
 import { RichEntityText } from './RichEntityText';
 import { SkillMechanicsView } from './SkillMechanicsView';
 
@@ -24,6 +25,7 @@ interface DetailsModalProps {
 }
 
 export function DetailsModal({ hero, initialRef, db, onClose }: DetailsModalProps) {
+  const titleId = useId();
   const [activeRef, setActiveRef] = useState<EntityRef>(
     initialRef ?? (hero ? { collection: 'heroes', id: hero.id } : { collection: 'heroes', id: db.heroes[0]?.id ?? '' })
   );
@@ -90,15 +92,18 @@ export function DetailsModal({ hero, initialRef, db, onClose }: DetailsModalProp
     : [];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-      <div className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl">
+    <ModalDialog onClose={onClose} ariaLabelledBy={titleId} panelClassName="w-full max-w-3xl">
+      {({ requestClose }) => (
+      <div className="flex max-h-[88vh] w-full flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
           <div className="flex items-center gap-2 text-sm font-semibold text-amber-300">
             <BookOpen className="h-4 w-4" />
-            <span>{hero ? `${hero.name} — Kit & Lore Inspector` : 'Entity Details'}</span>
+            <h2 id={titleId}>{hero ? `${hero.name} — Kit & Lore Inspector` : 'Entity Details'}</h2>
           </div>
           <button
-            onClick={onClose}
+            type="button"
+            aria-label="Close details"
+            onClick={requestClose}
             className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
           >
             <X className="h-5 w-5" />
@@ -340,6 +345,7 @@ export function DetailsModal({ hero, initialRef, db, onClose }: DetailsModalProp
           )}
         </div>
       </div>
-    </div>
+      )}
+    </ModalDialog>
   );
 }

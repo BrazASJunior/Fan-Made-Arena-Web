@@ -695,4 +695,20 @@ describe('ATB Combat, Symmetrical Pooled Forces, Criticals, Momentum & World Clo
     expect(migrated.heroes[0].baseForces?.power?.Grass).toBe(15);
     expect(migrated.heroes[0].baseForces?.vulnerability?.Flesh).toBe(-10);
   });
+
+  it('emits a ready step with full Momentum snapshot when pausing ATB for a human hero', () => {
+    const db = createSeedDatabase();
+    const { state: s0 } = createBattleState(['hero_abathur'], ['hero_illidan'], db, 42);
+    const adv = advanceAtbUntilNextHumanTurn(s0, db, { stopForAlliesOnly: true });
+
+    expect(adv.state.awaitingOrderForId).toBeTruthy();
+    const readyId = adv.state.awaitingOrderForId!;
+    const readyHero = adv.state.characters[readyId];
+    const lastStep = adv.steps[adv.steps.length - 1];
+
+    expect(lastStep).toBeDefined();
+    expect(lastStep.summary).toBe(`${readyHero.name} is ready to act!`);
+    expect(lastStep.snapshot.awaitingOrderForId).toBe(readyId);
+    expect(lastStep.snapshot.characters[readyId].status.Momentum).toBeGreaterThanOrEqual(ATB_THRESHOLD);
+  });
 });

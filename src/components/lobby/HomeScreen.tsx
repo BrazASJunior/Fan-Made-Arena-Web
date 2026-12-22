@@ -36,6 +36,7 @@ export function HomeScreen({ onNavigate, onOpenDbSettings }: HomeScreenProps) {
         <img
           src={resolveAssetUrl('assets/images/Tittle.png')}
           alt="Fan-Made Arena"
+          fetchPriority="high"
           className="mb-4 h-28 w-auto drop-shadow-[0_0_24px_rgba(245,158,11,0.35)] sm:h-36"
         />
         <h1 className="bg-gradient-to-r from-amber-200 via-amber-400 to-orange-400 bg-clip-text text-4xl font-black tracking-tight text-transparent sm:text-5xl">

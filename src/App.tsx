@@ -1,12 +1,7 @@
-import { useState } from 'react';
+import { Suspense, lazy, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { BookOpen, Compass, Database, Home, Layers, Scale, Sparkles, Swords } from 'lucide-react';
-import { AdventureScreen } from './components/adventure/AdventureScreen';
-import { BalancingCenter } from './components/balance/BalancingCenter';
-import { BattleScreen } from './components/battle/BattleScreen';
-import { CreatorWorkshop } from './components/creator/CreatorWorkshop';
-import { DatabaseViewer } from './components/database/DatabaseViewer';
-import { EncyclopediaScreen } from './components/encyclopedia/EncyclopediaScreen';
-import { HeroSelectScreen, type MatchLaunchConfig, type PlayMode } from './components/lobby/HeroSelectScreen';
+import type { MatchLaunchConfig, PlayMode } from './components/lobby/HeroSelectScreen';
 import { HomeScreen, type AppScreen } from './components/lobby/HomeScreen';
 import { DatabaseSettingsModal } from './components/settings/DatabaseSettingsModal';
 import { useDatabase } from './context/DatabaseContext';
@@ -19,8 +14,31 @@ import {
 import type { AdventureRunState, EntityRef } from './types/game';
 import { resolveAssetUrl } from './utils/assets';
 
+const AdventureScreen = lazy(() =>
+  import('./components/adventure/AdventureScreen').then((m) => ({ default: m.AdventureScreen }))
+);
+const BalancingCenter = lazy(() =>
+  import('./components/balance/BalancingCenter').then((m) => ({ default: m.BalancingCenter }))
+);
+const BattleScreen = lazy(() =>
+  import('./components/battle/BattleScreen').then((m) => ({ default: m.BattleScreen }))
+);
+const CreatorWorkshop = lazy(() =>
+  import('./components/creator/CreatorWorkshop').then((m) => ({ default: m.CreatorWorkshop }))
+);
+const DatabaseViewer = lazy(() =>
+  import('./components/database/DatabaseViewer').then((m) => ({ default: m.DatabaseViewer }))
+);
+const EncyclopediaScreen = lazy(() =>
+  import('./components/encyclopedia/EncyclopediaScreen').then((m) => ({ default: m.EncyclopediaScreen }))
+);
+const HeroSelectScreen = lazy(() =>
+  import('./components/lobby/HeroSelectScreen').then((m) => ({ default: m.HeroSelectScreen }))
+);
+
 export function App() {
   const { db, config, syncStatus } = useDatabase();
+  const mainRef = useRef<HTMLElement>(null);
   const [screen, setScreen] = useState<AppScreen>('home');
   const [selectModeHint, setSelectModeHint] = useState<PlayMode>('ai');
   const [activeMatch, setActiveMatch] = useState<MatchLaunchConfig | null>(null);
@@ -29,6 +47,29 @@ export function App() {
   const [databaseTargetRef, setDatabaseTargetRef] = useState<EntityRef | null>(null);
   const [forgeTargetRef, setForgeTargetRef] = useState<EntityRef | null>(null);
 
+  const transitionScreen = (updateFn: () => void) => {
+    const focusMain = () => {
+      mainRef.current?.focus({ preventScroll: true });
+    };
+
+    const doc = document as Document & {
+      startViewTransition?: (cb: () => void) => { finished: Promise<void> };
+    };
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+    if (typeof doc.startViewTransition === 'function' && !prefersReduced) {
+      const transition = doc.startViewTransition(() => {
+        flushSync(updateFn);
+      });
+      void transition.finished.finally(focusMain);
+    } else {
+      updateFn();
+      requestAnimationFrame(focusMain);
+    }
+  };
+
   const updateAdventureRun = (next: AdventureRunState | null) => {
     setAdventureRun(next);
     saveAdventureRun(next);
@@ -36,32 +77,36 @@ export function App() {
 
   const launchAdventureBattle = (currentRun: AdventureRunState) => {
     const compiled = compileAdventureBattleConfig(currentRun, db);
-    setActiveMatch({
-      mode: 'ai',
-      seed: compiled.seed,
-      allyHeroIds: compiled.allyHeroIds,
-      enemyHeroIds: compiled.enemyHeroIds,
-      allyItems: compiled.allyItems,
-      enemyItems: compiled.enemyItems,
-      matchDb: compiled.matchDb,
-      adventureMeta: {
-        wave: compiled.wave,
-        tier: compiled.tier,
-        title: compiled.title,
-      },
-      localUsername: 'Expedition',
-      opponentUsername: `Wave ${compiled.wave} (${compiled.tier.toUpperCase()})`,
+    transitionScreen(() => {
+      setActiveMatch({
+        mode: 'ai',
+        seed: compiled.seed,
+        allyHeroIds: compiled.allyHeroIds,
+        enemyHeroIds: compiled.enemyHeroIds,
+        allyItems: compiled.allyItems,
+        enemyItems: compiled.enemyItems,
+        matchDb: compiled.matchDb,
+        adventureMeta: {
+          wave: compiled.wave,
+          tier: compiled.tier,
+          title: compiled.title,
+        },
+        localUsername: 'Expedition',
+        opponentUsername: `Wave ${compiled.wave} (${compiled.tier.toUpperCase()})`,
+      });
+      setScreen('battle');
     });
-    setScreen('battle');
   };
 
   const navigate = (nextScreen: AppScreen, modeHint?: PlayMode) => {
-    if (modeHint) setSelectModeHint(modeHint);
-    if (activeMatch && nextScreen !== 'battle') {
-      activeMatch.peerSession?.close();
-      setActiveMatch(null);
-    }
-    setScreen(nextScreen);
+    transitionScreen(() => {
+      if (modeHint) setSelectModeHint(modeHint);
+      if (activeMatch && nextScreen !== 'battle') {
+        activeMatch.peerSession?.close();
+        setActiveMatch(null);
+      }
+      setScreen(nextScreen);
+    });
   };
 
   const handleOpenInDatabase = (ref: EntityRef) => {
@@ -76,22 +121,24 @@ export function App() {
 
   const handleTestHeroInArena = (heroId: string) => {
     const enemy = db.heroes.find((h) => h.id !== heroId) ?? db.heroes[0];
-    setActiveMatch({
-      mode: 'ai',
-      seed: Date.now() >>> 0,
-      allyHeroIds: [heroId],
-      enemyHeroIds: [enemy.id],
-      matchDb: structuredClone(db),
-      localUsername: 'Sandbox Tester',
-      opponentUsername: `${enemy.name} (AI)`,
+    transitionScreen(() => {
+      setActiveMatch({
+        mode: 'ai',
+        seed: Date.now() >>> 0,
+        allyHeroIds: [heroId],
+        enemyHeroIds: [enemy.id],
+        matchDb: structuredClone(db),
+        localUsername: 'Sandbox Tester',
+        opponentUsername: `${enemy.name} (AI)`,
+      });
+      setScreen('battle');
     });
-    setScreen('battle');
   };
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
       {/* Top Navigation Bar */}
-      <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-md">
+      <header className="app-header sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-md">
         <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-4">
           <div className="flex items-center gap-6">
             <button
@@ -118,6 +165,8 @@ export function App() {
                 return (
                   <button
                     key={key}
+                    type="button"
+                    aria-current={active ? 'page' : undefined}
                     onClick={() => navigate(key)}
                     className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                       active
@@ -150,67 +199,86 @@ export function App() {
       </header>
 
       {/* Active View */}
-      {screen === 'home' && (
-        <HomeScreen onNavigate={navigate} onOpenDbSettings={() => setShowDbModal(true)} />
-      )}
-      {screen === 'select' && (
-        <HeroSelectScreen
-          initialMode={selectModeHint}
-          onLaunchBattle={(cfg) => {
-            setActiveMatch(cfg);
-            setScreen('battle');
-          }}
-        />
-      )}
-      {screen === 'adventure' && (
-        <AdventureScreen
-          run={adventureRun}
-          onUpdateRun={updateAdventureRun}
-          onStartEncounterBattle={launchAdventureBattle}
-        />
-      )}
-      {screen === 'battle' && activeMatch && (
-        <BattleScreen
-          config={activeMatch}
-          onExit={() => {
-            const wasAdventure = Boolean(activeMatch.adventureMeta);
-            activeMatch.peerSession?.close();
-            setActiveMatch(null);
-            setScreen(wasAdventure ? 'adventure' : 'select');
-          }}
-          onAdventureResult={
-            activeMatch.adventureMeta && adventureRun
-              ? ({ outcome, turns }) => {
-                  const nextRun = recordAdventureBattleOutcome(adventureRun, outcome, turns, db);
-                  updateAdventureRun(nextRun);
-                  setActiveMatch(null);
-                  setScreen('adventure');
-                }
-              : undefined
+      <main ref={mainRef} tabIndex={-1} className="outline-none">
+        <Suspense
+          fallback={
+            <div className="flex min-h-[60vh] items-center justify-center">
+              <div className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-900/70 px-5 py-3 text-xs font-semibold text-slate-300">
+                <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-amber-400 border-t-transparent" />
+                Loading view...
+              </div>
+            </div>
           }
-        />
-      )}
-      {screen === 'database' && (
-        <DatabaseViewer
-          initialRef={databaseTargetRef}
-          onEditInForge={handleOpenInForge}
-          onTestHeroInArena={handleTestHeroInArena}
-        />
-      )}
-      {screen === 'forge' && (
-        <CreatorWorkshop
-          initialTarget={forgeTargetRef}
-          onOpenInDatabase={handleOpenInDatabase}
-          onTestHeroInArena={handleTestHeroInArena}
-        />
-      )}
-      {screen === 'balancing' && (
-        <BalancingCenter
-          onOpenInDatabase={handleOpenInDatabase}
-          onEditInForge={handleOpenInForge}
-        />
-      )}
-      {screen === 'encyclopedia' && <EncyclopediaScreen />}
+        >
+          {screen === 'home' && (
+            <HomeScreen onNavigate={navigate} onOpenDbSettings={() => setShowDbModal(true)} />
+          )}
+          {screen === 'select' && (
+            <HeroSelectScreen
+              initialMode={selectModeHint}
+              onLaunchBattle={(cfg) => {
+                transitionScreen(() => {
+                  setActiveMatch(cfg);
+                  setScreen('battle');
+                });
+              }}
+            />
+          )}
+          {screen === 'adventure' && (
+            <AdventureScreen
+              run={adventureRun}
+              onUpdateRun={updateAdventureRun}
+              onStartEncounterBattle={launchAdventureBattle}
+            />
+          )}
+          {screen === 'battle' && activeMatch && (
+            <BattleScreen
+              config={activeMatch}
+              onExit={() => {
+                const wasAdventure = Boolean(activeMatch.adventureMeta);
+                activeMatch.peerSession?.close();
+                transitionScreen(() => {
+                  setActiveMatch(null);
+                  setScreen(wasAdventure ? 'adventure' : 'select');
+                });
+              }}
+              onAdventureResult={
+                activeMatch.adventureMeta && adventureRun
+                  ? ({ outcome, turns }) => {
+                      const nextRun = recordAdventureBattleOutcome(adventureRun, outcome, turns, db);
+                      updateAdventureRun(nextRun);
+                      transitionScreen(() => {
+                        setActiveMatch(null);
+                        setScreen('adventure');
+                      });
+                    }
+                  : undefined
+              }
+            />
+          )}
+          {screen === 'database' && (
+            <DatabaseViewer
+              initialRef={databaseTargetRef}
+              onEditInForge={handleOpenInForge}
+              onTestHeroInArena={handleTestHeroInArena}
+            />
+          )}
+          {screen === 'forge' && (
+            <CreatorWorkshop
+              initialTarget={forgeTargetRef}
+              onOpenInDatabase={handleOpenInDatabase}
+              onTestHeroInArena={handleTestHeroInArena}
+            />
+          )}
+          {screen === 'balancing' && (
+            <BalancingCenter
+              onOpenInDatabase={handleOpenInDatabase}
+              onEditInForge={handleOpenInForge}
+            />
+          )}
+          {screen === 'encyclopedia' && <EncyclopediaScreen />}
+        </Suspense>
+      </main>
 
       {showDbModal && <DatabaseSettingsModal onClose={() => setShowDbModal(false)} />}
     </div>

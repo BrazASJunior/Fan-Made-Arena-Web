@@ -63,6 +63,8 @@ export function SearchableSelect({
     };
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
         setOpen(false);
         setQuery('');
       }
@@ -87,6 +89,8 @@ export function SearchableSelect({
       <button
         type="button"
         disabled={disabled}
+        aria-expanded={open}
+        aria-haspopup="listbox"
         onClick={() => !disabled && setOpen((prev) => !prev)}
         className={`flex w-full items-center justify-between gap-2 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-left text-xs text-white transition hover:border-slate-500 disabled:cursor-not-allowed disabled:opacity-50 ${buttonClassName}`}
       >

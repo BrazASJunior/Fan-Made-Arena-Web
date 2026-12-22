@@ -927,6 +927,8 @@ export interface BattleCharacter {
   vulnerability: Record<StatForceKey, number>;
   denial: Record<Denial, number>;
   protection: Record<Protection, number>;
+  denialSources?: ActiveControlSource[];
+  protectionSources?: ActiveControlSource[];
 
   activeCast?: ActiveCastState | null;
 
@@ -1005,6 +1007,7 @@ export interface QueuedAction {
   denied: boolean;
   failReason?: string;
   isSelfTargeted?: boolean;
+  generatedByTrigger?: boolean;
   ignoredProtections: Array<Protection | 'All'>;
   effects: QueuedEffect[];
   triggerChain?: string[];
@@ -1040,6 +1043,7 @@ export interface QueuedEffect {
   intensityFrozen?: boolean;
   transformed?: boolean;
   critTier?: number;
+  generatedByTrigger?: boolean;
 }
 
 export interface BattleStep {
@@ -1065,6 +1069,14 @@ export interface BattleStep {
   summary: string;
   failed?: boolean;
   snapshot: BattleSnapshot;
+}
+
+export interface ActiveControlSource {
+  key: Denial | Protection;
+  casterId: string;
+  sourceName: string;
+  remainingTurns: number; // -1 for element-backed Modifier (lives until element fades), >0 for timed
+  fromElementInstanceId?: string;
 }
 
 export interface CharacterBattleStats {
@@ -1095,9 +1107,20 @@ export interface CharacterBattleStats {
   barrierBroken: number;
   denialsApplied: number;
   denialsTaken: number;
+  denialTurnsApplied: number;
+  denialTurnsTaken: number;
   actionsDenied: number;
+  successfulDenials: number;
+  actionsFailedByDenial: number;
+  actionsFailedByProtection: number;
   protectionsGranted: number;
+  protectionsTaken: number;
+  protectionTurnsApplied: number;
+  protectionTurnsTaken: number;
   actionsBlockedByProtection: number;
+  successfulProtections: number;
+  actionsAvoidedByProtection: number;
+  actionsAvoidedByDenial: number;
   castsInterrupted: number;
   actionsProjected: number;
   actionsResolved: number;
@@ -1106,14 +1129,30 @@ export interface CharacterBattleStats {
   overCritsLanded: number;
   timesCrit: number;
   buffsApplied: number;
+  buffsTaken: number;
+  buffTurnsApplied: number;
+  buffTurnsTaken: number;
   buffsDispelled: number;
   fieldsEstablished: number;
+  fieldsDestroyed: number;
+  fieldTurnsUp: number;
   minionsSpawned: number;
+  minionsDestroyed: number;
+  minionTurnsUp: number;
   statusChangesDone: number;
   statusChangesTaken: number;
+  statusModsPosCount: number;
+  statusModsNegCount: number;
+  statusModsPosTotal: number;
+  statusModsNegTotal: number;
   forceModsDone: number;
+  forceModsPosCount: number;
+  forceModsNegCount: number;
+  forceModsPosTotal: number;
+  forceModsNegTotal: number;
   kills: number;
   deaths: number;
+  breakdowns: Record<string, Record<string, number>>;
 }
 
 export interface BattleSnapshot {

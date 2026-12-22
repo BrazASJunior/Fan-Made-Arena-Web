@@ -68,7 +68,7 @@ export const ASSET_GALLERY = {
 
 export function createSeedDatabase(): GameDatabase {
   return {
-    version: 6,
+    version: 8,
     balanceConfig: createDefaultBalanceConfig(),
     universes: [
       {
@@ -581,7 +581,6 @@ export function createSeedDatabase(): GameDatabase {
             conditions: [
               { id: 'c_sym_s1', property: 'EffectStatusKey', operator: '!=', value: 'Momentum' },
               { id: 'c_sym_s2', property: 'EffectStatusKey', operator: '!=', value: 'Current_Life' },
-              { id: 'c_sym_s3', property: 'SourceElementId', operator: '!=', value: 'buff_overgrow' },
             ],
             reactions: [
               {
@@ -4571,7 +4570,7 @@ export function createSeedDatabase(): GameDatabase {
           options: [
             { value: 1, label: 'Increase the flow', description: '10× shots with cast time reduced by Pressure (min 1)' },
             { value: 2, label: 'Thin the jet', description: '10× shots with +1 Crit Power & +1 Crit Potential per Pressure' },
-            { value: 3, label: 'Lift up', description: 'Single hit applying periodic Water damage for total sequence turns' },
+            { value: 3, label: 'Lift up', description: 'Single hit applying periodic Water damage (5 + floor(Pressure / 20) turns, scaled by Pressure Water Power)' },
           ],
         },
         actions: [
@@ -4829,7 +4828,10 @@ export function createSeedDatabase(): GameDatabase {
                 decisionBound: 3,
                 intensity: 2,
                 force: 'Water',
-                durationFormula: { mode: 'expr', expression: 'effectiveSequence(10)' },
+                durationFormula: {
+                  mode: 'expr',
+                  expression: "5 + floor(buffStacks(caster, 'buff_hydro_lift_power') / 20)",
+                },
                 operation: 'Add',
                 elementSelector: 'Static',
                 entityId: 'buff_hydro_stream',

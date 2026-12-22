@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 import {
   CheckCircle2,
   Cloud,
@@ -17,12 +17,14 @@ import { SUPABASE_SCHEMA_SQL } from '../../db/supabaseAdapter';
 import type { DbConfig, DbMode } from '../../db/types';
 import type { HeroBundle } from '../../db/bundle';
 import type { GameDatabase } from '../../types/game';
+import { ModalDialog } from '../common/ModalDialog';
 
 interface DatabaseSettingsModalProps {
   onClose: () => void;
 }
 
 export function DatabaseSettingsModal({ onClose }: DatabaseSettingsModalProps) {
+  const titleId = useId();
   const {
     db,
     config,
@@ -91,15 +93,18 @@ export function DatabaseSettingsModal({ onClose }: DatabaseSettingsModalProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-      <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl">
+    <ModalDialog onClose={onClose} ariaLabelledBy={titleId} panelClassName="w-full max-w-3xl">
+      {({ requestClose }) => (
+      <div className="flex max-h-[90vh] w-full flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
-          <h3 className="flex items-center gap-2 text-base font-bold text-white">
+          <h3 id={titleId} className="flex items-center gap-2 text-base font-bold text-white">
             <Database className="h-4 w-4 text-amber-400" />
             Database & Sync Settings
           </h3>
           <button
-            onClick={onClose}
+            type="button"
+            aria-label="Close database settings"
+            onClick={requestClose}
             className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
           >
             <X className="h-5 w-5" />
@@ -341,6 +346,7 @@ export function DatabaseSettingsModal({ onClose }: DatabaseSettingsModalProps) {
           </div>
         </div>
       </div>
-    </div>
+      )}
+    </ModalDialog>
   );
 }

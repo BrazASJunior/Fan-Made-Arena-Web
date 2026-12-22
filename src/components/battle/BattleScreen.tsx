@@ -40,6 +40,7 @@ import type {
 import { isSfxMuted, playSfx, setSfxMuted } from '../../utils/sound';
 import { resolveAssetUrl } from '../../utils/assets';
 import { DetailsModal } from '../common/DetailsModal';
+import { ModalDialog } from '../common/ModalDialog';
 import { BattleStatsModal } from './BattleStatsModal';
 import type { MatchLaunchConfig } from '../lobby/HeroSelectScreen';
 
@@ -180,7 +181,7 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
     : stepQueue[stepQueue.length - 1];
 
   const displayedSnapshot: BattleSnapshot = useMemo(() => {
-    if (activeStep) return activeStep.snapshot;
+    if (isAnimating && activeStep) return activeStep.snapshot;
     return {
       turn: battleState.turn,
       winner: battleState.winner,
@@ -192,7 +193,7 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
       activeFields: battleState.activeFields,
       stats: battleState.stats ?? {},
     };
-  }, [activeStep, battleState]);
+  }, [isAnimating, activeStep, battleState]);
 
   const activeAwaitingChar =
     battleState.awaitingOrderForId ? battleState.characters[battleState.awaitingOrderForId] : undefined;
@@ -423,7 +424,14 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
 
           <div className="min-w-0 flex-1 space-y-1.5">
             <div className="flex items-center justify-between gap-2">
-              <div className="truncate text-sm font-bold text-white">{c.name}</div>
+              <div className="flex min-w-0 items-center gap-1.5">
+                <div className="truncate text-sm font-bold text-white">{c.name}</div>
+                {isControlled && (
+                  <span className="shrink-0 rounded bg-amber-400 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wide text-slate-950">
+                    READY
+                  </span>
+                )}
+              </div>
               {heroDef && (
                 <button
                   type="button"
@@ -1083,10 +1091,14 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
 
       {/* Victory / Defeat Overlay */}
       {!isAnimating && displayedSnapshot.winner && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-amber-500/50 bg-slate-900 p-6 text-center shadow-2xl">
+        <ModalDialog
+          dismissible={false}
+          ariaLabelledBy="battle-result-title"
+          panelClassName="w-full max-w-md"
+        >
+          <div className="w-full rounded-2xl border border-amber-500/50 bg-slate-900 p-6 text-center shadow-2xl">
             <Trophy className="mx-auto mb-3 h-12 w-12 text-amber-400" />
-            <h2 className="text-2xl font-black text-white">
+            <h2 id="battle-result-title" className="text-2xl font-black text-white">
               {displayedSnapshot.winner === 'draw'
                 ? 'DRAW!'
                 : displayedSnapshot.winner === myCanonicalTeam
@@ -1149,7 +1161,7 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
               )}
             </div>
           </div>
-        </div>
+        </ModalDialog>
       )}
 
       {showStats && (

@@ -3,6 +3,7 @@ import { createSeedDatabase } from '../../data/seedDatabase';
 import { migrateDatabaseToLatest } from '../../db/localAdapter';
 import type { GameDatabase, HeroDef, SkillDef } from '../../types/game';
 import {
+  advanceAtbUntilNextHumanTurn,
   computeCriticalParams,
   createBattleState,
   submitActionOrder,
@@ -399,30 +400,24 @@ describe('Squirtle Kit, Battle Statistics & Reusable Primitives', () => {
     expect(thinRes.state.characters[sqT.instanceId].power.Critical).toBe(0);
     expect(thinRes.state.stats[sqT.instanceId].critsLanded).toBe(10);
 
-    // 3. Lift up with 100 Pressure (+100% Water Power -> 2 * 2 = 4 charges/dmg per turn) & Obsessed (effectiveSequence(10) -> 20t!)
+    // 3a. Lift up with 0 Pressure -> base 2 dmg/turn for 5 turns (4 after end-of-turn tick)
+    const liftZeroState = makeSqWithPressure(0);
+    const sqL0 = Object.values(liftZeroState.characters).find((c) => c.defId === 'hero_squirtle')!;
+    const dL0 = Object.values(liftZeroState.characters).find((c) => c.defId === 'hero_dummy')!;
+    const liftZeroRes = submitTurn(
+      liftZeroState,
+      [{ characterInstanceId: sqL0.instanceId, aimId: dL0.instanceId, act: 'W', decision: 3 }],
+      db
+    );
+    const stream0 = liftZeroRes.state.characters[dL0.instanceId].buffs.find((b) => b.defId === 'buff_hydro_stream');
+    expect(stream0).toBeDefined();
+    expect(stream0!.charges).toBe(2);
+    expect(stream0!.duration).toBe(4); // 5 - 1 end-of-turn tick
+
+    // 3b. Lift up with 100 Pressure (+100% Water Power -> 2 * 2 = 4 charges/dmg per turn, 5 + floor(100/20) = 10t -> 9t after tick)
     const liftState = makeSqWithPressure(100);
     const sqL = Object.values(liftState.characters).find((c) => c.defId === 'hero_squirtle')!;
     const dL = Object.values(liftState.characters).find((c) => c.defId === 'hero_dummy')!;
-    sqL.buffs.push({
-      instanceId: 'el_test_obs',
-      defId: 'buff_temper_obsessed',
-      category: 'Buff',
-      name: 'Obsessed',
-      icon: './assets/images/Empty.png',
-      charges: 1,
-      duration: 0,
-      stackable: false,
-      permanent: true,
-      unique: false,
-      castModifiers: { sequenceCountMultiplierPct: 200, applyToSequencesOnly: true },
-      casterId: sqL.instanceId,
-      holderId: sqL.instanceId,
-      priority: 0,
-      storage: [],
-      appliedModifiers: [],
-      triggers: [],
-      periodicEffects: [],
-    });
     const liftRes = submitTurn(
       liftState,
       [{ characterInstanceId: sqL.instanceId, aimId: dL.instanceId, act: 'W', decision: 3 }],
@@ -431,7 +426,7 @@ describe('Squirtle Kit, Battle Statistics & Reusable Primitives', () => {
     const stream = liftRes.state.characters[dL.instanceId].buffs.find((b) => b.defId === 'buff_hydro_stream');
     expect(stream).toBeDefined();
     expect(stream!.charges).toBe(4);
-    expect(stream!.duration).toBe(19); // 20 - 1 end-of-turn tick
+    expect(stream!.duration).toBe(9); // 10 - 1 end-of-turn tick
     expect(getPressure(liftRes.state.characters[sqL.instanceId])).toBe(0);
     expect(liftRes.state.characters[sqL.instanceId].buffs.some((b) => b.defId === 'buff_hydro_lift_power')).toBe(false);
     expect(liftRes.state.characters[sqL.instanceId].power.Water).toBe(0);
@@ -558,9 +553,95 @@ describe('Squirtle Kit, Battle Statistics & Reusable Primitives', () => {
     poke.links = poke.links.filter((l) => l.id !== 'hero_squirtle');
 
     const migrated = migrateDatabaseToLatest(v5Db);
-    expect(migrated.version).toBe(6);
+    expect(migrated.version).toBeGreaterThanOrEqual(6);
     expect(migrated.heroes.find((h) => h.id === 'hero_charmander')?.icon).toBe('./assets/images/characters/CustomChar.png');
     expect(migrated.heroes.find((h) => h.id === 'hero_squirtle')).toBeDefined();
     expect(migrated.universes.find((u) => u.id === 'univ_pokemon')?.links.some((l) => l.id === 'hero_squirtle')).toBe(true);
+  });
+
+  it('Surf -> Withdrawal combo keeps Shell Barrier active through Surf Wave crash and feeds Torrent Pressure', () => {
+    const db = cloneDb();
+    addDummyHero(db, 'hero_dummy', 'Dummy', 400, 10);
+
+    const { state: s0 } = createBattleState(['hero_squirtle'], ['hero_dummy'], db, 77);
+    const sqId = s0.livingIds.find((id) => s0.characters[id].defId === 'hero_squirtle')!;
+    const dummyId = s0.livingIds.find((id) => s0.characters[id].defId === 'hero_dummy')!;
+
+    // Turn 1: Cast Surf (0 Pressure -> 3-turn field, decrements to 2)
+    const t1 = submitTurn(s0, [{ characterInstanceId: sqId, aimId: sqId, act: 'R', decision: 0 }], db).state;
+    expect(t1.activeFields.filter((f) => f.defId === 'field_surf_wave')).toHaveLength(1);
+    expect(t1.activeFields[0].duration).toBe(2);
+
+    // Force wave to expire on the very next World Turn tick and use Withdrawal (Full Shell: +50 Barrier & +50 Pressure)
+    t1.activeFields[0].duration = 1;
+    t1.characters[sqId].status.Momentum = 1000;
+    const sqHpBefore = t1.characters[sqId].status.Current_Life;
+    const dHpBefore = t1.characters[dummyId].status.Current_Life;
+    const afterWithdraw = submitActionOrder(
+      t1,
+      { characterInstanceId: sqId, aimId: sqId, act: 'E', decision: 1 },
+      db,
+      { stopForAllHeroes: true }
+    ).state;
+
+    // Advance ATB if the World Turn tick hasn't fired yet
+    let cur = afterWithdraw;
+    let guard = 0;
+    while (cur.activeFields.some((f) => f.defId === 'field_surf_wave') && guard++ < 10) {
+      if (cur.awaitingOrderForId === dummyId) {
+        cur = submitActionOrder(
+          cur,
+          { characterInstanceId: dummyId, aimId: dummyId, act: 'Q', decision: 0 },
+          db,
+          { stopForAllHeroes: true }
+        ).state;
+      } else if (cur.awaitingOrderForId === sqId) {
+        break;
+      } else {
+        cur = advanceAtbUntilNextHumanTurn(cur, db, { stopForAllHeroes: true }).state;
+      }
+    }
+
+    // Surf Wave crashed cleanly into Squirtle's active Shell Barrier (50 -> 30), 0 HP lost, Torrent +20 Pressure (50 -> 70)
+    expect(cur.activeFields.some((f) => f.defId === 'field_surf_wave')).toBe(false);
+    const shellAfter = cur.characters[sqId].barriers.find((b) => b.defId === 'barrier_withdrawal');
+    expect(shellAfter?.charges).toBe(30);
+    expect(cur.characters[sqId].status.Current_Life).toBe(sqHpBefore);
+    expect(getPressure(cur.characters[sqId])).toBe(70);
+    expect(cur.characters[dummyId].status.Current_Life).toBe(dHpBefore - 20);
+
+    // Next real action by Squirtle fades Shell Barrier as intended
+    cur.characters[sqId].status.Momentum = 1000;
+    const afterNextAct = submitActionOrder(
+      cur,
+      { characterInstanceId: sqId, aimId: dummyId, act: 'Q', decision: 1 },
+      db,
+      { stopForAllHeroes: true }
+    ).state;
+    expect(afterNextAct.characters[sqId].barriers.some((b) => b.defId === 'barrier_withdrawal')).toBe(false);
+  });
+
+  it('migrates v7 -> v8 updating Hydro Pump Lift Up duration formula while preserving custom edits', () => {
+    const v7Db = cloneDb();
+    v7Db.version = 7;
+    const hydro = v7Db.skills.find((s) => s.id === 'skill_hydro_pump')!;
+    hydro.icon = './assets/images/skills/CustomHydro.png';
+    const liftAct = hydro.actions.find((a) => a.id === 'act_hydro_lift_stream')!;
+    const liftFx = liftAct.effects.find((f) => f.id === 'fx_hydro_lift_stream')!;
+    liftFx.durationFormula = { mode: 'expr', expression: 'effectiveSequence(10)' };
+
+    const migrated = migrateDatabaseToLatest(v7Db);
+    expect(migrated.version).toBeGreaterThanOrEqual(8);
+    const mHydro = migrated.skills.find((s) => s.id === 'skill_hydro_pump')!;
+    expect(mHydro.icon).toBe('./assets/images/skills/CustomHydro.png');
+    const mFx = mHydro.actions
+      .find((a) => a.id === 'act_hydro_lift_stream')!
+      .effects.find((f) => f.id === 'fx_hydro_lift_stream')!;
+    expect(mFx.durationFormula?.mode).toBe('expr');
+    if (mFx.durationFormula?.mode === 'expr') {
+      expect(mFx.durationFormula.expression).toBe(
+        "5 + floor(buffStacks(caster, 'buff_hydro_lift_power') / 20)"
+      );
+    }
   });
 });

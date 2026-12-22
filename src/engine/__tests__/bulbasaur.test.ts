@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createSeedDatabase } from '../../data/seedDatabase';
+import { migrateDatabaseToLatest } from '../../db/localAdapter';
 import type { GameDatabase, HeroDef, SkillDef } from '../../types/game';
 import {
   advanceAtbUntilNextHumanTurn,
@@ -84,9 +85,12 @@ describe('Bulbasaur & Bulb Minion Kit Mechanics', () => {
     expect(bulb).toBeDefined();
     expect(bulb.team).toBe('allies');
     expect(bulb.masterId).toBe(bulba.instanceId);
-    // Overgrow spawns Bulb at 20/20 HP, Bulb immediately casts Synthesis (+5), Symbiosis replicates +5 overheal to Bulbasaur -> Overgrow grows Bulb Max_Life 20 -> 25
-    expect(bulb.status.Maximum_Life).toBe(25);
+    // Spawned minions begin with 0 Momentum and do NOT act immediately on spawn
+    expect(bulba.status.Maximum_Life).toBe(100);
+    expect(bulba.status.Current_Life).toBe(100);
+    expect(bulb.status.Maximum_Life).toBe(20);
     expect(bulb.status.Current_Life).toBe(20);
+    expect(bulb.status.Momentum).toBe(0);
 
     const overgrowBuff = bulba.buffs.find((b) => b.defId === 'buff_overgrow');
     const symbiosisBuff = bulb.buffs.find((b) => b.defId === 'buff_bulb_symbiosis');
@@ -94,6 +98,19 @@ describe('Bulbasaur & Bulb Minion Kit Mechanics', () => {
     expect(overgrowBuff?.sealed).toBe(true);
     expect(symbiosisBuff).toBeDefined();
     expect(symbiosisBuff?.sealed).toBe(true);
+
+    // Once Bulb's turn arrives and Synthesis fires (+5), Symbiosis replicates +5 overheal to Bulbasaur
+    // -> Overgrow grows Bulb Max_Life 20 -> 25 -> Symbiosis replicates +5 Max_Life to Bulbasaur (100 -> 105) without looping back to Bulb
+    const dummy = Object.values(state.characters).find((c) => c.defId === 'hero_dummy')!;
+    const afterTurn = submitTurn(
+      state,
+      [{ characterInstanceId: bulba.instanceId, aimId: dummy.instanceId, act: 'Q', decision: 1 }],
+      db
+    ).state;
+    expect(afterTurn.characters[bulb.instanceId].status.Maximum_Life).toBe(25);
+    expect(afterTurn.characters[bulb.instanceId].status.Current_Life).toBe(20);
+    expect(afterTurn.characters[bulba.instanceId].status.Maximum_Life).toBe(105);
+    expect(afterTurn.characters[bulba.instanceId].status.Current_Life).toBe(100);
   });
 
   it('prevents Sealed buffs (Overgrow & Bulb Symbiosis) from being dispelled or stolen', () => {
@@ -331,17 +348,19 @@ describe('Bulbasaur & Bulb Minion Kit Mechanics', () => {
     });
     addNeutralDummyHero(db, 'hero_dummy', 'Dummy', 50, 300);
 
-    // 1. Overheal full-HP Bulbasaur by +30 -> Bulb grows from 20 -> 50 Max HP; Bulbasaur stays 100 Max HP; no infinite loop
+    // 1. Overheal full-HP Bulbasaur by +30 -> Bulb grows by Overgrow AND Symbiosis replicates the Max HP delta to Bulbasaur once (no bounce-back loop)
     const { state: s0 } = createBattleState(['hero_bulbasaur', 'hero_cleric'], ['hero_dummy'], db, 303);
     const bulbaId = s0.livingIds.find((id) => s0.characters[id].defId === 'hero_bulbasaur')!;
     const clericId = s0.livingIds.find((id) => s0.characters[id].defId === 'hero_cleric')!;
     const bulbId = s0.livingIds.find((id) => s0.characters[id].defId === 'minion_bulb')!;
     const dummyId = s0.livingIds.find((id) => s0.characters[id].defId === 'hero_dummy')!;
 
+    const bulbaMaxStart = s0.characters[bulbaId].status.Maximum_Life;
+    const bulbMaxStart = s0.characters[bulbId].status.Maximum_Life;
     // Hurt Bulb before overhealing Bulbasaur so we can observe Symbiosis healing Bulb alongside Max HP growth
     s0.characters[bulbId].status.Current_Life = 5;
-    // Remove Synthesis temporarily on s0 only if needed? No, Cleric (150 spd) acts, Bulb acts too (100 spd).
-    // Even simpler: Bulb's Synthesis ALSO heals Bulbasaur (overheal!) -> grows Bulb further; let's check both > 20 and Bulbasaur Max_Life === 100!
+    // Top off Bulbasaur so the entire +30 heal is an overheal
+    s0.characters[bulbaId].status.Current_Life = bulbaMaxStart;
     const { state: s1 } = submitTurn(
       s0,
       [
@@ -350,8 +369,10 @@ describe('Bulbasaur & Bulb Minion Kit Mechanics', () => {
       ],
       db
     );
-    expect(s1.characters[bulbaId].status.Maximum_Life).toBe(100);
-    expect(s1.characters[bulbId].status.Maximum_Life).toBeGreaterThanOrEqual(50);
+    const bulbMaxDelta = s1.characters[bulbId].status.Maximum_Life - bulbMaxStart;
+    const bulbaMaxDelta = s1.characters[bulbaId].status.Maximum_Life - bulbaMaxStart;
+    expect(bulbMaxDelta).toBeGreaterThanOrEqual(30);
+    expect(bulbaMaxDelta).toBe(bulbMaxDelta);
     expect(s1.characters[bulbId].status.Current_Life).toBeGreaterThan(5);
 
     // 2. Direct overheal on [Bulb] does NOT trigger Overgrow when Bulbasaur absorbs shared heal below full HP
@@ -499,7 +520,7 @@ describe('Bulbasaur & Bulb Minion Kit Mechanics', () => {
       periodicEffects: [],
     });
     // Put Bulbasaur at full HP with Solar Charge active so drain overheal hits Overgrow AND Solar Charge!
-    s0.characters[bulbaId].status.Current_Life = 100;
+    s0.characters[bulbaId].status.Current_Life = s0.characters[bulbaId].status.Maximum_Life;
     s0.characters[bulbaId].buffs.push({
       instanceId: 'el_test_solar',
       defId: 'buff_solar_charge',
@@ -975,5 +996,83 @@ describe('Bulbasaur & Bulb Minion Kit Mechanics', () => {
     expect(spawned).toBeDefined();
     expect(spawned.buffs.some((b) => b.defId === 'buff_test_innate_a')).toBe(true);
     expect(spawned.buffs.some((b) => b.defId === 'buff_test_innate_b')).toBe(true);
+  });
+
+  it('migrates v6 -> v7 fixing Bulb Symbiosis Overgrow condition and legacy Leech Seed Damage+Heal while preserving custom icons', () => {
+    const legacyDb = cloneDb();
+    legacyDb.version = 6;
+
+    const sym = legacyDb.buffs.find((b) => b.id === 'buff_bulb_symbiosis')!;
+    sym.icon = './assets/images/elements/CustomSym.png';
+    sym.triggers = sym.triggers.filter((t) => t.id !== 'trig_symb_share_drain');
+    const shareStatus = sym.triggers.find((t) => t.id === 'trig_symb_share_status')!;
+    shareStatus.conditions.push({
+      id: 'c_sym_s3',
+      property: 'SourceElementId',
+      operator: '!=',
+      value: 'buff_overgrow',
+    });
+
+    const solar = legacyDb.buffs.find((b) => b.id === 'buff_solar_charge')!;
+    solar.triggers = solar.triggers.filter((t) => t.id !== 'trig_solar_absorb_overheal');
+
+    const leechField = legacyDb.fields.find((f) => f.id === 'field_leech_seed')!;
+    leechField.icon = './assets/images/elements/CustomLeech.png';
+    leechField.effects = [
+      {
+        id: 'fx_old_dmg',
+        type: 'Damage',
+        classification: 'Periodic',
+        order: 0,
+        absolutePriority: false,
+        priority: 0,
+        absoluteChance: true,
+        chance: 100,
+        accuracy: 100,
+        caster: 'Caster',
+        target: 'All',
+        decisionBound: 0,
+        intensity: 1,
+        force: 'Grass',
+      },
+      {
+        id: 'fx_old_heal',
+        type: 'Heal',
+        classification: 'Periodic',
+        order: 1,
+        absolutePriority: false,
+        priority: 0,
+        absoluteChance: true,
+        chance: 100,
+        accuracy: 100,
+        caster: 'Caster',
+        target: 'AllAlliedMinions',
+        decisionBound: 0,
+        intensity: 1,
+        force: 'Grass',
+      },
+    ];
+
+    const migrated = migrateDatabaseToLatest(legacyDb);
+    expect(migrated.version).toBeGreaterThanOrEqual(7);
+
+    const mSym = migrated.buffs.find((b) => b.id === 'buff_bulb_symbiosis')!;
+    expect(mSym.icon).toBe('./assets/images/elements/CustomSym.png');
+    expect(
+      mSym.triggers
+        .find((t) => t.id === 'trig_symb_share_status')
+        ?.conditions.some((c) => c.property === 'SourceElementId' && c.value === 'buff_overgrow')
+    ).toBe(false);
+    expect(mSym.triggers.some((t) => t.id === 'trig_symb_share_drain')).toBe(true);
+
+    const mSolar = migrated.buffs.find((b) => b.id === 'buff_solar_charge')!;
+    expect(mSolar.triggers.some((t) => t.id === 'trig_solar_absorb_overheal')).toBe(true);
+
+    const mLeech = migrated.fields.find((f) => f.id === 'field_leech_seed')!;
+    expect(mLeech.icon).toBe('./assets/images/elements/CustomLeech.png');
+    expect(mLeech.effects).toHaveLength(1);
+    expect(mLeech.effects[0].type).toBe('Status');
+    expect(mLeech.effects[0].operation).toBe('Steal');
+    expect(mLeech.effects[0].statusKey).toBe('Current_Life');
   });
 });

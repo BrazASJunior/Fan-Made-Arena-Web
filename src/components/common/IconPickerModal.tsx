@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useId, useMemo, useRef, useState } from 'react';
 import { Image as ImageIcon, Link2, Search, Upload, X } from 'lucide-react';
 import localAssets from 'virtual:local-assets';
 import { useDatabase } from '../../context/DatabaseContext';
 import { buildDynamicAssetGallery, resolveAssetUrl } from '../../utils/assets';
+import { ModalDialog } from './ModalDialog';
 
 interface IconPickerModalProps {
   currentIcon: string;
@@ -40,6 +41,8 @@ function resizeImageFile(file: File, maxSize = 256): Promise<string> {
 
 export function IconPickerModal({ currentIcon, onSelect, onClose }: IconPickerModalProps) {
   const { db } = useDatabase();
+  const titleId = useId();
+  const requestCloseRef = useRef<() => void>(onClose);
   const [tab, setTab] = useState<'gallery' | 'url' | 'upload'>('gallery');
   const [urlInput, setUrlInput] = useState(currentIcon);
   const [gallerySearch, setGallerySearch] = useState('');
@@ -69,22 +72,27 @@ export function IconPickerModal({ currentIcon, onSelect, onClose }: IconPickerMo
     try {
       const dataUrl = await resizeImageFile(file, 256);
       onSelect(dataUrl);
-      onClose();
+      requestCloseRef.current();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Upload failed');
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-      <div className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl">
+    <ModalDialog onClose={onClose} ariaLabelledBy={titleId} panelClassName="w-full max-w-2xl">
+      {({ requestClose }) => {
+        requestCloseRef.current = requestClose;
+        return (
+      <div className="flex max-h-[85vh] w-full flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
-          <h3 className="flex items-center gap-2 text-base font-semibold text-white">
+          <h3 id={titleId} className="flex items-center gap-2 text-base font-semibold text-white">
             <ImageIcon className="h-4 w-4 text-amber-400" />
             Choose Portrait / Icon
           </h3>
           <button
-            onClick={onClose}
+            type="button"
+            aria-label="Close icon picker"
+            onClick={requestClose}
             className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
           >
             <X className="h-5 w-5" />
@@ -152,7 +160,7 @@ export function IconPickerModal({ currentIcon, onSelect, onClose }: IconPickerMo
                           title={item.label}
                           onClick={() => {
                             onSelect(item.path);
-                            onClose();
+                            requestClose();
                           }}
                           className={`group flex flex-col items-center rounded-xl border p-2 text-center transition ${
                             currentIcon === item.path
@@ -163,6 +171,8 @@ export function IconPickerModal({ currentIcon, onSelect, onClose }: IconPickerMo
                           <img
                             src={resolveAssetUrl(item.path)}
                             alt={item.label}
+                            loading="lazy"
+                            decoding="async"
                             className="h-14 w-14 rounded-lg object-cover"
                           />
                           <span className="mt-1.5 line-clamp-1 text-[11px] text-slate-300 group-hover:text-white">
@@ -226,7 +236,7 @@ export function IconPickerModal({ currentIcon, onSelect, onClose }: IconPickerMo
                   onClick={() => {
                     if (urlInput.trim()) {
                       onSelect(urlInput.trim());
-                      onClose();
+                      requestClose();
                     }
                   }}
                   className="rounded-lg bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400"
@@ -238,6 +248,8 @@ export function IconPickerModal({ currentIcon, onSelect, onClose }: IconPickerMo
           )}
         </div>
       </div>
-    </div>
+        );
+      }}
+    </ModalDialog>
   );
 }

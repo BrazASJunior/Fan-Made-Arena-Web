@@ -336,6 +336,134 @@ function migrateV5ToV6(db: GameDatabase, seed: GameDatabase): GameDatabase {
   };
 }
 
+function migrateV6ToV7(db: GameDatabase, seed: GameDatabase): GameDatabase {
+  const seedSymbiosis = seed.buffs.find((b) => b.id === 'buff_bulb_symbiosis');
+  const seedSolarCharge = seed.buffs.find((b) => b.id === 'buff_solar_charge');
+  const seedLeechField = seed.fields.find((f) => f.id === 'field_leech_seed');
+  const seedLeechSkill = seed.skills.find((s) => s.id === 'skill_leech_seed');
+
+  const buffs = db.buffs.map((b) => {
+    if (b.id === 'buff_bulb_symbiosis' && seedSymbiosis) {
+      const nextTriggers = b.triggers.map((t) => {
+        if (t.id !== 'trig_symb_share_status') return t;
+        return {
+          ...t,
+          conditions: t.conditions.filter(
+            (c) => !(c.property === 'SourceElementId' && c.operator === '!=' && c.value === 'buff_overgrow')
+          ),
+        };
+      });
+      const seedDrainTrig = seedSymbiosis.triggers.find((t) => t.id === 'trig_symb_share_drain');
+      if (seedDrainTrig && !nextTriggers.some((t) => t.id === 'trig_symb_share_drain')) {
+        nextTriggers.push(structuredClone(seedDrainTrig));
+      }
+      return { ...b, triggers: nextTriggers };
+    }
+    if (b.id === 'buff_solar_charge' && seedSolarCharge) {
+      const seedOverhealTrig = seedSolarCharge.triggers.find((t) => t.id === 'trig_solar_absorb_overheal');
+      if (seedOverhealTrig && !b.triggers.some((t) => t.id === 'trig_solar_absorb_overheal')) {
+        return { ...b, triggers: [...b.triggers, structuredClone(seedOverhealTrig)] };
+      }
+    }
+    return b;
+  });
+
+  const fields = db.fields.map((f) => {
+    if (f.id === 'field_leech_seed' && seedLeechField) {
+      const hasDrainEffect = f.effects.some(
+        (fx) => fx.type === 'Status' && fx.operation === 'Steal' && fx.statusKey === 'Current_Life'
+      );
+      if (!hasDrainEffect) {
+        return {
+          ...f,
+          text: seedLeechField.text,
+          effects: structuredClone(seedLeechField.effects),
+        };
+      }
+    }
+    return f;
+  });
+
+  const skills = db.skills.map((s) => {
+    if (s.id === 'skill_leech_seed' && seedLeechSkill) {
+      const firstAction = s.actions[0];
+      const hasLegacyConditions = Boolean(
+        firstAction &&
+          'conditions' in firstAction &&
+          Array.isArray((firstAction as { conditions?: unknown[] }).conditions) &&
+          ((firstAction as { conditions?: unknown[] }).conditions?.length ?? 0) > 0
+      );
+      const establishesLeechField = Boolean(
+        firstAction?.effects.some((fx) => fx.type === 'Field' && fx.entityId === 'field_leech_seed')
+      );
+      if (!firstAction || hasLegacyConditions || !establishesLeechField) {
+        return {
+          ...s,
+          text: seedLeechSkill.text,
+          actions: structuredClone(seedLeechSkill.actions),
+        };
+      }
+    }
+    return s;
+  });
+
+  return {
+    ...db,
+    version: 7,
+    buffs,
+    fields,
+    skills,
+  };
+}
+
+function migrateV7ToV8(db: GameDatabase, seed: GameDatabase): GameDatabase {
+  const seedHydro = seed.skills.find((s) => s.id === 'skill_hydro_pump');
+  const seedOpt3 = seedHydro?.decisionConfig?.options?.find((o) => o.value === 3);
+
+  const skills = db.skills.map((s) => {
+    if (s.id !== 'skill_hydro_pump' || !seedHydro) return s;
+    const actions = s.actions.map((act) => {
+      if (act.id !== 'act_hydro_lift_stream') return act;
+      return {
+        ...act,
+        effects: act.effects.map((fx) => {
+          if (
+            fx.id === 'fx_hydro_lift_stream' &&
+            fx.durationFormula?.mode === 'expr' &&
+            fx.durationFormula.expression?.includes('effectiveSequence')
+          ) {
+            return {
+              ...fx,
+              durationFormula: {
+                mode: 'expr' as const,
+                expression: "5 + floor(buffStacks(caster, 'buff_hydro_lift_power') / 20)",
+              },
+            };
+          }
+          return fx;
+        }),
+      };
+    });
+
+    const decisionConfig = s.decisionConfig?.options
+      ? {
+          ...s.decisionConfig,
+          options: s.decisionConfig.options.map((opt) =>
+            opt.value === 3 && seedOpt3 ? { ...opt, description: seedOpt3.description } : opt
+          ),
+        }
+      : s.decisionConfig;
+
+    return { ...s, actions, decisionConfig };
+  });
+
+  return {
+    ...db,
+    version: 8,
+    skills,
+  };
+}
+
 export function migrateDatabaseToLatest(db: GameDatabase): GameDatabase {
   let current = db;
   const seed = createSeedDatabase();
@@ -382,6 +510,14 @@ export function migrateDatabaseToLatest(db: GameDatabase): GameDatabase {
 
   if ((current.version ?? 1) < 6) {
     current = migrateV5ToV6(current, seed);
+  }
+
+  if ((current.version ?? 1) < 7) {
+    current = migrateV6ToV7(current, seed);
+  }
+
+  if ((current.version ?? 1) < 8) {
+    current = migrateV7ToV8(current, seed);
   }
 
   return current;

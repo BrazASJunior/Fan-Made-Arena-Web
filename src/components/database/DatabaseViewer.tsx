@@ -227,6 +227,8 @@ export function DatabaseViewer({
                   : action.icon
               )}
               alt=""
+              loading="lazy"
+              decoding="async"
               className="h-6 w-6 rounded border border-slate-700 object-cover"
             />
             <span className="text-sm font-bold text-white">{action.name || `Action ${idx + 1}`}</span>
@@ -437,6 +439,8 @@ export function DatabaseViewer({
                       <img
                         src={resolveAssetUrl(entity.icon)}
                         alt={entity.name}
+                        loading="lazy"
+                        decoding="async"
                         className="h-10 w-10 shrink-0 rounded-lg border border-slate-700 object-cover"
                       />
                       <div className="min-w-0 flex-1">

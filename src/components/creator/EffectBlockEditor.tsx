@@ -499,59 +499,66 @@ export function EffectBlockEditor({
           ))}
 
         {/* Force / Dual Force */}
-        {(category === 'basic' || category === 'force' || category === 'status' || effect.type === 'Buff' || effect.type === 'Barrier') && (
-          <>
-            <div>
-              <div className="mb-1">
-                <FieldLabel
-                  label={category === 'status' || effect.type === 'Buff' || effect.type === 'Barrier' ? 'Force Scaling (Optional)' : 'Primary Force'}
-                  tooltip="Damage/stat element (Slashing, Fire, Grass, Soul, etc.). Group Forces (Physical, Elemental, Natural, Mystical, Sensory, All) affect all forces in that group."
-                />
-              </div>
-              <select
-                value={category === 'status' || effect.type === 'Buff' || effect.type === 'Barrier' ? (effect.force ?? '') : (effect.force ?? 'Slashing')}
-                onChange={(e) =>
-                  onChange({
-                    ...effect,
-                    force: (e.target.value || undefined) as Force | undefined,
-                  })
-                }
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
-              >
-                {category === 'status' && <option value="">None (Unscaled)</option>}
-                {ALL_FORCES.map((f) => (
-                  <option key={f} value={f}>
-                    {f}
-                  </option>
-                ))}
-              </select>
-            </div>
-            {(category !== 'status' || effect.force) && (
+        {(() => {
+          const isOptionalForce =
+            category === 'status' || effect.type === 'Buff' || effect.type === 'Barrier';
+          if (category !== 'basic' && category !== 'force' && !isOptionalForce) return null;
+          return (
+            <>
               <div>
                 <div className="mb-1">
                   <FieldLabel
-                    label="Secondary Force (Optional)"
-                    tooltip="Optional dual-force element (e.g. Slashing + Soul). Both forces' Power, Potential, Resistance, and Vulnerability combine in the formula."
+                    label={isOptionalForce ? 'Force Scaling (Optional)' : 'Primary Force'}
+                    tooltip="Damage/stat element (Slashing, Fire, Grass, Soul, etc.). Group Forces (Physical, Elemental, Natural, Mystical, Sensory, All) affect all forces in that group."
                   />
                 </div>
                 <select
-                  value={effect.secondaryForce ?? ''}
-                  onChange={(e) =>
-                    onChange({ ...effect, secondaryForce: (e.target.value || undefined) as Force | undefined })
-                  }
+                  value={isOptionalForce ? (effect.force ?? '') : (effect.force ?? 'Slashing')}
+                  onChange={(e) => {
+                    const nextForce = (e.target.value || undefined) as Force | undefined;
+                    onChange({
+                      ...effect,
+                      force: nextForce,
+                      secondaryForce: nextForce ? effect.secondaryForce : undefined,
+                    });
+                  }}
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
                 >
-                  <option value="">None (Single Force)</option>
+                  {isOptionalForce && <option value="">None (Unscaled)</option>}
                   {ALL_FORCES.map((f) => (
                     <option key={f} value={f}>
-                      + {f}
+                      {f}
                     </option>
                   ))}
                 </select>
               </div>
-            )}
-          </>
-        )}
+              {(!isOptionalForce || effect.force) && (
+                <div>
+                  <div className="mb-1">
+                    <FieldLabel
+                      label="Secondary Force (Optional)"
+                      tooltip="Optional dual-force element (e.g. Slashing + Soul). Both forces' Power, Potential, Resistance, and Vulnerability combine in the formula."
+                    />
+                  </div>
+                  <select
+                    value={effect.secondaryForce ?? ''}
+                    onChange={(e) =>
+                      onChange({ ...effect, secondaryForce: (e.target.value || undefined) as Force | undefined })
+                    }
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                  >
+                    <option value="">None (Single Force)</option>
+                    {ALL_FORCES.map((f) => (
+                      <option key={f} value={f}>
+                        + {f}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </>
+          );
+        })()}
 
         {/* Denial / Protection */}
         {effect.type === 'Denial' && (
