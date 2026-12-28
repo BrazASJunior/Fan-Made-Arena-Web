@@ -447,6 +447,23 @@ export function TalentEditor({
                   ∞ {talent.isInfinity ? 'On' : 'Off'}
                 </button>
               </div>
+              <label
+                className="flex cursor-pointer items-center gap-1.5 text-[10px] font-semibold text-amber-200/90"
+                title="Progression-Only: never randomly rolled in Adventure or pickable in Arena; granted strictly via Hero Progression stages."
+              >
+                <input
+                  type="checkbox"
+                  checked={Boolean(talent.progressionOnly)}
+                  onChange={(e) =>
+                    onChange({
+                      ...talent,
+                      progressionOnly: e.target.checked || undefined,
+                    })
+                  }
+                  className="rounded border-slate-600 bg-slate-950 text-amber-400"
+                />
+                <span>Progression-Only (exclude from draft/roll pools)</span>
+              </label>
             </div>
 
             {!universalFlag && (

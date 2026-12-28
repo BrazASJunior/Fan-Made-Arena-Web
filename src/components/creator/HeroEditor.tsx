@@ -858,6 +858,11 @@ export function HeroEditor({
                             <span className={`rounded border px-1.5 py-0.5 text-[9px] font-bold ${rarityMeta.badgeClass}`}>
                               {t.isInfinity ? '∞ Infinity' : `${rarityMeta.label} · Max R${maxRankLabel}`}
                             </span>
+                            {t.progressionOnly && (
+                              <span className="rounded border border-amber-500/45 bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold text-amber-200">
+                                Prog-Only
+                              </span>
+                            )}
                           </div>
                           <div className="mt-1 flex flex-wrap gap-1 text-[10px]">
                             {viaDirectHero && (

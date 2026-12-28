@@ -1,45 +1,44 @@
-import {
-  TALENT_RARITY_LADDER,
-  type AdventureEncounterPreview,
-  type AdventureEncounterTier,
-  type AdventurePartyMember,
-  type AdventurePersistentUpdate,
-  type AdventureRewardOption,
-  type AdventureRunState,
-  type GameDatabase,
-  type HeroDef,
-  type PersistentHeroModifiers,
-  type StatForceKey,
-  type StatusKey,
-  type TalentTier,
+import type {
+  AdventureEncounterPreview,
+  AdventureEncounterTier,
+  AdventurePartyMember,
+  AdventurePersistentUpdate,
+  AdventureRewardOption,
+  AdventureRollRules,
+  AdventureRunState,
+  GameDatabase,
+  HeroDef,
+  PersistentHeroModifiers,
+  StatForceKey,
+  StatusKey,
+  TalentTier,
 } from '../types/game';
+import {
+  buildAdventureDeckPools,
+  computeEffectiveLuck,
+  getEncounterTierForRules,
+  normalizeAdventureRollRules,
+  rollAdventureRewardCard,
+} from './adventureRoll';
 import { formatPersistentDeltaSummary } from './battleEngine';
 import {
   allocateAiItems,
   canEquipItem,
   getHeroMaxItemSlots,
-  isItemEquippable,
   pruneHeroEquipment,
   transferOrSwapItem,
 } from './items';
 import {
   applyHeroProgressionBase,
-  getNextProgressionOptions,
-  getStarUpgradeRarity,
   MAX_HERO_STARS,
   mergeProgressionAndDraftTalents,
   resolveHeroProgression,
 } from './progression';
-import { createRng, type SeededRng } from './rng';
+import { createRng } from './rng';
 import {
   allocateAiTalents,
   compileHeroPreview,
   compileMatchDatabaseWithTalents,
-  evaluateTalentAvailability,
-  getEffectiveRarityAtRank,
-  getEligibleTalentsForHero,
-  getInfinityStackGainForRarity,
-  isTalentBoundToHero,
 } from './talents';
 
 export const ADVENTURE_RUN_STORAGE_KEY = 'fma_adventure_run_v1';
@@ -53,6 +52,7 @@ export function loadAdventureRun(): AdventureRunState | null {
     if (!parsed || !Array.isArray(parsed.party) || parsed.party.length === 0) return null;
     return {
       ...parsed,
+      rollRules: normalizeAdventureRollRules(parsed.rollRules),
       party: parsed.party.map((m) => ({
         ...m,
         stars: typeof m.stars === 'number' ? m.stars : 0,
@@ -97,10 +97,11 @@ export function recordAdventureBestWave(victories: number): number {
   return next;
 }
 
-export function getEncounterTier(wave: number): AdventureEncounterTier {
-  if (wave >= 5 && wave % 5 === 0) return 'boss';
-  if (wave >= 3 && wave % 3 === 0) return 'elite';
-  return 'standard';
+export function getEncounterTier(
+  wave: number,
+  rules?: Partial<AdventureRollRules>
+): AdventureEncounterTier {
+  return getEncounterTierForRules(wave, rules);
 }
 
 const ENCOUNTER_TITLES: Record<AdventureEncounterTier, string[]> = {
@@ -113,11 +114,12 @@ export function generateEncounterForWave(
   wave: number,
   partySize: number,
   db: GameDatabase,
-  seed: number
+  seed: number,
+  rules?: Partial<AdventureRollRules>
 ): AdventureEncounterPreview {
   const safeWave = Math.max(1, Math.floor(wave));
   const safeParty = Math.max(1, Math.min(5, partySize));
-  const tier = getEncounterTier(safeWave);
+  const tier = getEncounterTier(safeWave, rules);
   const encSeed = (seed ^ (safeWave * 2654435761)) >>> 0;
   const rng = createRng(encSeed);
 
@@ -287,7 +289,8 @@ export function createAdventureRun(
   startingHeroIds: string[],
   maxPartySize: number,
   db: GameDatabase,
-  seed: number = Date.now() >>> 0
+  seed: number = Date.now() >>> 0,
+  rollRules?: Partial<AdventureRollRules>
 ): AdventureRunState {
   const clampedMax = Math.max(1, Math.min(5, Math.round(maxPartySize)));
   const cleanHeroIds = (startingHeroIds.length > 0 ? startingHeroIds : [db.heroes[0]?.id])
@@ -315,6 +318,7 @@ export function createAdventureRun(
   });
 
   const wave = 1;
+  const normalizedRules = normalizeAdventureRollRules(rollRules);
   return {
     id: `adv_${seed}_${Math.random().toString(36).slice(2, 6)}`,
     seed,
@@ -322,40 +326,14 @@ export function createAdventureRun(
     victories: 0,
     maxPartySize: clampedMax,
     phase: 'camp',
+    rollRules: normalizedRules,
     party,
     stashItemIds: [],
     rerollsRemaining: 2,
     pendingRewards: [],
-    nextEncounter: generateEncounterForWave(wave, party.length, db, seed),
+    nextEncounter: generateEncounterForWave(wave, party.length, db, seed, normalizedRules),
     history: [],
   };
-}
-
-function getRarityWeightForWave(
-  rarity: TalentTier,
-  wave: number,
-  tier: AdventureEncounterTier
-): number {
-  const idx = Math.max(0, TALENT_RARITY_LADDER.indexOf(rarity));
-  const waveProgress = Math.min(1, (wave - 1) / 10);
-  const tierBonus = tier === 'boss' ? 0.35 : tier === 'elite' ? 0.18 : 0;
-  const shift = Math.min(1, waveProgress * 0.65 + tierBonus);
-  // Early game favors low indices; late game/bosses boost high indices
-  const baseWeights = [10, 7, 4.5, 2.5, 1.2];
-  const lateWeights = [3, 5, 7, 6.5, 4.5];
-  const w0 = baseWeights[idx] ?? 2;
-  const w1 = lateWeights[idx] ?? 4;
-  return Math.max(0.2, w0 * (1 - shift) + w1 * shift);
-}
-
-function pickWeightedIndex<T extends { weight: number }>(items: T[], rng: SeededRng): number {
-  const total = items.reduce((acc, it) => acc + Math.max(0.01, it.weight), 0);
-  let roll = rng.rangeFloat(0, total);
-  for (let i = 0; i < items.length; i++) {
-    roll -= Math.max(0.01, items[i].weight);
-    if (roll <= 0) return i;
-  }
-  return Math.max(0, items.length - 1);
 }
 
 export function generateAdventureRewards(
@@ -365,242 +343,26 @@ export function generateAdventureRewards(
 ): AdventureRewardOption[] {
   const rewardSeed = (run.seed ^ (run.wave * 97777 + rerollOffset * 31337)) >>> 0;
   const rng = createRng(rewardSeed);
-  const tier = run.nextEncounter.tier;
+  const rules = normalizeAdventureRollRules(run.rollRules);
+  const luck = computeEffectiveLuck(run.wave, run.nextEncounter.tier, rules);
+  const pools = buildAdventureDeckPools(run, db);
   const chosen: AdventureRewardOption[] = [];
   const usedKeys = new Set<string>();
 
-  // 1. Collect valid next-rank Talent candidates across all living party members
-  interface TalentCandidate {
-    member: AdventurePartyMember;
-    talentId: string;
-    nextRank: number;
-    rankDelta: number;
-    rarity: TalentTier;
-    weight: number;
-    key: string;
-  }
-  const talentPool: TalentCandidate[] = [];
-
-  for (const member of run.party) {
-    const baseHero = db.heroes.find((h) => h.id === member.heroId);
-    if (!baseHero) continue;
-    const memberStars = member.stars ?? 0;
-    const memberNodeIds = member.progressionNodeIds ?? [];
-    const { attachedTalents } = applyHeroProgressionBase(baseHero, memberStars, memberNodeIds);
-    const { hero: effectiveHero, previewDb } = buildAdventureEffectiveHero(member, db);
-    const mergedHeroForLookup: HeroDef = {
-      ...baseHero,
-      tags: effectiveHero.tags,
-      talentIds: effectiveHero.talentIds,
-      qSkillId: effectiveHero.qSkillId,
-      wSkillId: effectiveHero.wSkillId,
-      eSkillId: effectiveHero.eSkillId,
-      rSkillId: effectiveHero.rSkillId,
-      traitId: effectiveHero.traitId,
-    };
-
-    const tempDb: GameDatabase = {
-      ...previewDb,
-      heroes: previewDb.heroes.map((h) => (h.id === baseHero.id ? mergedHeroForLookup : h)),
-    };
-    const eligible = getEligibleTalentsForHero(baseHero.id, tempDb, {
-      stars: memberStars,
-      selectedNodeIds: memberNodeIds,
-    });
-    const combinedAllocations = mergeProgressionAndDraftTalents(
-      attachedTalents,
-      member.talents,
-      tempDb
+  for (let i = 0; i < rules.cardsPerDraft; i++) {
+    const card = rollAdventureRewardCard(
+      pools,
+      rules,
+      luck,
+      usedKeys,
+      rng,
+      `rew_${run.wave}_${rerollOffset}_${chosen.length}`
     );
-
-    for (const tal of eligible) {
-      const avail = evaluateTalentAvailability(
-        tal,
-        combinedAllocations,
-        Number.POSITIVE_INFINITY,
-        tempDb
-      );
-      if (!avail.canIncrease) continue;
-
-      let rankDelta = 1;
-      let effRarity: TalentTier;
-      let weight: number;
-
-      if (tal.isInfinity) {
-        const rarityOptions = TALENT_RARITY_LADDER.map((r) => ({
-          rarity: r,
-          weight: getRarityWeightForWave(r, run.wave, tier),
-        }));
-        effRarity = rarityOptions[pickWeightedIndex(rarityOptions, rng)].rarity;
-        rankDelta = getInfinityStackGainForRarity(effRarity);
-        weight = getRarityWeightForWave(effRarity, run.wave, tier) * 0.35;
-      } else {
-        const nextR = avail.currentRank + 1;
-        effRarity = getEffectiveRarityAtRank(tal.tier ?? 'common', nextR);
-        const boundBoost = isTalentBoundToHero(tal, baseHero) ? 2.8 : 1.6;
-        weight =
-          getRarityWeightForWave(effRarity, run.wave, tier) *
-          boundBoost *
-          (avail.currentRank > 0 ? 1.2 : 1);
-      }
-
-      const nextRank = avail.currentRank + rankDelta;
-      const key = `talent:${member.slotId}:${tal.id}`;
-      talentPool.push({
-        member,
-        talentId: tal.id,
-        nextRank,
-        rankDelta,
-        rarity: effRarity,
-        weight,
-        key,
-      });
-    }
+    if (!card) break;
+    chosen.push(card);
   }
 
-  // 2. Collect Equippable Item candidates (skip already owned unique items)
-  const ownedUniqueIds = new Set<string>();
-  for (const id of [...run.stashItemIds, ...run.party.flatMap((m) => m.itemIds)]) {
-    if (db.items.find((x) => x.id === id)?.unique) {
-      ownedUniqueIds.add(id);
-    }
-  }
-
-  const itemPool = db.items
-    .filter((it) => isItemEquippable(it) && !(it.unique && ownedUniqueIds.has(it.id)))
-    .map((it) => {
-      const rarity: TalentTier = it.itemConfig?.rarity ?? 'common';
-      return {
-        item: it,
-        rarity,
-        weight: getRarityWeightForWave(rarity, run.wave, tier),
-        key: `item:${it.id}`,
-      };
-    });
-
-  // 3. Recruit & Star-Up candidates:
-  //    - New unowned heroes at 0★ (Common) when party has open space
-  //    - Existing party members < 5★ (1★=Common, 2★=Uncommon, 3★=Rare, 4★=Epic, 5★=Legendary)
-  //      with each valid evolution branch rolled as a separate card.
-  interface RecruitCandidate {
-    isStarUp: boolean;
-    heroId: string;
-    targetSlotId?: string;
-    targetStar: number;
-    targetNodeId?: string;
-    rarity: TalentTier;
-    weight: number;
-    key: string;
-  }
-  const recruitPool: RecruitCandidate[] = [];
-  const partyHeroIds = new Set(run.party.map((m) => m.heroId));
-
-  if (run.party.length < run.maxPartySize) {
-    for (const h of db.heroes) {
-      if (partyHeroIds.has(h.id)) continue;
-      const rarity = getStarUpgradeRarity(0);
-      recruitPool.push({
-        isStarUp: false,
-        heroId: h.id,
-        targetStar: 0,
-        rarity,
-        weight: getRarityWeightForWave(rarity, run.wave, tier),
-        key: `recruit:new:${h.id}`,
-      });
-    }
-  }
-
-  for (const member of run.party) {
-    const memberStars = member.stars ?? 0;
-    if (memberStars >= MAX_HERO_STARS) continue;
-    const baseHero = db.heroes.find((h) => h.id === member.heroId);
-    if (!baseHero) continue;
-    const options = getNextProgressionOptions(
-      baseHero,
-      memberStars,
-      member.progressionNodeIds ?? []
-    );
-    for (const opt of options) {
-      const rarity = getStarUpgradeRarity(opt.targetStar);
-      recruitPool.push({
-        isStarUp: true,
-        heroId: member.heroId,
-        targetSlotId: member.slotId,
-        targetStar: opt.targetStar,
-        targetNodeId: opt.node?.id,
-        rarity,
-        weight: getRarityWeightForWave(rarity, run.wave, tier),
-        key: `starup:${member.slotId}:${opt.targetStar}:${opt.node?.id ?? 'generic'}`,
-      });
-    }
-  }
-
-  const drawTalentReward = () => {
-    const remaining = talentPool.filter((c) => !usedKeys.has(c.key));
-    if (remaining.length === 0) return false;
-    const pick = remaining[pickWeightedIndex(remaining, rng)];
-    usedKeys.add(pick.key);
-    chosen.push({
-      id: `rew_${run.wave}_${rerollOffset}_${chosen.length}`,
-      kind: 'talent',
-      rarity: pick.rarity,
-      targetSlotId: pick.member.slotId,
-      talentId: pick.talentId,
-      nextRank: pick.nextRank,
-      rankDelta: pick.rankDelta,
-    });
-    return true;
-  };
-
-  const drawItemReward = () => {
-    const remaining = itemPool.filter((c) => !usedKeys.has(c.key));
-    if (remaining.length === 0) return false;
-    const pick = remaining[pickWeightedIndex(remaining, rng)];
-    usedKeys.add(pick.key);
-    chosen.push({
-      id: `rew_${run.wave}_${rerollOffset}_${chosen.length}`,
-      kind: 'item',
-      rarity: pick.rarity,
-      itemId: pick.item.id,
-    });
-    return true;
-  };
-
-  const drawRecruitReward = () => {
-    const remaining = recruitPool.filter((c) => !usedKeys.has(c.key));
-    if (remaining.length === 0) return false;
-    const pick = remaining[pickWeightedIndex(remaining, rng)];
-    usedKeys.add(pick.key);
-    chosen.push({
-      id: `rew_${run.wave}_${rerollOffset}_${chosen.length}`,
-      kind: 'recruit',
-      rarity: pick.rarity,
-      heroId: pick.heroId,
-      isStarUp: pick.isStarUp,
-      targetSlotId: pick.targetSlotId,
-      targetStar: pick.targetStar,
-      targetNodeId: pick.targetNodeId,
-    });
-    return true;
-  };
-
-  // Standard roguelike 3-card draft mix:
-  // Slot 1: Talent
-  drawTalentReward();
-  // Slot 2: Recruit / Star-Up (if eligible & favored roll or Elite/Boss) or second Talent
-  if (recruitPool.length > 0 && (tier === 'boss' || tier === 'elite' || rng.next() < 0.55)) {
-    if (!drawRecruitReward()) drawTalentReward();
-  } else {
-    drawTalentReward();
-  }
-  // Slot 3: Gear Item (or another Talent / Recruit / Star-Up)
-  if (!drawItemReward()) {
-    if (!drawTalentReward() && recruitPool.length > 0) {
-      drawRecruitReward();
-    }
-  }
-
-  // Fallback Camp Blessings so we always offer 3 distinct cards
+  // Fallback Camp Blessings only if all decks were exhausted before filling cardsPerDraft
   const fallbackTemplates = [
     {
       rarity: 'uncommon' as TalentTier,
@@ -629,7 +391,7 @@ export function generateAdventureRewards(
   ];
 
   let fbCursor = 0;
-  while (chosen.length < 3) {
+  while (chosen.length < rules.cardsPerDraft) {
     const member = run.party[fbCursor % run.party.length];
     const tpl = fallbackTemplates[fbCursor % fallbackTemplates.length];
     chosen.push({
@@ -763,15 +525,16 @@ export function applyAdventureReward(
     const tal = (db.talents ?? []).find((t) => t.id === reward.talentId);
     const target = nextParty.find((m) => m.slotId === reward.targetSlotId);
     if (target) {
+      const delta = Math.max(1, Math.round(reward.rankDelta ?? 1));
       const existing = target.talents.find((a) => a.talentId === reward.talentId);
       if (existing) {
-        existing.rank = reward.nextRank;
+        existing.rank += delta;
       } else {
-        target.talents.push({ talentId: reward.talentId, rank: reward.nextRank });
+        target.talents.push({ talentId: reward.talentId, rank: delta });
       }
       const heroName = db.heroes.find((h) => h.id === target.heroId)?.name ?? target.heroId;
       summary = tal?.isInfinity
-        ? `${heroName}: ${tal.name} +${reward.rankDelta ?? 1} (R${reward.nextRank})`
+        ? `${heroName}: ${tal.name} +${delta} (R${reward.nextRank})`
         : `${heroName}: ${tal?.name ?? reward.talentId} Rank ${reward.nextRank}`;
     }
   } else if (reward.kind === 'item') {
@@ -870,7 +633,7 @@ export function applyAdventureReward(
     stashItemIds: nextStash,
     rerollsRemaining: run.rerollsRemaining + bonusBossReroll,
     pendingRewards: [],
-    nextEncounter: generateEncounterForWave(nextWave, nextParty.length, db, run.seed),
+    nextEncounter: generateEncounterForWave(nextWave, nextParty.length, db, run.seed, run.rollRules),
     history: nextHistory,
   };
 }

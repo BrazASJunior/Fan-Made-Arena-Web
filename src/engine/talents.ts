@@ -1613,7 +1613,9 @@ export function allocateAiTalents(
 ): HeroTalentAllocation[] {
   if (budget <= 0) return [];
   const hero = db.heroes.find((h) => h.id === heroId);
-  const pool = getEligibleTalentsForHero(heroId, db).filter((t) => getTalentMaxRank(t) > 0);
+  const pool = getEligibleTalentsForHero(heroId, db).filter(
+    (t) => !t.progressionOnly && getTalentMaxRank(t) > 0
+  );
   if (pool.length === 0) return [];
 
   // Prefer hero-bound talents first, then deterministically step through respecting prereqs & block lists

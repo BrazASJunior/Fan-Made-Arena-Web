@@ -215,14 +215,14 @@ export function mergeProgressionAndDraftTalents(
     if (!a.talentId || a.rank <= 0) continue;
     const maxR = getMaxForId(a.talentId);
     if (!byId.has(a.talentId)) order.push(a.talentId);
-    byId.set(a.talentId, Math.min(maxR, Math.max(byId.get(a.talentId) ?? 0, Math.round(a.rank))));
+    byId.set(a.talentId, Math.min(maxR, (byId.get(a.talentId) ?? 0) + Math.round(a.rank)));
   }
 
   for (const d of draftedTalents) {
     if (!d.talentId || d.rank <= 0) continue;
     const maxR = getMaxForId(d.talentId);
     if (!byId.has(d.talentId)) order.push(d.talentId);
-    byId.set(d.talentId, Math.min(maxR, Math.max(byId.get(d.talentId) ?? 0, Math.round(d.rank))));
+    byId.set(d.talentId, Math.min(maxR, (byId.get(d.talentId) ?? 0) + Math.round(d.rank)));
   }
 
   return order.map((talentId) => ({ talentId, rank: byId.get(talentId) ?? 1 }));

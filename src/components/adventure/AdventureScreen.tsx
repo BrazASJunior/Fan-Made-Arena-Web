@@ -5,6 +5,7 @@ import {
   Crown,
   Dices,
   Flame,
+  HelpCircle,
   Info,
   Package,
   Play,
@@ -12,6 +13,7 @@ import {
   RotateCcw,
   Shield,
   Skull,
+  SlidersHorizontal,
   Sparkles,
   Star,
   Swords,
@@ -30,6 +32,10 @@ import {
   swapAdventurePartyItem,
   unequipMemberItemToStash,
 } from '../../engine/adventure';
+import {
+  DEFAULT_ADVENTURE_ROLL_RULES,
+  computeEffectiveLuck,
+} from '../../engine/adventureRoll';
 import { formatPersistentDeltaSummary } from '../../engine/battleEngine';
 import { describeElement } from '../../engine/describe';
 import {
@@ -52,6 +58,7 @@ import {
 import type {
   AdventureEncounterTier,
   AdventureRewardOption,
+  AdventureRollRules,
   AdventureRunState,
   GameDatabase,
   HeroDef,
@@ -60,6 +67,7 @@ import { resolveAssetUrl } from '../../utils/assets';
 import { playSfx } from '../../utils/sound';
 import { DetailsModal } from '../common/DetailsModal';
 import { SearchableSelect } from '../common/SearchableSelect';
+import { DrawOddsModal } from './DrawOddsModal';
 
 interface AdventureScreenProps {
   run: AdventureRunState | null;
@@ -104,10 +112,15 @@ export function AdventureScreen({
   const [startingHeroes, setStartingHeroes] = useState<string[]>(() =>
     db.heroes.slice(0, 2).map((h) => h.id)
   );
+  const [rollRules, setRollRules] = useState<AdventureRollRules>(() =>
+    structuredClone(DEFAULT_ADVENTURE_ROLL_RULES)
+  );
+  const [showRollSettings, setShowRollSettings] = useState(false);
 
   // Camp & Draft local UI state
   const [campNotice, setCampNotice] = useState<string | null>(null);
   const [confirmAbandon, setConfirmAbandon] = useState(false);
+  const [showOddsModal, setShowOddsModal] = useState(false);
   const [itemTargetByRewardId, setItemTargetByRewardId] = useState<Record<string, string>>({});
   const [inspectModal, setInspectModal] = useState<{
     hero: HeroDef;
@@ -159,9 +172,9 @@ export function AdventureScreen({
               </div>
               <h1 className="mt-1 text-3xl font-black text-white">Endless Adventure</h1>
               <p className="mt-2 max-w-2xl text-xs leading-relaxed text-slate-300">
-                Embark with custom Heroes, clear escalating Standard, Elite (every 3rd wave), and
-                Boss (every 5th wave) fights, draft 1 of 3 ranked Talents, Recruits, or Gear after
-                each victory, and swap persistent Items between allies in camp.
+                Embark with custom Heroes, clear escalating Standard, Elite (every 5th wave), and
+                Boss (every 20th wave — Super Lucky Roll!) fights, draft 1 of 3 cards across
+                independent Talent, Item, and Hero decks, and swap persistent Items in camp.
               </p>
             </div>
             {bestWave > 0 && (
@@ -234,10 +247,191 @@ export function AdventureScreen({
             <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-[11px] leading-relaxed text-slate-400">
               <div className="font-bold text-slate-200">Run Loop:</div>
               <ul className="mt-1 list-disc space-y-1 pl-4">
-                <li>Talent drafts obey prerequisites, blocks, evolutions &amp; slot filters.</li>
-                <li>Items keep between fights; once-per-battle items recharge every wave.</li>
+                <li>3-stage roll: Deck ({rollRules.deckWeights.talent}/{rollRules.deckWeights.item}/{rollRules.deckWeights.hero}) → Rarity (2:1 ladder + Luck) → Card.</li>
+                <li>Owned talents gain multi-rarity eligibility &amp; ×{rollRules.ownedTalentWeightMultiplier} weight (no guarantees).</li>
                 <li>Starts with 2 Reward Rerolls (+1 after every Boss wave).</li>
               </ul>
+            </div>
+
+            {/* Collapsible Draw & Encounter Rules */}
+            <div className="rounded-xl border border-slate-800 bg-slate-950/50">
+              <button
+                type="button"
+                onClick={() => setShowRollSettings((v) => !v)}
+                className="flex w-full items-center justify-between px-3 py-2 text-xs font-bold text-cyan-200 hover:text-cyan-100"
+              >
+                <span className="flex items-center gap-1.5">
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  Draw &amp; Encounter Rules
+                </span>
+                <span className="text-[10px] text-slate-400">
+                  {showRollSettings ? 'Hide' : 'Customize'}
+                </span>
+              </button>
+              {showRollSettings && (
+                <div className="space-y-3 border-t border-slate-800 p-3 text-[11px]">
+                  <div>
+                    <div className="mb-1 font-semibold text-slate-300">Deck Weights (Talent / Item / Hero)</div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(['talent', 'item', 'hero'] as const).map((dk) => (
+                        <label key={dk} className="space-y-0.5">
+                          <span className="block text-[10px] capitalize text-slate-400">{dk}</span>
+                          <input
+                            type="number"
+                            min={0}
+                            value={rollRules.deckWeights[dk]}
+                            onChange={(e) =>
+                              setRollRules((prev) => ({
+                                ...prev,
+                                deckWeights: {
+                                  ...prev.deckWeights,
+                                  [dk]: Math.max(0, Number(e.target.value) || 0),
+                                },
+                              }))
+                            }
+                            className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-xs text-white"
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="mb-1 font-semibold text-slate-300">Talent Sub-Buckets (Hero / Univ / ∞)</div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {([
+                        ['heroBound', 'Hero/Tag'],
+                        ['universal', 'Universal'],
+                        ['infinity', '∞ Infinity'],
+                      ] as const).map(([bk, lbl]) => (
+                        <label key={bk} className="space-y-0.5">
+                          <span className="block text-[10px] text-slate-400">{lbl}</span>
+                          <input
+                            type="number"
+                            min={0}
+                            value={rollRules.talentSubBucketWeights[bk]}
+                            onChange={(e) =>
+                              setRollRules((prev) => ({
+                                ...prev,
+                                talentSubBucketWeights: {
+                                  ...prev.talentSubBucketWeights,
+                                  [bk]: Math.max(0, Number(e.target.value) || 0),
+                                },
+                              }))
+                            }
+                            className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-xs text-white"
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <label className="space-y-0.5">
+                      <span className="block text-[10px] text-slate-400">Owned Weight ×</span>
+                      <input
+                        type="number"
+                        min={0.1}
+                        step={0.5}
+                        value={rollRules.ownedTalentWeightMultiplier}
+                        onChange={(e) =>
+                          setRollRules((prev) => ({
+                            ...prev,
+                            ownedTalentWeightMultiplier: Math.max(0.1, Number(e.target.value) || 1),
+                          }))
+                        }
+                        className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-xs text-white"
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <span className="block text-[10px] text-slate-400">Luck / Wave</span>
+                      <input
+                        type="number"
+                        min={0}
+                        step={0.01}
+                        value={rollRules.luckPerWave}
+                        onChange={(e) =>
+                          setRollRules((prev) => ({
+                            ...prev,
+                            luckPerWave: Math.max(0, Number(e.target.value) || 0),
+                          }))
+                        }
+                        className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-xs text-white"
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <span className="block text-[10px] text-slate-400">Elite Luck +</span>
+                      <input
+                        type="number"
+                        min={0}
+                        step={0.05}
+                        value={rollRules.eliteLuckBonus}
+                        onChange={(e) =>
+                          setRollRules((prev) => ({
+                            ...prev,
+                            eliteLuckBonus: Math.max(0, Number(e.target.value) || 0),
+                          }))
+                        }
+                        className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-xs text-white"
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <span className="block text-[10px] text-slate-400">Boss Luck +</span>
+                      <input
+                        type="number"
+                        min={0}
+                        step={0.05}
+                        value={rollRules.bossLuckBonus}
+                        onChange={(e) =>
+                          setRollRules((prev) => ({
+                            ...prev,
+                            bossLuckBonus: Math.max(0, Number(e.target.value) || 0),
+                          }))
+                        }
+                        className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-xs text-white"
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <span className="block text-[10px] text-slate-400">Elite Every N</span>
+                      <input
+                        type="number"
+                        min={1}
+                        value={rollRules.eliteEveryNWaves}
+                        onChange={(e) =>
+                          setRollRules((prev) => ({
+                            ...prev,
+                            eliteEveryNWaves: Math.max(1, Math.floor(Number(e.target.value) || 5)),
+                          }))
+                        }
+                        className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-xs text-white"
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <span className="block text-[10px] text-slate-400">Boss Every N</span>
+                      <input
+                        type="number"
+                        min={1}
+                        value={rollRules.bossEveryNWaves}
+                        onChange={(e) =>
+                          setRollRules((prev) => ({
+                            ...prev,
+                            bossEveryNWaves: Math.max(1, Math.floor(Number(e.target.value) || 20)),
+                          }))
+                        }
+                        className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-xs text-white"
+                      />
+                    </label>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setRollRules(structuredClone(DEFAULT_ADVENTURE_ROLL_RULES))}
+                    className="w-full rounded border border-slate-700 bg-slate-900 py-1 text-[10px] font-semibold text-slate-300 hover:border-cyan-500/50 hover:text-white"
+                  >
+                    Reset to Defaults
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 
@@ -295,7 +489,13 @@ export function AdventureScreen({
                 type="button"
                 onClick={() => {
                   playSfx('major');
-                  const nextRun = createAdventureRun(startingHeroes, maxPartySize, db);
+                  const nextRun = createAdventureRun(
+                    startingHeroes,
+                    maxPartySize,
+                    db,
+                    undefined,
+                    rollRules
+                  );
                   setCampNotice(null);
                   setConfirmAbandon(false);
                   onUpdateRun(nextRun);
@@ -314,6 +514,7 @@ export function AdventureScreen({
 
   // ---------- TOP HUD SHARED ACROSS ACTIVE RUN ----------
   const tierMeta = TIER_STYLES[run.nextEncounter.tier];
+  const currentLuck = computeEffectiveLuck(run.wave, run.nextEncounter.tier, run.rollRules);
 
   return (
     <div className="mx-auto max-w-6xl space-y-5 p-4 pb-12">
@@ -332,6 +533,12 @@ export function AdventureScreen({
           </span>
           <span className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-1 text-xs font-semibold text-slate-200">
             Rerolls: <strong className="text-cyan-300">{run.rerollsRemaining}</strong>
+          </span>
+          <span
+            title="Current effective Luck modifier (L) shifting the 2:1 rarity ladder toward higher tiers"
+            className="rounded-xl border border-cyan-500/35 bg-cyan-950/25 px-3 py-1 text-xs font-semibold text-cyan-200"
+          >
+            Luck: <strong className="font-mono">{currentLuck >= 0 ? `+${currentLuck.toFixed(2)}` : currentLuck.toFixed(2)}</strong>
           </span>
           {bestWave > 0 && (
             <span className="rounded-xl border border-amber-500/30 bg-amber-950/20 px-3 py-1 text-xs font-semibold text-amber-200">
@@ -380,26 +587,42 @@ export function AdventureScreen({
         <div className="space-y-4 rounded-2xl border border-amber-500/40 bg-gradient-to-br from-amber-950/20 via-slate-900 to-slate-950 p-5 shadow-xl">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-300">
+              <div className="flex flex-wrap items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-300">
                 <Trophy className="h-4 w-4" />
                 Wave {run.wave} Cleared!
+                {run.nextEncounter.tier === 'boss' && (
+                  <span className="rounded-full border border-amber-400/60 bg-amber-500/20 px-2 py-0.5 text-[10px] font-black text-amber-200">
+                    Super Lucky Boss Roll!
+                  </span>
+                )}
               </div>
               <h2 className="mt-0.5 text-xl font-black text-white">
                 Choose 1 Expedition Reward
               </h2>
             </div>
-            <button
-              type="button"
-              disabled={run.rerollsRemaining <= 0}
-              onClick={() => {
-                playSfx('pop');
-                onUpdateRun(rerollAdventureRewards(run, db));
-              }}
-              className="flex items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-4 py-2 text-xs font-bold text-cyan-200 transition hover:bg-cyan-500/25 disabled:opacity-40"
-            >
-              <Dices className="h-4 w-4" />
-              Reroll ({run.rerollsRemaining} left)
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowOddsModal(true)}
+                title="View exact draw odds for all eligible cards (calculated on demand)"
+                aria-label="View draw odds"
+                className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-700 bg-slate-950 text-slate-300 transition hover:border-cyan-400 hover:text-cyan-200"
+              >
+                <HelpCircle className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                disabled={run.rerollsRemaining <= 0}
+                onClick={() => {
+                  playSfx('pop');
+                  onUpdateRun(rerollAdventureRewards(run, db));
+                }}
+                className="flex items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-4 py-2 text-xs font-bold text-cyan-200 transition hover:bg-cyan-500/25 disabled:opacity-40"
+              >
+                <Dices className="h-4 w-4" />
+                Reroll ({run.rerollsRemaining} left)
+              </button>
+            </div>
           </div>
 
           <div className="grid gap-4 md:grid-cols-3">
@@ -1227,6 +1450,13 @@ export function AdventureScreen({
           db={inspectModal.overrideDb}
           hero={inspectModal.hero}
           onClose={() => setInspectModal(null)}
+        />
+      )}
+      {showOddsModal && (
+        <DrawOddsModal
+          run={run}
+          db={db}
+          onClose={() => setShowOddsModal(false)}
         />
       )}
     </div>

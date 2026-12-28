@@ -1279,6 +1279,11 @@ export function DatabaseViewer({
                             ? '∞ Infinity (Stacks Uncapped)'
                             : `Base: ${baseMeta.label} · Unlock ${getTalentInitialCost(tal.tier)}pt · Max R${maxRLabel}`}
                         </span>
+                        {tal.progressionOnly && (
+                          <span className="rounded-lg border border-amber-500/45 bg-amber-500/15 px-2.5 py-1 text-xs font-semibold text-amber-200">
+                            Progression-Only
+                          </span>
+                        )}
                         {univ ? (
                           <span className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-xs font-semibold text-emerald-200">
                             Universal Talent

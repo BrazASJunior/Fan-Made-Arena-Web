@@ -923,6 +923,7 @@ export interface TalentDef extends FMThingBase {
   requiredTags?: string[]; // Tag-based access (e.g. ['Zerg', 'Support'])
   isUniversal?: boolean; // Explicit universal flag (true = every hero)
   isInfinity?: boolean; // Uncapped stackable talent; rarity determines +1..+5 stacks per pick
+  progressionOnly?: boolean; // Exclusive to HeroProgressionNode.talentIds; excluded from draft/roll/AI pools
   slotRequirements?: TalentSlotRequirement[]; // Semi-agnostic hero slot capability filters
   requiredMinStar?: number; // Optional 0..5 minimum hero star requirement
   requiredProgressionNodeId?: string; // Optional required evolution/progression node ID
@@ -1337,6 +1338,26 @@ export interface AdventureRunHistoryEntry {
   persistentSummary?: string;
 }
 
+export interface AdventureRollRules {
+  deckWeights: {
+    talent: number; // default 50
+    item: number; // default 25
+    hero: number; // default 25
+  };
+  talentSubBucketWeights: {
+    heroBound: number; // default 45
+    universal: number; // default 25
+    infinity: number; // default 30
+  };
+  ownedTalentWeightMultiplier: number; // default 4
+  luckPerWave: number; // default 0.03
+  eliteLuckBonus: number; // default 0.35
+  bossLuckBonus: number; // default 1.1
+  eliteEveryNWaves: number; // default 5
+  bossEveryNWaves: number; // default 20
+  cardsPerDraft: number; // default 3
+}
+
 export interface AdventureRunState {
   id: string;
   seed: number;
@@ -1344,6 +1365,7 @@ export interface AdventureRunState {
   victories: number;
   maxPartySize: number;
   phase: AdventurePhase;
+  rollRules?: AdventureRollRules;
   party: AdventurePartyMember[];
   stashItemIds: string[];
   rerollsRemaining: number;

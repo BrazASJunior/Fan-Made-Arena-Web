@@ -17,28 +17,30 @@ import {
 import { createBattleState } from '../battleEngine';
 
 describe('Roguelike Endless Adventure Mode', () => {
-  it('escalates encounter tiers, enemy talent budgets, and gear across waves', () => {
+  it('escalates encounter tiers, enemy talent budgets, and gear across waves (Elite every 5, Boss every 20)', () => {
     const db = createSeedDatabase();
     expect(getEncounterTier(1)).toBe('standard');
-    expect(getEncounterTier(3)).toBe('elite');
-    expect(getEncounterTier(5)).toBe('boss');
-    expect(getEncounterTier(6)).toBe('elite');
-    expect(getEncounterTier(10)).toBe('boss');
+    expect(getEncounterTier(5)).toBe('elite');
+    expect(getEncounterTier(10)).toBe('elite');
+    expect(getEncounterTier(15)).toBe('elite');
+    expect(getEncounterTier(20)).toBe('boss');
+    expect(getEncounterTier(25)).toBe('elite');
+    expect(getEncounterTier(40)).toBe('boss');
 
     const w1 = generateEncounterForWave(1, 3, db, 100);
-    const w3 = generateEncounterForWave(3, 3, db, 100);
     const w5 = generateEncounterForWave(5, 3, db, 100);
+    const w20 = generateEncounterForWave(20, 3, db, 100);
 
     expect(w1.tier).toBe('standard');
     expect(w1.enemyHeroIds.length).toBe(2); // softened Wave 1 for 3-hero squads
-    expect(w3.tier).toBe('elite');
-    expect(w5.tier).toBe('boss');
-    expect(w5.enemyHeroIds.length).toBe(3);
+    expect(w5.tier).toBe('elite');
+    expect(w20.tier).toBe('boss');
+    expect(w20.enemyHeroIds.length).toBeGreaterThanOrEqual(3);
 
     const w1Ranks = w1.enemyTalents.flat().reduce((s, a) => s + a.rank, 0);
-    const w5Ranks = w5.enemyTalents.flat().reduce((s, a) => s + a.rank, 0);
-    expect(w5Ranks).toBeGreaterThan(w1Ranks);
-    expect(w5.enemyItems.flat().length).toBeGreaterThan(w1.enemyItems.flat().length);
+    const w20Ranks = w20.enemyTalents.flat().reduce((s, a) => s + a.rank, 0);
+    expect(w20Ranks).toBeGreaterThan(w1Ranks);
+    expect(w20.enemyItems.flat().length).toBeGreaterThan(w1.enemyItems.flat().length);
   });
 
   it('never drafts locked prerequisite talents or mutually blocked choice talents', () => {

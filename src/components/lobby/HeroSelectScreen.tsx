@@ -982,7 +982,9 @@ export function HeroSelectScreen({ initialMode, onLaunchBattle }: HeroSelectScre
           const slotHeroId = sized[editingTalentSlot];
           const slotHero = db.heroes.find((h) => h.id === slotHeroId);
           if (!slotHero) return null;
-          const eligible = getEligibleTalentsForHero(slotHero.id, db);
+          const eligible = getEligibleTalentsForHero(slotHero.id, db).filter(
+            (t) => !t.progressionOnly
+          );
           const slotAllocs = trimAllocationsToBudget(
             activeSideTalents[editingTalentSlot] ?? [],
             talentBudget
