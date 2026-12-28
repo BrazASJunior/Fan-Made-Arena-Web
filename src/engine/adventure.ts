@@ -17,6 +17,14 @@ import {
   pruneHeroEquipment,
   transferOrSwapItem,
 } from './items';
+import {
+  applyHeroProgressionBase,
+  getNextProgressionOptions,
+  getStarUpgradeRarity,
+  MAX_HERO_STARS,
+  mergeProgressionAndDraftTalents,
+  resolveHeroProgression,
+} from './progression';
 import { createRng, type SeededRng } from './rng';
 import {
   allocateAiTalents,
@@ -36,7 +44,14 @@ export function loadAdventureRun(): AdventureRunState | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as AdventureRunState;
     if (!parsed || !Array.isArray(parsed.party) || parsed.party.length === 0) return null;
-    return parsed;
+    return {
+      ...parsed,
+      party: parsed.party.map((m) => ({
+        ...m,
+        stars: typeof m.stars === 'number' ? m.stars : 0,
+        progressionNodeIds: Array.isArray(m.progressionNodeIds) ? m.progressionNodeIds : [],
+      })),
+    };
   } catch {
     return null;
   }
@@ -155,26 +170,34 @@ export function buildAdventureEffectiveHero(
   overrideId?: string
 ): { hero: HeroDef; previewDb: GameDatabase } {
   const baseHero = db.heroes.find((h) => h.id === member.heroId) ?? db.heroes[0];
+  const { hero: progressedHero, attachedTalents } = applyHeroProgressionBase(
+    baseHero,
+    member.stars ?? 0,
+    member.progressionNodeIds ?? []
+  );
+
   const upgradedBase: HeroDef = {
-    ...structuredClone(baseHero),
+    ...progressedHero,
     stats: {
-      ...baseHero.stats,
-      maximumLife: Math.max(1, baseHero.stats.maximumLife + member.bonusMaxHp),
-      currentLife: Math.max(1, baseHero.stats.currentLife + member.bonusMaxHp),
-      speed: baseHero.stats.speed + member.bonusSpeed,
+      ...progressedHero.stats,
+      maximumLife: Math.max(1, progressedHero.stats.maximumLife + member.bonusMaxHp),
+      currentLife: Math.max(1, progressedHero.stats.currentLife + member.bonusMaxHp),
+      speed: progressedHero.stats.speed + member.bonusSpeed,
     },
-    itemSlots: Math.min(8, getHeroMaxItemSlots(baseHero) + member.bonusItemSlots),
+    itemSlots: Math.min(8, getHeroMaxItemSlots(progressedHero) + member.bonusItemSlots),
     talentIds: Array.from(
-      new Set([...(baseHero.talentIds ?? []), ...member.talents.map((t) => t.talentId)])
+      new Set([...(progressedHero.talentIds ?? []), ...member.talents.map((t) => t.talentId)])
     ),
   };
 
-  if (member.talents.length === 0) {
+  const mergedTalents = mergeProgressionAndDraftTalents(attachedTalents, member.talents, db);
+
+  if (mergedTalents.length === 0) {
     if (overrideId) upgradedBase.id = overrideId;
     return { hero: upgradedBase, previewDb: db };
   }
 
-  const { compiledHero, compiledDb } = compileHeroPreview(upgradedBase, member.talents, db);
+  const { compiledHero, compiledDb } = compileHeroPreview(upgradedBase, mergedTalents, db);
   if (overrideId) {
     compiledHero.id = overrideId;
   } else {
@@ -204,6 +227,8 @@ export function createAdventureRun(
     return {
       slotId: `adv_slot_${idx + 1}`,
       heroId,
+      stars: 0,
+      progressionNodeIds: [],
       talents: [],
       itemIds,
       bonusMaxHp: 0,
@@ -281,6 +306,9 @@ export function generateAdventureRewards(
   for (const member of run.party) {
     const baseHero = db.heroes.find((h) => h.id === member.heroId);
     if (!baseHero) continue;
+    const memberStars = member.stars ?? 0;
+    const memberNodeIds = member.progressionNodeIds ?? [];
+    const { attachedTalents } = applyHeroProgressionBase(baseHero, memberStars, memberNodeIds);
     const { hero: effectiveHero, previewDb } = buildAdventureEffectiveHero(member, db);
     const mergedHeroForLookup: HeroDef = {
       ...baseHero,
@@ -297,12 +325,20 @@ export function generateAdventureRewards(
       ...previewDb,
       heroes: previewDb.heroes.map((h) => (h.id === baseHero.id ? mergedHeroForLookup : h)),
     };
-    const eligible = getEligibleTalentsForHero(baseHero.id, tempDb);
+    const eligible = getEligibleTalentsForHero(baseHero.id, tempDb, {
+      stars: memberStars,
+      selectedNodeIds: memberNodeIds,
+    });
+    const combinedAllocations = mergeProgressionAndDraftTalents(
+      attachedTalents,
+      member.talents,
+      tempDb
+    );
 
     for (const tal of eligible) {
       const avail = evaluateTalentAvailability(
         tal,
-        member.talents,
+        combinedAllocations,
         Number.POSITIVE_INFINITY,
         tempDb
       );
@@ -341,11 +377,62 @@ export function generateAdventureRewards(
       };
     });
 
-  // 3. Recruit option when party has open space on even/boss waves
-  const canRecruit =
-    run.party.length < run.maxPartySize &&
-    db.heroes.length > 0 &&
-    (run.wave % 2 === 0 || tier === 'boss' || tier === 'elite');
+  // 3. Recruit & Star-Up candidates:
+  //    - New unowned heroes at 0★ (Common) when party has open space
+  //    - Existing party members < 5★ (1★=Common, 2★=Uncommon, 3★=Rare, 4★=Epic, 5★=Legendary)
+  //      with each valid evolution branch rolled as a separate card.
+  interface RecruitCandidate {
+    isStarUp: boolean;
+    heroId: string;
+    targetSlotId?: string;
+    targetStar: number;
+    targetNodeId?: string;
+    rarity: TalentTier;
+    weight: number;
+    key: string;
+  }
+  const recruitPool: RecruitCandidate[] = [];
+  const partyHeroIds = new Set(run.party.map((m) => m.heroId));
+
+  if (run.party.length < run.maxPartySize) {
+    for (const h of db.heroes) {
+      if (partyHeroIds.has(h.id)) continue;
+      const rarity = getStarUpgradeRarity(0);
+      recruitPool.push({
+        isStarUp: false,
+        heroId: h.id,
+        targetStar: 0,
+        rarity,
+        weight: getRarityWeightForWave(rarity, run.wave, tier),
+        key: `recruit:new:${h.id}`,
+      });
+    }
+  }
+
+  for (const member of run.party) {
+    const memberStars = member.stars ?? 0;
+    if (memberStars >= MAX_HERO_STARS) continue;
+    const baseHero = db.heroes.find((h) => h.id === member.heroId);
+    if (!baseHero) continue;
+    const options = getNextProgressionOptions(
+      baseHero,
+      memberStars,
+      member.progressionNodeIds ?? []
+    );
+    for (const opt of options) {
+      const rarity = getStarUpgradeRarity(opt.targetStar);
+      recruitPool.push({
+        isStarUp: true,
+        heroId: member.heroId,
+        targetSlotId: member.slotId,
+        targetStar: opt.targetStar,
+        targetNodeId: opt.node?.id,
+        rarity,
+        weight: getRarityWeightForWave(rarity, run.wave, tier),
+        key: `starup:${member.slotId}:${opt.targetStar}:${opt.node?.id ?? 'generic'}`,
+      });
+    }
+  }
 
   const drawTalentReward = () => {
     const remaining = talentPool.filter((c) => !usedKeys.has(c.key));
@@ -378,19 +465,19 @@ export function generateAdventureRewards(
   };
 
   const drawRecruitReward = () => {
-    const partyHeroIds = new Set(run.party.map((m) => m.heroId));
-    const unseen = db.heroes.filter((h) => !partyHeroIds.has(h.id));
-    const pool = unseen.length > 0 ? unseen : db.heroes;
-    if (pool.length === 0) return false;
-    const heroPick = pool[rng.rangeInt(0, pool.length - 1)];
-    const key = `recruit:${heroPick.id}`;
-    if (usedKeys.has(key)) return false;
-    usedKeys.add(key);
+    const remaining = recruitPool.filter((c) => !usedKeys.has(c.key));
+    if (remaining.length === 0) return false;
+    const pick = remaining[pickWeightedIndex(remaining, rng)];
+    usedKeys.add(pick.key);
     chosen.push({
       id: `rew_${run.wave}_${rerollOffset}_${chosen.length}`,
       kind: 'recruit',
-      rarity: 'rare',
-      heroId: heroPick.id,
+      rarity: pick.rarity,
+      heroId: pick.heroId,
+      isStarUp: pick.isStarUp,
+      targetSlotId: pick.targetSlotId,
+      targetStar: pick.targetStar,
+      targetNodeId: pick.targetNodeId,
     });
     return true;
   };
@@ -398,15 +485,15 @@ export function generateAdventureRewards(
   // Standard roguelike 3-card draft mix:
   // Slot 1: Talent
   drawTalentReward();
-  // Slot 2: Recruit (if eligible & ~50% roll or boss) or second Talent
-  if (canRecruit && (tier === 'boss' || rng.next() < 0.55)) {
+  // Slot 2: Recruit / Star-Up (if eligible & favored roll or Elite/Boss) or second Talent
+  if (recruitPool.length > 0 && (tier === 'boss' || tier === 'elite' || rng.next() < 0.55)) {
     if (!drawRecruitReward()) drawTalentReward();
   } else {
     drawTalentReward();
   }
-  // Slot 3: Gear Item (or another Talent / Recruit)
+  // Slot 3: Gear Item (or another Talent / Recruit / Star-Up)
   if (!drawItemReward()) {
-    if (!drawTalentReward() && run.party.length < run.maxPartySize) {
+    if (!drawTalentReward() && recruitPool.length > 0) {
       drawRecruitReward();
     }
   }
@@ -530,6 +617,8 @@ export function applyAdventureReward(
 
   let nextParty = run.party.map((m) => ({
     ...m,
+    stars: m.stars ?? 0,
+    progressionNodeIds: [...(m.progressionNodeIds ?? [])],
     talents: m.talents.map((t) => ({ ...t })),
     itemIds: [...m.itemIds],
   }));
@@ -580,7 +669,28 @@ export function applyAdventureReward(
     }
   } else if (reward.kind === 'recruit') {
     const heroDef = db.heroes.find((h) => h.id === reward.heroId);
-    if (heroDef && nextParty.length < run.maxPartySize) {
+    if (reward.isStarUp && reward.targetSlotId) {
+      const target = nextParty.find((m) => m.slotId === reward.targetSlotId);
+      if (target && heroDef) {
+        const prevStars = target.stars ?? 0;
+        const prevNodes = target.progressionNodeIds ?? [];
+        const prevName = resolveHeroProgression(heroDef, prevStars, prevNodes).name;
+
+        const nextStars = Math.min(MAX_HERO_STARS, reward.targetStar ?? prevStars + 1);
+        const nextNodes =
+          reward.targetNodeId && !prevNodes.includes(reward.targetNodeId)
+            ? [...prevNodes, reward.targetNodeId]
+            : prevNodes;
+        target.stars = nextStars;
+        target.progressionNodeIds = nextNodes;
+
+        const nextName = resolveHeroProgression(heroDef, nextStars, nextNodes).name;
+        summary =
+          prevName !== nextName
+            ? `Evolved ${prevName} → ${nextName} (${nextStars}★)`
+            : `Starred up ${nextName} (${nextStars}★)`;
+      }
+    } else if (heroDef && nextParty.length < run.maxPartySize) {
       const takenUnique: string[] = [
         ...nextStash,
         ...nextParty.flatMap((m) => m.itemIds),
@@ -589,13 +699,15 @@ export function applyAdventureReward(
       nextParty.push({
         slotId: `adv_slot_${nextParty.length + 1}_${run.wave}`,
         heroId: heroDef.id,
+        stars: 0,
+        progressionNodeIds: [],
         talents: [],
         itemIds: starterGear,
         bonusMaxHp: 0,
         bonusSpeed: 0,
         bonusItemSlots: 0,
       });
-      summary = `Recruited ${heroDef.name}`;
+      summary = `Recruited ${heroDef.name} (0★)`;
     }
   } else if (reward.kind === 'statBoost') {
     const target = nextParty.find((m) => m.slotId === reward.targetSlotId);
@@ -736,30 +848,36 @@ export function compileAdventureBattleConfig(
 } {
   const stagedDb = structuredClone(db);
   const allySlotHeroIds: string[] = [];
-  const allyTalents = run.party.map((m) => m.talents);
+  const allyTalents: typeof run.party[number]['talents'][] = [];
   const allyItems: string[][] = [];
   const takenAllyUnique: string[] = [];
 
   for (let i = 0; i < run.party.length; i++) {
     const m = run.party[i];
     const baseHero = stagedDb.heroes.find((h) => h.id === m.heroId) ?? stagedDb.heroes[0];
+    const { hero: progressedHero, attachedTalents } = applyHeroProgressionBase(
+      baseHero,
+      m.stars ?? 0,
+      m.progressionNodeIds ?? []
+    );
     const slotBaseId = `${baseHero.id}__adv_base_${i}`;
     const clonedHero: HeroDef = {
-      ...structuredClone(baseHero),
+      ...progressedHero,
       id: slotBaseId,
       stats: {
-        ...baseHero.stats,
-        maximumLife: Math.max(1, baseHero.stats.maximumLife + m.bonusMaxHp),
-        currentLife: Math.max(1, baseHero.stats.currentLife + m.bonusMaxHp),
-        speed: baseHero.stats.speed + m.bonusSpeed,
+        ...progressedHero.stats,
+        maximumLife: Math.max(1, progressedHero.stats.maximumLife + m.bonusMaxHp),
+        currentLife: Math.max(1, progressedHero.stats.currentLife + m.bonusMaxHp),
+        speed: progressedHero.stats.speed + m.bonusSpeed,
       },
-      itemSlots: Math.min(8, getHeroMaxItemSlots(baseHero) + m.bonusItemSlots),
+      itemSlots: Math.min(8, getHeroMaxItemSlots(progressedHero) + m.bonusItemSlots),
       talentIds: Array.from(
-        new Set([...(baseHero.talentIds ?? []), ...m.talents.map((t) => t.talentId)])
+        new Set([...(progressedHero.talentIds ?? []), ...m.talents.map((t) => t.talentId)])
       ),
     };
     stagedDb.heroes.push(clonedHero);
     allySlotHeroIds.push(slotBaseId);
+    allyTalents.push(mergeProgressionAndDraftTalents(attachedTalents, m.talents, stagedDb));
 
     const pruned = pruneHeroEquipment(clonedHero, m.itemIds, stagedDb, takenAllyUnique);
     for (const id of pruned) {

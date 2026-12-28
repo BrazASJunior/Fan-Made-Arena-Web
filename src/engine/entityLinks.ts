@@ -360,6 +360,11 @@ export function collectEntityReferences(
         pushRef({ collection: 'talents', id: tal.id });
       }
     }
+    for (const node of h.progression ?? []) {
+      for (const talId of node.talentIds ?? []) {
+        pushRef({ collection: 'talents', id: talId });
+      }
+    }
     for (const itemId of h.defaultItemIds ?? []) {
       pushRef({ collection: 'items', id: itemId });
     }
@@ -452,7 +457,12 @@ export function collectBacklinks(target: EntityRef, db: GameDatabase): EntityBac
         else if (target.collection === 'skills' && h.wSkillId === target.id) via = 'W · Signature';
         else if (target.collection === 'skills' && h.eSkillId === target.id) via = 'E · Auxiliary';
         else if (target.collection === 'skills' && h.rSkillId === target.id) via = 'R · Alternative';
-        else if (target.collection === 'talents') via = 'Talent Pool';
+        else if (target.collection === 'talents') {
+          const progNode = (h.progression ?? []).find((n) => (n.talentIds ?? []).includes(target.id));
+          via = progNode
+            ? `Progression (${progNode.star}★${progNode.name ? ' ' + progNode.name : ''})`
+            : 'Talent Pool';
+        }
         else if (target.collection === 'items' && (h.defaultItemIds ?? []).includes(target.id)) {
           via = 'Default Gear';
         }

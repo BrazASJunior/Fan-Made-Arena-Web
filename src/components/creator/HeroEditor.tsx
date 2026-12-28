@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Edit3, Package, Play, Plus, Save, Sparkles, Trash2, Unlink } from 'lucide-react';
+import { Edit3, Package, Play, Plus, Save, Sparkles, Star, Trash2, Unlink, X } from 'lucide-react';
 import { evaluateHeroBalance, evaluateSkillBalance, evaluateTraitBalance } from '../../engine/balance';
 import { describeElement } from '../../engine/describe';
 import { collectEntityReferences } from '../../engine/entityLinks';
@@ -12,6 +12,7 @@ import {
   isItemEquippable,
 } from '../../engine/items';
 import { buildStartingLifePresetsForMaxHp, getPresetsFromDb } from '../../engine/presets';
+import { getStarUpgradeRarity } from '../../engine/progression';
 import {
   getTalentHeroIds,
   getTalentMaxRank,
@@ -20,7 +21,16 @@ import {
   isTalentUniversal,
   TALENT_RARITY_META,
 } from '../../engine/talents';
-import type { EntityCollection, EntityRef, GameDatabase, HeroDef, SkillDef, TraitDef } from '../../types/game';
+import type {
+  EntityCollection,
+  EntityRef,
+  GameDatabase,
+  HeroDef,
+  HeroProgressionNode,
+  HeroProgressionStar,
+  SkillDef,
+  TraitDef,
+} from '../../types/game';
 import { resolveAssetUrl } from '../../utils/assets';
 import { RichEntityText } from '../common/RichEntityText';
 import { SearchableSelect } from '../common/SearchableSelect';
@@ -393,6 +403,345 @@ export function HeroEditor({
           })}
         </div>
       </div>
+
+      {/* Hero Progression & Branching Evolutions (1★ - 5★) */}
+      {(() => {
+        const nodes = [...(hero.progression ?? [])].sort((a, b) => a.star - b.star);
+        const setNodes = (next: HeroProgressionNode[]) => {
+          onChange({ ...hero, progression: next.length > 0 ? next : undefined });
+        };
+        const updateNode = (id: string, patch: Partial<HeroProgressionNode>) => {
+          setNodes((hero.progression ?? []).map((n) => (n.id === id ? { ...n, ...patch } : n)));
+        };
+        const removeNode = (id: string) => {
+          setNodes(
+            (hero.progression ?? [])
+              .filter((n) => n.id !== id)
+              .map((n) => (n.parentNodeId === id ? { ...n, parentNodeId: undefined } : n))
+          );
+        };
+        const addNode = () => {
+          const usedStars = new Set((hero.progression ?? []).map((n) => n.star));
+          const suggestedStar = ([1, 2, 3, 4, 5].find((s) => !usedStars.has(s as HeroProgressionStar)) ??
+            5) as HeroProgressionStar;
+          const newNode: HeroProgressionNode = {
+            id: `prog_${hero.id}_${Date.now().toString(36)}`,
+            star: suggestedStar,
+            name: '',
+            title: '',
+          };
+          setNodes([...(hero.progression ?? []), newNode]);
+        };
+
+        const allTalentOpts = (db.talents ?? []).map((t) => ({
+          value: t.id,
+          label: t.name,
+          subtitle: `${TALENT_RARITY_META[t.tier ?? 'common'].label} · Max R${getTalentMaxRank(t)}`,
+          keywords: t.text,
+        }));
+
+        return (
+          <div className="rounded-2xl border border-amber-500/35 bg-slate-900/90 p-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-300">
+                  <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+                  Hero Progression &amp; Evolutions ({nodes.length} stage{nodes.length === 1 ? '' : 's'} · 0★ Base → 5★ Max)
+                </h4>
+                <p className="text-[11px] text-slate-400">
+                  Define 1★–5★ skins, names, branches (via Parent Stage), tags, and attached Talents.
+                  All stat/gear bonuses come from Talents (cumulative by default unless a stage replaces prior talents).
+                  In Adventure: 0★/1★=Common · 2★=Uncommon · 3★=Rare · 4★=Epic · 5★=Legendary.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={addNode}
+                className="inline-flex items-center gap-1 rounded-lg bg-amber-500/20 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/30"
+              >
+                <Plus className="h-3.5 w-3.5" /> Add Evolution / Star Stage
+              </button>
+            </div>
+
+            {nodes.length === 0 ? (
+              <p className="rounded-lg border border-dashed border-slate-800 px-3 py-3 text-center text-xs text-slate-500">
+                No custom progression stages defined. Heroes can still generically star up 0★→5★ in Adventure,
+                or add stages above for evolutions like Charmeleon → Charizard → Mega X / Mega Y.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {nodes.map((node) => {
+                  const rarMeta = TALENT_RARITY_META[getStarUpgradeRarity(node.star)];
+                  const parentCandidates = nodes.filter((other) => other.id !== node.id && other.star < node.star);
+                  const attachedIds = node.talentIds ?? [];
+                  const availableTalentOpts = allTalentOpts.filter((o) => !attachedIds.includes(o.value));
+
+                  return (
+                    <div
+                      key={node.id}
+                      className={`rounded-xl border bg-slate-950/75 p-3.5 ${rarMeta.borderClass}`}
+                    >
+                      <div className="flex flex-wrap items-start gap-3">
+                        {/* Optional Stage Portrait */}
+                        <div className="flex flex-col items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onPickIcon(node.icon || hero.icon, (icon) => updateNode(node.id, { icon }))
+                            }
+                            className="group relative h-16 w-16 overflow-hidden rounded-xl border border-slate-700 hover:border-amber-400"
+                            title="Set stage portrait/skin (empty inherits previous stage)"
+                          >
+                            <img
+                              src={resolveAssetUrl(node.icon || hero.icon)}
+                              alt={node.name || `${node.star}★`}
+                              className="h-full w-full object-cover"
+                            />
+                            <span className="absolute inset-x-0 bottom-0 bg-black/75 py-0.5 text-[9px] text-amber-200 opacity-0 transition group-hover:opacity-100">
+                              Skin
+                            </span>
+                          </button>
+                          {node.icon && (
+                            <button
+                              type="button"
+                              onClick={() => updateNode(node.id, { icon: undefined })}
+                              className="text-[10px] text-slate-400 hover:text-rose-300"
+                            >
+                              Reset Skin
+                            </button>
+                          )}
+                        </div>
+
+                        {/* Fields */}
+                        <div className="grid flex-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                          <div>
+                            <label className="mb-0.5 block text-[10px] font-semibold text-slate-400">
+                              Star Tier
+                            </label>
+                            <div className="flex items-center gap-1.5">
+                              <select
+                                value={node.star}
+                                onChange={(e) => {
+                                  const nextStar = Number(e.target.value) as HeroProgressionStar;
+                                  const nextParent =
+                                    node.parentNodeId &&
+                                    (hero.progression ?? []).some(
+                                      (p) => p.id === node.parentNodeId && p.star < nextStar
+                                    )
+                                      ? node.parentNodeId
+                                      : undefined;
+                                  updateNode(node.id, { star: nextStar, parentNodeId: nextParent });
+                                }}
+                                className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs font-bold text-white"
+                              >
+                                {([1, 2, 3, 4, 5] as HeroProgressionStar[]).map((s) => (
+                                  <option key={s} value={s}>
+                                    {s}★ · {TALENT_RARITY_META[getStarUpgradeRarity(s)].label}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="mb-0.5 block text-[10px] font-semibold text-slate-400">
+                              Parent Stage (Branching)
+                            </label>
+                            <select
+                              value={node.parentNodeId ?? ''}
+                              onChange={(e) =>
+                                updateNode(node.id, { parentNodeId: e.target.value || undefined })
+                              }
+                              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-white"
+                            >
+                              <option value="">Any / Linear</option>
+                              {parentCandidates.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.star}★ {p.name || p.choiceLabel || p.id}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="mb-0.5 block text-[10px] font-semibold text-slate-400">
+                              Evolved Name (optional)
+                            </label>
+                            <input
+                              type="text"
+                              value={node.name ?? ''}
+                              placeholder={hero.name}
+                              onChange={(e) =>
+                                updateNode(node.id, { name: e.target.value || undefined })
+                              }
+                              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="mb-0.5 block text-[10px] font-semibold text-slate-400">
+                              Branch Label (optional)
+                            </label>
+                            <input
+                              type="text"
+                              value={node.choiceLabel ?? ''}
+                              placeholder="e.g. Mega X Path"
+                              onChange={(e) =>
+                                updateNode(node.id, { choiceLabel: e.target.value || undefined })
+                              }
+                              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="mb-0.5 block text-[10px] font-semibold text-slate-400">
+                              Evolved Title (optional)
+                            </label>
+                            <input
+                              type="text"
+                              value={node.title ?? ''}
+                              placeholder={hero.title}
+                              onChange={(e) =>
+                                updateNode(node.id, { title: e.target.value || undefined })
+                              }
+                              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="mb-0.5 block text-[10px] font-semibold text-slate-400">
+                              Add Tags (comma-separated)
+                            </label>
+                            <input
+                              type="text"
+                              value={(node.addTags ?? []).join(', ')}
+                              placeholder="Mega, Dragon..."
+                              onChange={(e) => {
+                                const tags = e.target.value
+                                  .split(',')
+                                  .map((s) => s.trim())
+                                  .filter(Boolean);
+                                updateNode(node.id, { addTags: tags.length > 0 ? tags : undefined });
+                              }}
+                              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="mb-0.5 block text-[10px] font-semibold text-slate-400">
+                              Remove Tags (comma-separated)
+                            </label>
+                            <input
+                              type="text"
+                              value={(node.removeTags ?? []).join(', ')}
+                              placeholder="Flying..."
+                              onChange={(e) => {
+                                const tags = e.target.value
+                                  .split(',')
+                                  .map((s) => s.trim())
+                                  .filter(Boolean);
+                                updateNode(node.id, { removeTags: tags.length > 0 ? tags : undefined });
+                              }}
+                              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="flex flex-col items-end gap-1.5">
+                          <span className={`rounded border px-2 py-0.5 text-[10px] font-bold ${rarMeta.badgeClass}`}>
+                            {node.star}★ · {rarMeta.label}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => removeNode(node.id)}
+                            className="rounded p-1 text-rose-400 hover:bg-rose-500/15"
+                            title="Delete progression stage"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Attached Talents */}
+                      <div className="mt-3 space-y-2 border-t border-slate-800/80 pt-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-violet-300">
+                              Attached Talents (active at Rank 1):
+                            </span>
+                            {attachedIds.length === 0 ? (
+                              <span className="text-[11px] text-slate-500">None</span>
+                            ) : (
+                              attachedIds.map((tid) => {
+                                const tDef = (db.talents ?? []).find((t) => t.id === tid);
+                                return (
+                                  <span
+                                    key={tid}
+                                    className="inline-flex items-center gap-1 rounded-md border border-violet-500/40 bg-violet-500/15 px-2 py-0.5 text-[11px] font-semibold text-violet-200"
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => onEditSubEntity('talents', tid)}
+                                      className="hover:underline"
+                                    >
+                                      {tDef?.name ?? tid}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const next = attachedIds.filter((id) => id !== tid);
+                                        updateNode(node.id, { talentIds: next.length > 0 ? next : undefined });
+                                      }}
+                                      className="text-violet-300 hover:text-rose-300"
+                                      title="Remove attached talent"
+                                    >
+                                      <X className="h-3 w-3" />
+                                    </button>
+                                  </span>
+                                );
+                              })
+                            )}
+                          </div>
+                          <label
+                            className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/70 px-2 py-1 text-[10px] font-semibold text-slate-300 hover:border-amber-500/40"
+                            title="When checked, clears talents attached by lower-star stages and uses only this stage's talents (and later stages)."
+                          >
+                            <input
+                              type="checkbox"
+                              checked={Boolean(node.replacePreviousTalents)}
+                              onChange={(e) =>
+                                updateNode(node.id, {
+                                  replacePreviousTalents: e.target.checked || undefined,
+                                })
+                              }
+                              className="rounded border-slate-600 bg-slate-950 text-amber-400"
+                            />
+                            Replace previous stages&apos; talents
+                          </label>
+                        </div>
+                        {availableTalentOpts.length > 0 && (
+                          <div className="max-w-sm">
+                            <SearchableSelect
+                              value=""
+                              onChange={(tid) => {
+                                if (!tid) return;
+                                updateNode(node.id, { talentIds: [...attachedIds, tid] });
+                              }}
+                              options={availableTalentOpts}
+                              placeholder="+ Attach talent to this stage..."
+                              searchPlaceholder="Search talents..."
+                            />
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Hero Talent Pool */}
       {(() => {

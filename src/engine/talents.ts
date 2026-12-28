@@ -26,6 +26,7 @@ import { type BalanceReport, evaluateHeroBalance } from './balance';
 import { getBalanceConfig } from './balanceConfig';
 import { getEffectiveDecisionConfig } from './decisions';
 import { describeActionFluid, describeEffect, describeTriggerRule } from './describe';
+import { getHeroMaxItemSlots } from './items';
 import {
   evaluateExpression,
   evaluateExpressionFloat,
@@ -447,23 +448,44 @@ export function heroSatisfiesSlotRequirement(
   return true;
 }
 
+export interface HeroProgressionContext {
+  stars: number;
+  selectedNodeIds: string[];
+}
+
 export function heroSatisfiesTalentRequirements(
   talent: TalentDef,
   hero: HeroDef,
-  db: GameDatabase
+  db: GameDatabase,
+  progression?: HeroProgressionContext
 ): boolean {
+  if (progression) {
+    if (talent.requiredMinStar && talent.requiredMinStar > 0 && progression.stars < talent.requiredMinStar) {
+      return false;
+    }
+    if (
+      talent.requiredProgressionNodeId &&
+      !progression.selectedNodeIds.includes(talent.requiredProgressionNodeId)
+    ) {
+      return false;
+    }
+  }
   const reqs = talent.slotRequirements;
   if (!reqs || reqs.length === 0) return true;
   return reqs.every((req) => heroSatisfiesSlotRequirement(hero, req, db));
 }
 
-export function getEligibleTalentsForHero(heroId: string, db: GameDatabase): TalentDef[] {
+export function getEligibleTalentsForHero(
+  heroId: string,
+  db: GameDatabase,
+  progression?: HeroProgressionContext
+): TalentDef[] {
   const hero = db.heroes.find((h) => h.id === heroId);
   const all = db.talents ?? [];
   const eligible = all.filter((t) => {
     const scopeOk = (hero ? isTalentBoundToHero(t, hero) : false) || isTalentUniversal(t);
     if (!scopeOk) return false;
-    return hero ? heroSatisfiesTalentRequirements(t, hero, db) : true;
+    return hero ? heroSatisfiesTalentRequirements(t, hero, db, progression) : true;
   });
   return eligible.sort((a, b) => {
     const aBound = hero && isTalentBoundToHero(a, hero) ? 0 : 1;
@@ -1027,6 +1049,11 @@ export function applyTalentPatchesToKit(
           }
           break;
         }
+        case 'modifyHeroItemSlots': {
+          const delta = evaluateRankExpr(patch.amountExpr, rank);
+          compiledHero.itemSlots = Math.max(0, Math.min(8, getHeroMaxItemSlots(compiledHero) + delta));
+          break;
+        }
 
         case 'modifyAction': {
           const actions = resolveActionsList(patch.targetType, patch.targetSkillId);
@@ -1495,6 +1522,11 @@ export function describeTalentPatch(patch: TalentPatch, db: GameDatabase, rank =
       const val = evaluateRankExpr(patch.amountExpr, rank);
       const sign = val >= 0 ? '+' : '';
       return `Hero ${patch.stat.replace('_', ' ')} ${sign}${val}`;
+    }
+    case 'modifyHeroItemSlots': {
+      const val = evaluateRankExpr(patch.amountExpr, rank);
+      const sign = val >= 0 ? '+' : '';
+      return `Hero Gear Slots ${sign}${val}`;
     }
     case 'modifyAction': {
       const targetName =

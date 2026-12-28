@@ -148,6 +148,13 @@ export function TalentEditor({
           amountExpr: '10 * rank',
         };
         break;
+      case 'modifyHeroItemSlots':
+        nextPatch = {
+          id: makePatchId(),
+          kind: 'modifyHeroItemSlots',
+          amountExpr: '1',
+        };
+        break;
       case 'modifyAction':
         nextPatch = {
           id: makePatchId(),
@@ -632,6 +639,71 @@ export function TalentEditor({
               </div>
             </div>
 
+            {/* Progression Gating (Optional Star / Evolution Requirement) */}
+            <div className="sm:col-span-2 lg:col-span-4">
+              <label className="mb-1 block text-xs font-medium text-slate-400">
+                Progression Gating (Optional — restrict talent to starred or evolved forms)
+              </label>
+              <div className="grid gap-2 rounded-lg border border-slate-800 bg-slate-950/60 p-2 sm:grid-cols-2">
+                <div>
+                  <label className="mb-0.5 block text-[10px] font-semibold text-slate-400">
+                    Min Hero Star
+                  </label>
+                  <select
+                    value={talent.requiredMinStar ?? 0}
+                    onChange={(e) => {
+                      const val = Number(e.target.value) || 0;
+                      onChange({
+                        ...talent,
+                        requiredMinStar: val > 0 ? val : undefined,
+                      });
+                    }}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                  >
+                    <option value={0}>Any Star (0★+)</option>
+                    {[1, 2, 3, 4, 5].map((s) => (
+                      <option key={s} value={s}>
+                        {s}★ or higher
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-0.5 block text-[10px] font-semibold text-slate-400">
+                    Required Evolution Stage
+                  </label>
+                  {(() => {
+                    const sourceHeroes = !universalFlag && boundHeroes.length > 0 ? boundHeroes : db.heroes;
+                    const nodeOpts = [
+                      { value: '', label: 'None (Any Evolution)', subtitle: 'No specific stage required' },
+                      ...sourceHeroes.flatMap((h) =>
+                        (h.progression ?? []).map((n) => ({
+                          value: n.id,
+                          label: `${h.name} · ${n.star}★ ${n.name || n.choiceLabel || n.id}`,
+                          subtitle: n.title || `${n.star}★ progression node`,
+                          keywords: `${h.name} ${n.name ?? ''} ${n.choiceLabel ?? ''}`,
+                        }))
+                      ),
+                    ];
+                    return (
+                      <SearchableSelect
+                        value={talent.requiredProgressionNodeId ?? ''}
+                        onChange={(val) =>
+                          onChange({
+                            ...talent,
+                            requiredProgressionNodeId: val || undefined,
+                          })
+                        }
+                        options={nodeOpts}
+                        placeholder="None (Any Evolution)"
+                        searchPlaceholder="Search evolution stages..."
+                      />
+                    );
+                  })()}
+                </div>
+              </div>
+            </div>
+
             {/* Semi-Agnostic Slot Capability Requirements */}
             <div className="sm:col-span-2 lg:col-span-4">
               <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
@@ -846,6 +918,7 @@ export function TalentEditor({
           {(
             [
               ['modifyHeroStat', '+ Hero Stat'],
+              ['modifyHeroItemSlots', '+ Gear Slots'],
               ['modifyEffect', '+ Edit Effect'],
               ['addEffect', '+ Add Effect'],
               ['removeEffect', '+ Remove Effect'],
@@ -977,6 +1050,23 @@ export function TalentEditor({
                       className="w-full rounded-lg border border-violet-500/40 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white"
                     />
                   </div>
+                </div>
+              )}
+
+              {patch.kind === 'modifyHeroItemSlots' && (
+                <div className="max-w-sm">
+                  <label className="mb-1 block text-[11px] text-slate-400">
+                    Gear Slot Delta Formula (uses <code className="text-violet-300">rank</code>, clamped 0–8)
+                  </label>
+                  <input
+                    type="text"
+                    value={patch.amountExpr}
+                    onChange={(e) =>
+                      updatePatch(idx, { ...patch, amountExpr: e.target.value })
+                    }
+                    placeholder="1"
+                    className="w-full rounded-lg border border-violet-500/40 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white"
+                  />
                 </div>
               )}
 

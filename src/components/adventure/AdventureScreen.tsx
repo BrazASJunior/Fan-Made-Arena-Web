@@ -13,6 +13,7 @@ import {
   Shield,
   Skull,
   Sparkles,
+  Star,
   Swords,
   Trash2,
   Trophy,
@@ -37,6 +38,10 @@ import {
   getHeroMaxItemSlots,
   getItemSlotCost,
 } from '../../engine/items';
+import {
+  formatStarBar,
+  resolveHeroProgression,
+} from '../../engine/progression';
 import {
   TALENT_RARITY_META,
   describeTalent,
@@ -548,7 +553,121 @@ export function AdventureScreen({
               }
 
               if (rew.kind === 'recruit') {
-                const h = db.heroes.find((x) => x.id === rew.heroId);
+                const baseHero = db.heroes.find((x) => x.id === rew.heroId);
+                if (rew.isStarUp && rew.targetSlotId && baseHero) {
+                  const member = run.party.find((m) => m.slotId === rew.targetSlotId);
+                  const prevStars = member?.stars ?? 0;
+                  const prevNodes = member?.progressionNodeIds ?? [];
+                  const targetStar = rew.targetStar ?? prevStars + 1;
+                  const nextNodes =
+                    rew.targetNodeId && !prevNodes.includes(rew.targetNodeId)
+                      ? [...prevNodes, rew.targetNodeId]
+                      : prevNodes;
+                  const prevRes = resolveHeroProgression(baseHero, prevStars, prevNodes);
+                  const nextRes = resolveHeroProgression(baseHero, targetStar, nextNodes);
+                  const targetNode = rew.targetNodeId
+                    ? (baseHero.progression ?? []).find((n) => n.id === rew.targetNodeId)
+                    : undefined;
+                  const isEvolution = nextRes.name !== prevRes.name;
+                  const attachedTalentDefs = (targetNode?.talentIds ?? [])
+                    .map((tid) => (db.talents ?? []).find((t) => t.id === tid))
+                    .filter((t): t is NonNullable<typeof t> => Boolean(t));
+
+                  return (
+                    <div
+                      key={rew.id}
+                      className={`flex flex-col justify-between gap-3 rounded-2xl border bg-slate-950/85 p-4 ${rarMeta.borderClass}`}
+                    >
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                            <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+                            {isEvolution ? 'Evolution' : 'Star Up'}
+                          </span>
+                          <span className={`rounded border px-2 py-0.5 text-[10px] font-bold ${rarMeta.badgeClass}`}>
+                            {rarMeta.label} · {targetStar}★
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-3">
+                          <img
+                            src={resolveAssetUrl(nextRes.icon)}
+                            alt={nextRes.name}
+                            className="h-12 w-12 shrink-0 rounded-xl border border-amber-500/50 object-cover"
+                          />
+                          <div className="min-w-0">
+                            <div className="truncate text-sm font-black text-white">
+                              {isEvolution ? `${prevRes.name} → ${nextRes.name}` : nextRes.name}
+                            </div>
+                            <div className="text-[11px] font-semibold text-amber-300">
+                              {prevStars}★ → {targetStar}★ ({formatStarBar(targetStar)})
+                            </div>
+                            {targetNode?.choiceLabel && (
+                              <span className="mt-0.5 inline-block rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200">
+                                {targetNode.choiceLabel}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-900/75 p-2.5 text-xs leading-relaxed text-slate-200">
+                          {(targetNode?.replacePreviousTalents ||
+                            (targetNode?.addTags?.length ?? 0) > 0 ||
+                            (targetNode?.removeTags?.length ?? 0) > 0) && (
+                            <div className="flex flex-wrap gap-1.5 text-[10px] font-semibold">
+                              {targetNode?.replacePreviousTalents && (
+                                <span className="rounded bg-rose-500/20 px-1.5 py-0.5 text-rose-200">
+                                  Replaces earlier stage talents
+                                </span>
+                              )}
+                              {(targetNode?.addTags ?? []).map((tg) => (
+                                <span
+                                  key={`add_${tg}`}
+                                  className="rounded bg-cyan-500/15 px-1.5 py-0.5 text-cyan-200"
+                                >
+                                  +{tg}
+                                </span>
+                              ))}
+                              {(targetNode?.removeTags ?? []).map((tg) => (
+                                <span
+                                  key={`rem_${tg}`}
+                                  className="rounded bg-rose-500/15 px-1.5 py-0.5 text-rose-200"
+                                >
+                                  -{tg}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          {attachedTalentDefs.length > 0 ? (
+                            attachedTalentDefs.map((td) => (
+                              <div key={td.id} className="text-[11px] text-slate-200">
+                                <span className="font-bold text-violet-300">{td.name}:</span>{' '}
+                                {describeTalent(td, db, 1)}
+                              </div>
+                            ))
+                          ) : (
+                            <div className="text-[11px] text-slate-300">
+                              Promotes {prevRes.name} to {targetStar}★ and unlocks higher-star talents.
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playSfx('major');
+                          setCampNotice(null);
+                          onUpdateRun(applyAdventureReward(run, rew.id, db));
+                        }}
+                        className="w-full rounded-xl bg-amber-500 py-2.5 text-xs font-black text-slate-950 shadow hover:bg-amber-400"
+                      >
+                        {isEvolution ? `Evolve to ${nextRes.name} (${targetStar}★)` : `Star Up to ${targetStar}★`}
+                      </button>
+                    </div>
+                  );
+                }
+
                 return (
                   <div
                     key={rew.id}
@@ -560,27 +679,27 @@ export function AdventureScreen({
                           <UserPlus className="h-3.5 w-3.5" /> New Recruit
                         </span>
                         <span className={`rounded border px-2 py-0.5 text-[10px] font-bold ${rarMeta.badgeClass}`}>
-                          Ally Joins Party
+                          {rarMeta.label} · 0★
                         </span>
                       </div>
 
                       <div className="flex items-center gap-3">
                         <img
-                          src={resolveAssetUrl(h?.icon)}
-                          alt={h?.name}
+                          src={resolveAssetUrl(baseHero?.icon)}
+                          alt={baseHero?.name}
                           className="h-12 w-12 shrink-0 rounded-xl border border-slate-700 object-cover"
                         />
                         <div className="min-w-0">
                           <div className="truncate text-sm font-black text-white">
-                            {h?.name ?? rew.heroId}
+                            {baseHero?.name ?? rew.heroId}
                           </div>
-                          <div className="text-[11px] text-slate-400">{h?.title}</div>
+                          <div className="text-[11px] text-slate-400">{baseHero?.title}</div>
                         </div>
                       </div>
 
                       <p className="rounded-xl border border-slate-800 bg-slate-900/75 p-2.5 text-xs leading-relaxed text-slate-300">
-                        HP {h?.stats.maximumLife ?? 100} · SPD {h?.stats.speed ?? 100} ·{' '}
-                        {getHeroMaxItemSlots(h)} Gear Slots. {h?.text}
+                        HP {baseHero?.stats.maximumLife ?? 100} · SPD {baseHero?.stats.speed ?? 100} ·{' '}
+                        {getHeroMaxItemSlots(baseHero)} Gear Slots. {baseHero?.text}
                       </p>
                     </div>
 
@@ -593,7 +712,7 @@ export function AdventureScreen({
                       }}
                       className="w-full rounded-xl bg-emerald-500 py-2.5 text-xs font-black text-slate-950 shadow hover:bg-emerald-400"
                     >
-                      Recruit Hero
+                      Recruit Hero (0★)
                     </button>
                   </div>
                 );
@@ -770,8 +889,14 @@ export function AdventureScreen({
                         className="h-14 w-14 rounded-xl border border-emerald-500/40 object-cover"
                       />
                       <div>
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <span className="text-sm font-black text-white">{hero.name}</span>
+                          <span
+                            title={`${member.stars ?? 0} / 5 Stars`}
+                            className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold tracking-tight text-amber-300"
+                          >
+                            {formatStarBar(member.stars ?? 0)} {member.stars ?? 0}★
+                          </span>
                           <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
                             #{memberIdx + 1}
                           </span>
@@ -796,32 +921,58 @@ export function AdventureScreen({
                     </button>
                   </div>
 
-                  {/* Active Talents */}
-                  <div className="space-y-1">
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-violet-300">
-                      Active Talents ({member.talents.length})
-                    </div>
-                    {member.talents.length === 0 ? (
-                      <div className="text-[11px] text-slate-500">None yet — win waves to draft talents.</div>
-                    ) : (
-                      <div className="flex flex-wrap gap-1.5">
-                        {member.talents.map((alloc) => {
-                          const tDef = (db.talents ?? []).find((t) => t.id === alloc.talentId);
-                          const rar = getEffectiveRarityAtRank(tDef?.tier, alloc.rank);
-                          const meta = TALENT_RARITY_META[rar];
-                          return (
-                            <span
-                              key={alloc.talentId}
-                              title={tDef ? describeTalent(tDef, db, alloc.rank) : ''}
-                              className={`rounded-lg border px-2 py-0.5 text-[11px] font-bold ${meta.badgeClass}`}
-                            >
-                              {tDef?.name ?? alloc.talentId} R{alloc.rank}
-                            </span>
-                          );
-                        })}
+                  {/* Active Talents (Drafted + Progression-Attached) */}
+                  {(() => {
+                    const baseHero = db.heroes.find((h) => h.id === member.heroId);
+                    const progTalentIds = baseHero
+                      ? resolveHeroProgression(
+                          baseHero,
+                          member.stars ?? 0,
+                          member.progressionNodeIds ?? []
+                        ).attachedTalentIds
+                      : [];
+                    const totalCount = member.talents.length + progTalentIds.length;
+                    return (
+                      <div className="space-y-1">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-violet-300">
+                          Active Talents ({totalCount})
+                        </div>
+                        {totalCount === 0 ? (
+                          <div className="text-[11px] text-slate-500">None yet — win waves to draft talents.</div>
+                        ) : (
+                          <div className="flex flex-wrap gap-1.5">
+                            {progTalentIds.map((tid, idx) => {
+                              const tDef = (db.talents ?? []).find((t) => t.id === tid);
+                              return (
+                                <span
+                                  key={`prog_${tid}_${idx}`}
+                                  title={tDef ? describeTalent(tDef, db, 1) : ''}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-amber-500/45 bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold text-amber-200"
+                                >
+                                  <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
+                                  {tDef?.name ?? tid}
+                                </span>
+                              );
+                            })}
+                            {member.talents.map((alloc) => {
+                              const tDef = (db.talents ?? []).find((t) => t.id === alloc.talentId);
+                              const rar = getEffectiveRarityAtRank(tDef?.tier, alloc.rank);
+                              const meta = TALENT_RARITY_META[rar];
+                              return (
+                                <span
+                                  key={alloc.talentId}
+                                  title={tDef ? describeTalent(tDef, db, alloc.rank) : ''}
+                                  className={`rounded-lg border px-2 py-0.5 text-[11px] font-bold ${meta.badgeClass}`}
+                                >
+                                  {tDef?.name ?? alloc.talentId} R{alloc.rank}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </div>
+                    );
+                  })()}
 
                   {/* Equipped Gear + Camp Swap / Unequip Controls */}
                   <div className="space-y-1.5">

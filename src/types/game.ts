@@ -665,6 +665,48 @@ export interface TraitDef extends FMThingBase {
   triggers?: TriggerRule[];
 }
 
+export type HeroProgressionStar = 1 | 2 | 3 | 4 | 5;
+
+export interface HeroProgressionNode {
+  id: string;
+  star: HeroProgressionStar;
+  parentNodeId?: string;
+  choiceLabel?: string;
+  name?: string;
+  title?: string;
+  icon?: string;
+  addTags?: string[];
+  removeTags?: string[];
+  replacePreviousTalents?: boolean;
+  talentIds?: string[];
+}
+
+export interface PersistentHeroModifiers {
+  stats?: Partial<Record<StatusKey, number>>;
+  power?: Partial<Record<StatForceKey, number>>;
+  bonus?: Partial<Record<StatForceKey, number>>;
+  resistance?: Partial<Record<StatForceKey, number>>;
+  vulnerability?: Partial<Record<StatForceKey, number>>;
+  questCounters?: Record<string, number>;
+}
+
+export interface HeroProgressionState {
+  heroId: string;
+  stars: number; // 0..5
+  selectedNodeIds: string[];
+  persistentMods?: PersistentHeroModifiers;
+  xp?: number;
+}
+
+export interface AccountProfile {
+  accountId: string;
+  xp: number;
+  unlockedHeroIds: string[];
+  unlockedTalentIds: string[];
+  ownedItemIds: string[];
+  heroProgression: Record<string, HeroProgressionState>;
+}
+
 export interface HeroDef extends FMThingBase {
   universeId: string;
   stats: CharacterBaseStats;
@@ -676,6 +718,7 @@ export interface HeroDef extends FMThingBase {
   rSkillId: string;
   tags?: string[];
   talentIds?: string[];
+  progression?: HeroProgressionNode[];
   itemSlots?: number; // Default 3 equippable item slots
   defaultItemIds?: string[]; // Hero's default starting gear loadout
   equippedItemIds?: string[]; // Runtime/match snapshot override
@@ -723,6 +766,10 @@ export type TalentPatch = TalentPatchBase &
         kind: 'modifyHeroStat';
         stat: StatusKey;
         amountExpr: string; // e.g. "10 * rank"
+      }
+    | {
+        kind: 'modifyHeroItemSlots';
+        amountExpr: string; // e.g. "1" or "rank"
       }
     | {
         kind: 'modifyAction';
@@ -834,6 +881,8 @@ export interface TalentDef extends FMThingBase {
   requiredTags?: string[]; // Tag-based access (e.g. ['Zerg', 'Support'])
   isUniversal?: boolean; // Explicit universal flag (true = every hero)
   slotRequirements?: TalentSlotRequirement[]; // Semi-agnostic hero slot capability filters
+  requiredMinStar?: number; // Optional 0..5 minimum hero star requirement
+  requiredProgressionNodeId?: string; // Optional required evolution/progression node ID
   blockedTalentIds?: string[]; // Mutually exclusive choices (symmetric)
   requiredTalents?: TalentPrerequisite[]; // Prerequisites that must be met
   maxRank: number; // Derived from TALENT_RARITY_LADDER for the base tier
@@ -1176,6 +1225,9 @@ export type AdventurePhase = 'camp' | 'reward' | 'gameover';
 export interface AdventurePartyMember {
   slotId: string;
   heroId: string;
+  stars?: number; // 0..5 (default 0)
+  progressionNodeIds?: string[]; // Selected evolution/progression node IDs (default [])
+  persistentMods?: PersistentHeroModifiers;
   talents: HeroTalentAllocation[];
   itemIds: string[];
   bonusMaxHp: number;
@@ -1203,6 +1255,10 @@ export type AdventureRewardOption =
       kind: 'recruit';
       rarity: TalentTier;
       heroId: string;
+      isStarUp?: boolean;
+      targetSlotId?: string;
+      targetStar?: number;
+      targetNodeId?: string;
     }
   | {
       id: string;

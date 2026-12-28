@@ -8,6 +8,7 @@ import {
   Pencil,
   Search,
   Sparkles,
+  Star,
   Swords,
   Zap,
 } from 'lucide-react';
@@ -42,8 +43,14 @@ import {
   resolveDecisionOptionIcon,
 } from '../../engine/decisions';
 import {
+  applyHeroProgressionBase,
+  getProgressionPathToNode,
+  getStarUpgradeRarity,
+} from '../../engine/progression';
+import {
   TALENT_RARITY_META,
   TALENT_SLOT_LABELS,
+  compileHeroPreview,
   describeTalent,
   describeTalentPatch,
   evaluateTalentBalanceDelta,
@@ -57,6 +64,7 @@ import {
 } from '../../engine/talents';
 import {
   ITEM_SLOT_TYPE_META,
+  getHeroMaxItemSlots,
   getItemSlotCost,
   isItemEquippable,
 } from '../../engine/items';
@@ -109,12 +117,14 @@ export function DatabaseViewer({
   const [activeKitSlot, setActiveKitSlot] = useState<'TRAIT' | 'Q' | 'W' | 'E' | 'R'>('TRAIT');
   const [showAllHeroSkills, setShowAllHeroSkills] = useState(false);
   const [showEntityLore, setShowEntityLore] = useState(false);
+  const [previewProgressionNodeId, setPreviewProgressionNodeId] = useState<string | null>(null);
 
   useEffect(() => {
     setActiveHeroPanel('none');
     setActiveKitSlot('TRAIT');
     setShowAllHeroSkills(false);
     setShowEntityLore(false);
+    setPreviewProgressionNodeId(null);
   }, [selectedRef.collection, selectedRef.id]);
 
   useEffect(() => {
@@ -849,6 +859,153 @@ export function DatabaseViewer({
                   </div>
                 )}
 
+              {/* Hero Progression Tree / Star Preview (0★ - 5★) */}
+              {selectedRef.collection === 'heroes' && (() => {
+                const hero = selectedEntity as HeroDef;
+                const nodes = [...(hero.progression ?? [])].sort((a, b) => a.star - b.star);
+                if (nodes.length === 0) return null;
+
+                const previewPath = previewProgressionNodeId
+                  ? getProgressionPathToNode(hero, previewProgressionNodeId)
+                  : null;
+                const previewRes = previewPath
+                  ? applyHeroProgressionBase(hero, previewPath.stars, previewPath.selectedNodeIds)
+                  : null;
+                const compiledPreview = previewRes
+                  ? compileHeroPreview(previewRes.hero, previewRes.attachedTalents, db).compiledHero
+                  : null;
+                const previewNode = previewProgressionNodeId
+                  ? nodes.find((n) => n.id === previewProgressionNodeId)
+                  : undefined;
+
+                return (
+                  <div className="space-y-3 rounded-xl border border-amber-500/35 bg-amber-950/15 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-amber-300">
+                        <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+                        Progression &amp; Evolutions (0★ – 5★)
+                      </h4>
+                      <span className="text-[11px] text-slate-400">
+                        Click a stage to preview evolved form &amp; attached talents
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setPreviewProgressionNodeId(null)}
+                        className={`rounded-lg border px-2.5 py-1 text-xs font-bold transition ${
+                          previewProgressionNodeId === null
+                            ? 'border-amber-400 bg-amber-500/25 text-amber-200'
+                            : 'border-slate-700 bg-slate-950/70 text-slate-300 hover:border-slate-500'
+                        }`}
+                      >
+                        0★ Base ({hero.name})
+                      </button>
+                      {nodes.map((node) => {
+                        const rarMeta = TALENT_RARITY_META[getStarUpgradeRarity(node.star)];
+                        const parent = node.parentNodeId
+                          ? nodes.find((n) => n.id === node.parentNodeId)
+                          : undefined;
+                        const active = previewProgressionNodeId === node.id;
+                        return (
+                          <button
+                            key={node.id}
+                            type="button"
+                            onClick={() => setPreviewProgressionNodeId(node.id)}
+                            title={parent ? `Branches from ${parent.star}★ ${parent.name || parent.id}` : undefined}
+                            className={`rounded-lg border px-2.5 py-1 text-xs font-bold transition ${
+                              active
+                                ? 'border-amber-400 bg-amber-500/30 text-white'
+                                : `${rarMeta.badgeClass} opacity-85 hover:opacity-100`
+                            }`}
+                          >
+                            {node.star}★ {node.name || node.choiceLabel || `Stage`}
+                            {node.choiceLabel && node.name ? ` (${node.choiceLabel})` : ''}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {previewRes && compiledPreview && previewNode && (
+                      <div className="flex flex-col gap-3 rounded-xl border border-amber-500/30 bg-slate-950/80 p-3 sm:flex-row sm:items-center">
+                        <img
+                          src={resolveAssetUrl(compiledPreview.icon)}
+                          alt={compiledPreview.name}
+                          className="h-16 w-16 shrink-0 rounded-xl border border-amber-500/50 object-cover"
+                        />
+                        <div className="min-w-0 flex-1 space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-black text-white">
+                              {compiledPreview.name}
+                            </span>
+                            <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
+                              {previewPath!.stars}★ · {TALENT_RARITY_META[getStarUpgradeRarity(previewPath!.stars)].label}
+                            </span>
+                            {previewNode.choiceLabel && (
+                              <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200">
+                                {previewNode.choiceLabel}
+                              </span>
+                            )}
+                            {previewNode.replacePreviousTalents && (
+                              <span className="rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-200">
+                                Replaces prior talents
+                              </span>
+                            )}
+                          </div>
+                          {compiledPreview.title && (
+                            <div className="text-xs text-slate-400">{compiledPreview.title}</div>
+                          )}
+                          <div className="flex flex-wrap gap-2 text-[11px] font-semibold">
+                            <span className="text-emerald-300">
+                              HP {compiledPreview.stats.maximumLife}
+                            </span>
+                            <span className="text-sky-300">
+                              SPD {compiledPreview.stats.speed}
+                            </span>
+                            <span className="text-purple-300">
+                              Gear {getHeroMaxItemSlots(compiledPreview)}
+                            </span>
+                            {previewRes.resolved.addedTags.map((tg) => (
+                              <span
+                                key={`add_${tg}`}
+                                className="rounded bg-cyan-500/15 px-1.5 py-0.5 text-[10px] text-cyan-200"
+                              >
+                                +{tg}
+                              </span>
+                            ))}
+                            {previewRes.resolved.removedTags.map((tg) => (
+                              <span
+                                key={`rem_${tg}`}
+                                className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] text-rose-200"
+                              >
+                                -{tg}
+                              </span>
+                            ))}
+                          </div>
+                          {previewRes.resolved.attachedTalentIds.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-violet-300">
+                                Active Stage Talents:
+                              </span>
+                              {previewRes.resolved.attachedTalentIds.map((tid, tidIdx) => (
+                                <EntityLink
+                                  key={`${tid}_${tidIdx}`}
+                                  entityRef={{ collection: 'talents', id: tid }}
+                                  db={db}
+                                  variant="pill"
+                                  onNavigate={navigateTo}
+                                />
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
               {/* COMPACT HERO KIT ICON BAR + SINGLE-CARD PREVIEW */}
               {selectedRef.collection === 'heroes' && (() => {
                 const hero = selectedEntity as HeroDef;
@@ -1166,8 +1323,32 @@ export function DatabaseViewer({
 
                     {((tal.slotRequirements?.length ?? 0) > 0 ||
                       (tal.requiredTalents?.length ?? 0) > 0 ||
+                      (tal.requiredMinStar ?? 0) > 0 ||
+                      Boolean(tal.requiredProgressionNodeId) ||
                       symmetricBlockedIds.length > 0) && (
                       <div className="flex flex-wrap gap-3 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2">
+                        {(tal.requiredMinStar ?? 0) > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-200">
+                              Requires {tal.requiredMinStar}★+
+                            </span>
+                          </div>
+                        )}
+                        {tal.requiredProgressionNodeId && (() => {
+                          const ownerHero = db.heroes.find((h) =>
+                            (h.progression ?? []).some((n) => n.id === tal.requiredProgressionNodeId)
+                          );
+                          const node = ownerHero?.progression?.find(
+                            (n) => n.id === tal.requiredProgressionNodeId
+                          );
+                          return (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-200">
+                                Stage: {node ? `${node.star}★ ${node.name || node.choiceLabel || node.id}` : tal.requiredProgressionNodeId}
+                              </span>
+                            </div>
+                          );
+                        })()}
                         {(tal.slotRequirements?.length ?? 0) > 0 && (
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="text-[11px] font-bold uppercase tracking-wider text-cyan-300">
