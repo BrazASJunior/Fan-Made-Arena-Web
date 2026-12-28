@@ -719,7 +719,7 @@ describe('Phase 2: Infinity Talents & 5 Non-Infinity Legendary Agnostic Talents'
       ],
     };
     const migrated = migrateDatabaseToLatest(v9);
-    expect(migrated.version).toBe(10);
+    expect(migrated.version).toBeGreaterThanOrEqual(10);
     expect(migrated.talents!.find((t) => t.id === 'talent_univ_twin_strikes')?.name).toBe(
       'Echoing Blows'
     );

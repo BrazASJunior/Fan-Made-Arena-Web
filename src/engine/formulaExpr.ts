@@ -622,6 +622,16 @@ function evalNode(node: ExprNode, ctx: FormulaEvalContext): number {
           if (!id) return 0;
           return ctx.state.activeFields.some((f) => f.defId === id) ? 1 : 0;
         }
+        case 'questcounter': {
+          if (args.length >= 2) {
+            const ch = resolveCharacterArg(args[0], ctx);
+            const key = resolveStringArg(args[1]);
+            return safeNum(ch && key ? ch.questCounters?.[key] ?? 0 : 0);
+          }
+          const key = resolveStringArg(args[0]);
+          const ch = ctx.holder ?? ctx.triggerTarget ?? ctx.triggerCaster;
+          return safeNum(ch && key ? ch.questCounters?.[key] ?? 0 : 0);
+        }
         case 'thisvar': {
           const key = resolveStringArg(args[0]);
           if (!key) return 0;

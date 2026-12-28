@@ -30,6 +30,7 @@ import {
   swapAdventurePartyItem,
   unequipMemberItemToStash,
 } from '../../engine/adventure';
+import { formatPersistentDeltaSummary } from '../../engine/battleEngine';
 import { describeElement } from '../../engine/describe';
 import {
   ITEM_SLOT_TYPE_META,
@@ -929,6 +930,29 @@ export function AdventureScreen({
                     </button>
                   </div>
 
+                  {/* Permanent / Quest Progress Strip */}
+                  {(() => {
+                    const lines = formatPersistentDeltaSummary(member.persistentMods);
+                    if (lines.length === 0) return null;
+                    return (
+                      <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/20 px-2.5 py-1.5">
+                        <div className="mb-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                          Permanent &amp; Quest Progress
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {lines.map((line, i) => (
+                            <span
+                              key={i}
+                              className="rounded border border-emerald-500/30 bg-emerald-950/60 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-100"
+                            >
+                              {line}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   {/* Active Talents (Drafted + Progression-Attached) */}
                   {(() => {
                     const baseHero = db.heroes.find((h) => h.id === member.heroId);
@@ -1191,6 +1215,7 @@ export function AdventureScreen({
                 <strong>Wave {entry.wave}</strong> ({entry.tier}) ·{' '}
                 {entry.outcome === 'victory' ? `Cleared T${entry.turns}` : `Fell T${entry.turns}`}
                 {entry.rewardSummary ? ` → ${entry.rewardSummary}` : ''}
+                {entry.persistentSummary ? ` · [${entry.persistentSummary}]` : ''}
               </div>
             ))}
           </div>

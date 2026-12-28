@@ -566,12 +566,14 @@ export function describeEffect(
     ? 'everyone'
     : crossed.targetPhrase;
 
+  const formatForceToken = (f?: string) =>
+    f === 'RandomAtomic' ? 'random' : f ?? 'Slashing';
   const forceStr =
     options?.dynamicBindings?.force === 'FromTrigger'
       ? 'triggering'
       : fx.secondaryForce
-      ? `${fx.force ?? 'Slashing'}+${fx.secondaryForce}`
-      : fx.force ?? 'Slashing';
+      ? `${formatForceToken(fx.force)}+${formatForceToken(fx.secondaryForce)}`
+      : formatForceToken(fx.force);
 
   let core = '';
   switch (fx.type) {
@@ -786,6 +788,15 @@ export function describeEffect(
     } else if (el.duration > 0) {
       body += ` for ${el.duration} turn${el.duration === 1 ? '' : 's'}`;
     }
+  }
+
+  if (fx.persistent) {
+    const capText = fx.persistentCapFormula
+      ? describeFormula(fx.persistentCapFormula, db, { triggerEvent: options?.triggerEvent })
+      : fx.persistentCap !== undefined
+      ? `${fx.persistentCap}`
+      : '';
+    body += capText ? `, permanently (up to ${capText} total)` : ', permanently';
   }
 
   if (options?.includeChancePrefix && fx.absoluteChance && fx.chance < 100) {
@@ -1039,6 +1050,21 @@ export function describeReaction(
         else if (reaction.operation === 'subtract') out = `subtract ${fText} from variable "${key}"`;
         else out = `set variable "${key}" to ${fText}`;
       }
+      break;
+    }
+    case 'advanceQuest': {
+      const rewardText = describeEffect(reaction.rewardEffect, db, undefined, {
+        lowercase: true,
+        triggerEvent,
+      });
+      const srcLabel = reaction.amountFormula
+        ? describeFormula(reaction.amountFormula, db, {
+            triggerEvent,
+            useShortPronoun: options?.useShortPronoun,
+            triggerReference: Boolean(triggerEvent),
+          })
+        : 'progress';
+      out = `every ${reaction.threshold} ${srcLabel} (${reaction.questKey}), ${rewardText}`;
       break;
     }
   }

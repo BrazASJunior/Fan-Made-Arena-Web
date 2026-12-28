@@ -321,6 +321,72 @@ export function createPhase2UniversalTalents(): TalentDef[] {
           forbidConsecutiveUse: true,
         },
       ],
+    },
+    {
+      id: 'talent_squirtle_torrent_quest',
+      name: 'Torrential Temperance',
+      title: 'Squirtle Quest Talent · Torrent',
+      text: 'Every 200 Pressure you gain permanently grants you +1 random Resistance (up to 100/200/300/400/500 total depending on rank). Partial progress persists between battles.',
+      icon: './assets/images/skills/Torrent.jpeg',
+      links: [
+        { collection: 'buffs', id: 'buff_torrent' },
+        { collection: 'buffs', id: 'buff_pressure' },
+      ],
+      heroIds: ['hero_squirtle'],
+      isUniversal: false,
+      isInfinity: false,
+      tier: 'common',
+      maxRank: 5,
+      patches: [
+        {
+          id: 'tp_sq_torrent_quest',
+          kind: 'addTrigger',
+          targetType: 'element',
+          targetElementId: 'buff_torrent',
+          trigger: {
+            id: 'trig_torrent_pressure_quest',
+            label: 'Torrent Pressure Quest',
+            event: 'GettingApplied',
+            conditions: [
+              {
+                id: 'cond_torrent_is_pressure',
+                mode: 'property',
+                property: 'EffectElementId',
+                operator: '==',
+                value: 'buff_pressure',
+              },
+            ],
+            reactions: [
+              {
+                kind: 'advanceQuest',
+                questKey: 'torrent_pressure',
+                threshold: 200,
+                rewardEffect: {
+                  id: 'fx_torrent_quest_res',
+                  type: 'Resistance',
+                  classification: 'Instant',
+                  order: 0,
+                  absolutePriority: false,
+                  priority: 0,
+                  absoluteChance: true,
+                  chance: 100,
+                  accuracy: 100,
+                  caster: 'Caster',
+                  target: 'Self',
+                  decisionBound: 0,
+                  intensity: 1,
+                  operation: 'Add',
+                  force: 'RandomAtomic',
+                  canCrit: false,
+                  persistent: true,
+                  persistentKey: 'torrent_pressure_res',
+                  persistentCapFormula: { mode: 'expr', expression: '100 * rank' },
+                },
+              },
+            ],
+          },
+        },
+      ],
     }
   );
 

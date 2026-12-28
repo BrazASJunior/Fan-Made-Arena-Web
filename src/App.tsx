@@ -85,6 +85,7 @@ export function App() {
         enemyHeroIds: compiled.enemyHeroIds,
         allyItems: compiled.allyItems,
         enemyItems: compiled.enemyItems,
+        allyPersistentMods: compiled.allyPersistentMods,
         matchDb: compiled.matchDb,
         adventureMeta: {
           wave: compiled.wave,
@@ -244,8 +245,14 @@ export function App() {
               }}
               onAdventureResult={
                 activeMatch.adventureMeta && adventureRun
-                  ? ({ outcome, turns }) => {
-                      const nextRun = recordAdventureBattleOutcome(adventureRun, outcome, turns, db);
+                  ? ({ outcome, turns, persistentUpdates }) => {
+                      const nextRun = recordAdventureBattleOutcome(
+                        adventureRun,
+                        outcome,
+                        turns,
+                        db,
+                        persistentUpdates
+                      );
                       updateAdventureRun(nextRun);
                       transitionScreen(() => {
                         setActiveMatch(null);

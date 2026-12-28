@@ -21,6 +21,8 @@ import {
   advanceAtbUntilNextHumanTurn,
   ATB_THRESHOLD,
   createBattleState,
+  extractAllyPersistentUpdates,
+  formatPersistentDeltaSummary,
   previewAtbTimeline,
   submitActionOrder,
 } from '../../engine/battleEngine';
@@ -29,6 +31,7 @@ import { describeSkillOrTrait } from '../../engine/describe';
 import { ALL_DENIALS, ALL_PROTECTIONS, SKILL_SLOT_META } from '../../engine/taxonomy';
 import type {
   ActiveElementInstance,
+  AdventurePersistentUpdate,
   BattleCharacter,
   BattleSnapshot,
   BattleState,
@@ -47,7 +50,11 @@ import type { MatchLaunchConfig } from '../lobby/HeroSelectScreen';
 interface BattleScreenProps {
   config: MatchLaunchConfig;
   onExit: () => void;
-  onAdventureResult?: (result: { outcome: 'victory' | 'defeat'; turns: number }) => void;
+  onAdventureResult?: (result: {
+    outcome: 'victory' | 'defeat';
+    turns: number;
+    persistentUpdates?: AdventurePersistentUpdate[];
+  }) => void;
 }
 
 const SPEED_MS: Record<string, number> = {
@@ -149,6 +156,8 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
     const start = createBattleState(config.allyHeroIds, config.enemyHeroIds, db, config.seed, {
       allyItems: config.allyItems,
       enemyItems: config.enemyItems,
+      allyPersistentMods: config.allyPersistentMods,
+      enemyPersistentMods: config.enemyPersistentMods,
     });
     const advanced = advanceAtbUntilNextHumanTurn(start.state, db, stopOpts);
     return {
@@ -344,6 +353,8 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
     const start = createBattleState(config.allyHeroIds, config.enemyHeroIds, db, newSeed, {
       allyItems: config.allyItems,
       enemyItems: config.enemyItems,
+      allyPersistentMods: config.allyPersistentMods,
+      enemyPersistentMods: config.enemyPersistentMods,
     });
     const advanced = advanceAtbUntilNextHumanTurn(start.state, db, stopOpts);
     setBattleState(advanced.state);
@@ -1140,6 +1151,33 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
             <p className="mt-2 text-sm text-slate-300">
               Battle finished on Turn {displayedSnapshot.turn}.
             </p>
+            {(() => {
+              const updates = extractAllyPersistentUpdates(battleState);
+              const summaries = updates
+                .map((u) => ({
+                  heroName:
+                    Object.values(battleState.characters).filter(
+                      (c) => c.team === 'allies' && c.kind === 'Hero'
+                    )[u.slotIndex]?.name ?? `Ally #${u.slotIndex + 1}`,
+                  lines: formatPersistentDeltaSummary(u.delta, u.questCounters),
+                }))
+                .filter((s) => s.lines.length > 0);
+              if (summaries.length === 0) return null;
+              return (
+                <div className="mt-3 rounded-xl border border-emerald-500/35 bg-emerald-950/25 p-3 text-left">
+                  <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                    Permanent &amp; Quest Progress
+                  </div>
+                  <div className="space-y-1 text-xs text-emerald-100">
+                    {summaries.map((s, idx) => (
+                      <div key={idx}>
+                        <strong>{s.heroName}:</strong> {s.lines.join(' · ')}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
             <div className="mt-4 flex justify-center">
               <button
                 type="button"
@@ -1159,6 +1197,7 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
                       outcome:
                         displayedSnapshot.winner === myCanonicalTeam ? 'victory' : 'defeat',
                       turns: displayedSnapshot.turn,
+                      persistentUpdates: extractAllyPersistentUpdates(battleState),
                     });
                   }}
                   className={`flex items-center gap-1.5 rounded-xl px-5 py-2.5 text-xs font-black shadow-lg ${

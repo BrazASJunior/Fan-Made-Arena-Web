@@ -2,6 +2,7 @@ import type {
   ActionDefinition,
   ActiveControlSource,
   ActiveElementInstance,
+  AdventurePersistentUpdate,
   BaseForceStats,
   BattleCharacter,
   BattleSnapshot,
@@ -22,6 +23,7 @@ import type {
   HeroDef,
   MetaEffectPatch,
   MinionDef,
+  PersistentHeroModifiers,
   PlayerOrder,
   Protection,
   QueuedAction,
@@ -50,6 +52,7 @@ import {
   expandForce,
   getBlockingTaxonomy,
   isPassiveTrigger,
+  resolveForceAtRuntime,
   STAT_FORCE_KEYS,
 } from './taxonomy';
 
@@ -81,6 +84,147 @@ function applyInitialBaseForces(ch: BattleCharacter, baseForces?: BaseForceStats
     if (baseForces.resistance?.[f]) ch.resistance[f] += baseForces.resistance[f] ?? 0;
     if (baseForces.vulnerability?.[f]) ch.vulnerability[f] += baseForces.vulnerability[f] ?? 0;
   }
+}
+
+function applyInitialPersistentMods(ch: BattleCharacter, mods?: PersistentHeroModifiers) {
+  if (!mods) return;
+  if (mods.stats) {
+    if (mods.stats.Maximum_Life) {
+      const wasFull = ch.status.Current_Life >= ch.status.Maximum_Life;
+      ch.status.Maximum_Life = Math.max(1, ch.status.Maximum_Life + mods.stats.Maximum_Life);
+      if (wasFull && mods.stats.Maximum_Life > 0) {
+        ch.status.Current_Life = Math.min(
+          ch.status.Maximum_Life,
+          ch.status.Current_Life + mods.stats.Maximum_Life
+        );
+      } else if (ch.status.Current_Life > ch.status.Maximum_Life) {
+        ch.status.Current_Life = ch.status.Maximum_Life;
+      }
+    }
+    if (mods.stats.Current_Life) {
+      ch.status.Current_Life = Math.min(
+        ch.status.Maximum_Life,
+        Math.max(ch.status.Minimum_Life + 1, ch.status.Current_Life + mods.stats.Current_Life)
+      );
+    }
+    if (mods.stats.Minimum_Life) {
+      ch.status.Minimum_Life += mods.stats.Minimum_Life;
+    }
+    if (mods.stats.Speed) {
+      ch.status.Speed += mods.stats.Speed;
+    }
+  }
+  applyInitialBaseForces(ch, mods);
+  if (mods.questCounters) {
+    ch.questCounters = { ...mods.questCounters };
+  }
+  if (mods.persistentCapsUsed) {
+    ch.persistentCapsUsed = { ...mods.persistentCapsUsed };
+  }
+}
+
+function ensureCharPersistentDelta(state: BattleState, instanceId: string): PersistentHeroModifiers {
+  if (!state.persistentDeltas) state.persistentDeltas = {};
+  if (!state.persistentDeltas[instanceId]) {
+    state.persistentDeltas[instanceId] = {};
+  }
+  return state.persistentDeltas[instanceId];
+}
+
+function evaluatePersistentCap(
+  tc: TurnContext,
+  fx: EffectDefinition,
+  el: ActiveElementInstance | undefined,
+  caster: BattleCharacter,
+  target: BattleCharacter
+): number | undefined {
+  if (fx.persistentCapFormula) {
+    return Math.max(
+      0,
+      evaluateFormula(tc.state, fx.persistentCapFormula, el, 0, caster, target, {
+        holderOverride: target,
+      })
+    );
+  }
+  if (fx.persistentCap !== undefined) {
+    return Math.max(0, fx.persistentCap);
+  }
+  return undefined;
+}
+
+function checkAndConsumePersistentCap(
+  tc: TurnContext,
+  target: BattleCharacter,
+  fx: EffectDefinition,
+  requestedAbs: number,
+  caster: BattleCharacter
+): { allowedAbs: number; cap?: number; usedAfter: number; cappedOut: boolean } {
+  const absReq = Math.max(0, requestedAbs);
+  const cap = evaluatePersistentCap(tc, fx, undefined, caster, target);
+  if (cap === undefined) {
+    return { allowedAbs: absReq, usedAfter: 0, cappedOut: false };
+  }
+  const key = (fx.persistentKey || fx.id || 'persistent').trim() || 'persistent';
+  const prevUsed = target.persistentCapsUsed?.[key] ?? 0;
+  const remaining = Math.max(0, cap - prevUsed);
+  if (remaining <= 0) {
+    return { allowedAbs: 0, cap, usedAfter: prevUsed, cappedOut: true };
+  }
+  const allowedAbs = Math.min(absReq, remaining);
+  const nextUsed = prevUsed + allowedAbs;
+  target.persistentCapsUsed = { ...(target.persistentCapsUsed ?? {}), [key]: nextUsed };
+  const deltaEntry = ensureCharPersistentDelta(tc.state, target.instanceId);
+  deltaEntry.persistentCapsUsed = { ...(deltaEntry.persistentCapsUsed ?? {}), [key]: nextUsed };
+  return { allowedAbs, cap, usedAfter: nextUsed, cappedOut: allowedAbs < absReq };
+}
+
+export function extractAllyPersistentUpdates(state: BattleState): AdventurePersistentUpdate[] {
+  const allAllyHeroes = Object.values(state.characters).filter(
+    (c) => c.team === 'allies' && c.kind === 'Hero'
+  );
+  // Instance IDs preserve spawn order (matches allyHeroIds 0..N-1)
+  return allAllyHeroes.map((ch, idx) => ({
+    slotIndex: idx,
+    delta: state.persistentDeltas?.[ch.instanceId],
+    questCounters: ch.questCounters ? { ...ch.questCounters } : undefined,
+    persistentCapsUsed: ch.persistentCapsUsed ? { ...ch.persistentCapsUsed } : undefined,
+  }));
+}
+
+export function formatPersistentDeltaSummary(
+  mods?: PersistentHeroModifiers,
+  questCounters?: Record<string, number>
+): string[] {
+  const items: string[] = [];
+  if (mods?.stats) {
+    for (const [k, v] of Object.entries(mods.stats)) {
+      if (!v) continue;
+      items.push(`${v > 0 ? '+' : ''}${v} ${k.replace('_', ' ')}`);
+    }
+  }
+  const buckets: Array<['power' | 'bonus' | 'resistance' | 'vulnerability', string]> = [
+    ['power', 'Power'],
+    ['bonus', 'Potential'],
+    ['resistance', 'Res'],
+    ['vulnerability', 'Vuln'],
+  ];
+  for (const [bucket, label] of buckets) {
+    const rec = mods?.[bucket];
+    if (!rec) continue;
+    for (const [f, v] of Object.entries(rec)) {
+      if (!v) continue;
+      items.push(`${v > 0 ? '+' : ''}${v} ${f} ${label}`);
+    }
+  }
+  const qc = questCounters ?? mods?.questCounters;
+  if (qc) {
+    for (const [qKey, val] of Object.entries(qc)) {
+      if (val && val > 0) {
+        items.push(`Quest ${qKey.replace(/_/g, ' ')}: ${val}`);
+      }
+    }
+  }
+  return items;
 }
 
 function emptyDenialRecord(): Record<Denial, number> {
@@ -1935,6 +2079,90 @@ function fireTriggers(tc: TurnContext, ctx: TriggerContext) {
               }
               break;
             }
+            case 'advanceQuest': {
+              if (!holderChar || holderChar.kind !== 'Hero') break;
+              const gain = Math.max(
+                0,
+                reaction.amountFormula
+                  ? evaluateFormula(
+                      tc.state,
+                      reaction.amountFormula,
+                      el,
+                      ctx.intensity,
+                      trigCaster,
+                      trigTarget,
+                      {
+                        triggerPriority: ctx.triggeringEffect?.priority ?? ctx.triggeringAction?.priority,
+                        triggerAccuracy: ctx.triggeringEffect?.effect.accuracy,
+                        holderOverride: holderChar,
+                      }
+                    )
+                  : ctx.intensity
+              );
+              if (gain <= 0) break;
+              const qKey = (reaction.questKey || 'quest').trim() || 'quest';
+              const threshold = Math.max(1, Math.floor(reaction.threshold || 100));
+              const prev = holderChar.questCounters?.[qKey] ?? 0;
+              const total = prev + gain;
+              const crossings = Math.floor(total / threshold);
+              const remainder = total % threshold;
+
+              holderChar.questCounters = {
+                ...(holderChar.questCounters ?? {}),
+                [qKey]: remainder,
+              };
+              const qDelta = ensureCharPersistentDelta(tc.state, holderChar.instanceId);
+              qDelta.questCounters = {
+                ...(qDelta.questCounters ?? {}),
+                [qKey]: remainder,
+              };
+
+              if (crossings > 0) {
+                recordStep(
+                  tc,
+                  'trigger',
+                  (ctx.triggeringEffect?.priority ?? ctx.triggeringAction?.priority ?? el.priority) + 1,
+                  el.icon,
+                  `${holderChar.name} advanced quest [${qKey}] ×${crossings} (${remainder}/${threshold} carried over)!`,
+                  { casterId: holderChar.instanceId, targetId: holderChar.instanceId }
+                );
+                const rewardFx = structuredClone(reaction.rewardEffect);
+                const targetList = resolveTargets(
+                  tc.state,
+                  tc.rng,
+                  rewardFx.target ?? 'Self',
+                  holderChar,
+                  holderChar,
+                  trigTarget ?? holderChar,
+                  { triggerCaster: trigCaster, triggerTarget: trigTarget }
+                );
+                const safeTargets = targetList.length > 0 ? targetList : [holderChar];
+                for (let cIdx = 0; cIdx < crossings; cIdx++) {
+                  for (const tgt of safeTargets) {
+                    tc.eventQueue.push({
+                      instanceId: nextId(tc.state, 'fx'),
+                      sourceName: el.name,
+                      sourceIcon: el.icon,
+                      sourceDefId: el.defId,
+                      sourceElementInstanceId: el.instanceId,
+                      effect: structuredClone(rewardFx),
+                      casterId: holderChar.instanceId,
+                      targetId: tgt.instanceId,
+                      priority:
+                        (ctx.triggeringEffect?.priority ?? ctx.triggeringAction?.priority ?? el.priority) +
+                        1 +
+                        (rewardFx.priority ?? 0) -
+                        cIdx * 0.001,
+                      intensity: rewardFx.intensity,
+                      failed: false,
+                      triggerChain: nextChain,
+                      intensityFrozen: true,
+                    });
+                  }
+                }
+              }
+              break;
+            }
           }
         }
         if (el.maxUsesPerBattle !== undefined && el.maxUsesPerBattle > 0) {
@@ -3264,10 +3492,11 @@ function resolveNextEffect(tc: TurnContext) {
     }
 
     case 'Damage': {
-      const unmitigatedDmg = computeScaledForceAmount(tc.state, ev.intensity, caster, target, fx.force, fx.secondaryForce, {
+      const dmgForce = fx.force ? resolveForceAtRuntime(fx.force, tc.rng) : undefined;
+      const unmitigatedDmg = computeScaledForceAmount(tc.state, ev.intensity, caster, target, dmgForce, fx.secondaryForce, {
         ignoreTargetDefense: true,
       });
-      const scaledDmg = computeScaledForceAmount(tc.state, ev.intensity, caster, target, fx.force, fx.secondaryForce);
+      const scaledDmg = computeScaledForceAmount(tc.state, ev.intensity, caster, target, dmgForce, fx.secondaryForce);
       const { amount: dmg } = maybeApplyCrit(tc, ev, caster, target, scaledDmg);
       const cStatsDmg = ensureCharStats(tc.state, caster);
       const projAmt = Math.max(unmitigatedDmg, dmg);
@@ -3478,7 +3707,8 @@ function resolveNextEffect(tc: TurnContext) {
     }
 
     case 'Heal': {
-      const scaledHeal = computeScaledForceAmount(tc.state, ev.intensity, caster, target, fx.force, fx.secondaryForce);
+      const healForce = fx.force ? resolveForceAtRuntime(fx.force, tc.rng) : undefined;
+      const scaledHeal = computeScaledForceAmount(tc.state, ev.intensity, caster, target, healForce, fx.secondaryForce);
       const { amount: healAmt } = maybeApplyCrit(tc, ev, caster, target, scaledHeal);
       ev.intensity = healAmt;
       const cStatsHeal = ensureCharStats(tc.state, caster);
@@ -3557,7 +3787,7 @@ function resolveNextEffect(tc: TurnContext) {
     case 'Resistance':
     case 'Vulnerability': {
       const op = fx.operation ?? 'Add';
-      const force = fx.force ?? 'Slashing';
+      const force = resolveForceAtRuntime(fx.force ?? 'Slashing', tc.rng);
       const mapKey = fx.type.toLowerCase() as 'bonus' | 'power' | 'resistance' | 'vulnerability';
       const labelType = fx.type === 'Bonus' ? 'Potential' : fx.type;
       const reverseKey =
@@ -3569,6 +3799,28 @@ function resolveNextEffect(tc: TurnContext) {
           ? 'bonus'
           : 'resistance';
 
+      let effectiveIntensity = ev.intensity;
+      let persistentTag = '';
+      if (fx.persistent && !ev.isFadingReversal && target.kind === 'Hero' && (op === 'Add' || op === 'Remove')) {
+        const capRes = checkAndConsumePersistentCap(tc, target, fx, Math.abs(ev.intensity), caster);
+        if (capRes.allowedAbs <= 0) {
+          recordStep(
+            tc,
+            'effect',
+            ev.priority,
+            ev.sourceIcon,
+            `[${ev.sourceName}] persistent ${labelType} cap reached on ${target.name} (${capRes.usedAfter}/${capRes.cap}).`,
+            { casterId: ev.casterId, targetId: ev.targetId, failed: true }
+          );
+          break;
+        }
+        effectiveIntensity = ev.intensity >= 0 ? capRes.allowedAbs : -capRes.allowedAbs;
+        persistentTag =
+          capRes.cap !== undefined
+            ? ` [Persistent ${capRes.usedAfter}/${capRes.cap}]`
+            : ' [Persistent]';
+      }
+
       const beforeForceVal = target[mapKey][expandForce(force)[0]];
       const netApplied = applyForceStatOperation(
         target[mapKey],
@@ -3577,9 +3829,18 @@ function resolveNextEffect(tc: TurnContext) {
         force,
         fx.secondaryForce,
         op,
-        ev.intensity
+        effectiveIntensity
       );
       const afterForceVal = target[mapKey][expandForce(force)[0]];
+
+      if (fx.persistent && !ev.isFadingReversal && target.kind === 'Hero' && (op === 'Add' || op === 'Remove')) {
+        const pDelta = ensureCharPersistentDelta(tc.state, target.instanceId);
+        pDelta[mapKey] = { ...(pDelta[mapKey] ?? {}) };
+        const signed = op === 'Remove' ? -effectiveIntensity : effectiveIntensity;
+        for (const fk of expandForce(force)) {
+          pDelta[mapKey]![fk] = (pDelta[mapKey]![fk] ?? 0) + signed;
+        }
+      }
 
       if (!ev.isFadingReversal) {
         const cStatsF = ensureCharStats(tc.state, caster);
@@ -3587,9 +3848,9 @@ function resolveNextEffect(tc: TurnContext) {
           cStatsF.forceModsDone += 1;
           const signedForceDelta =
             op === 'Add'
-              ? ev.intensity
+              ? effectiveIntensity
               : op === 'Remove'
-              ? -ev.intensity
+              ? -effectiveIntensity
               : op === 'Steal'
               ? -Math.abs(netApplied)
               : op === 'GiveAway'
@@ -3622,15 +3883,15 @@ function resolveNextEffect(tc: TurnContext) {
             : fx.type === 'Vulnerability'
             ? 'BeingVulnerabilited'
             : 'BeingBonused';
-        fireTriggers(tc, { event: activeEvt, triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: ev.intensity });
-        fireTriggers(tc, { event: passiveEvt, triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: ev.intensity });
+        fireTriggers(tc, { event: activeEvt, triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: effectiveIntensity });
+        fireTriggers(tc, { event: passiveEvt, triggeringEffect: ev, casterId: ev.casterId, targetId: ev.targetId, intensity: effectiveIntensity });
       }
       recordStep(
         tc,
         'effect',
         ev.priority,
         ev.sourceIcon,
-        `[${ev.sourceName}] ${op === 'Remove' ? 'lowered' : 'modified'} ${target.name}'s ${force} ${labelType} (${op} ${ev.intensity}).${critTag(ev)}`,
+        `[${ev.sourceName}] ${op === 'Remove' ? 'lowered' : 'modified'} ${target.name}'s ${force} ${labelType} (${op} ${effectiveIntensity}).${persistentTag}${critTag(ev)}`,
         { casterId: ev.casterId, targetId: ev.targetId }
       );
       break;
@@ -3730,10 +3991,38 @@ function resolveNextEffect(tc: TurnContext) {
         );
       } else {
         if (fx.force && !ev.isFadingReversal) {
-          const scaledStatus = computeScaledForceAmount(tc.state, ev.intensity, caster, target, fx.force, fx.secondaryForce);
+          const statusForce = resolveForceAtRuntime(fx.force, tc.rng);
+          const scaledStatus = computeScaledForceAmount(tc.state, ev.intensity, caster, target, statusForce, fx.secondaryForce);
           const { amount: statusAmt } = maybeApplyCrit(tc, ev, caster, target, scaledStatus);
           ev.intensity = statusAmt;
         }
+        let cappedOutStatus = false;
+        if (
+          fx.persistent &&
+          !ev.isFadingReversal &&
+          target.kind === 'Hero' &&
+          (op === 'Add' || op === 'Remove') &&
+          s1 !== 'Momentum'
+        ) {
+          const capRes = checkAndConsumePersistentCap(tc, target, fx, Math.abs(ev.intensity), caster);
+          if (capRes.allowedAbs <= 0) {
+            cappedOutStatus = true;
+            recordStep(
+              tc,
+              'effect',
+              ev.priority,
+              ev.sourceIcon,
+              `[${ev.sourceName}] persistent ${s1.replace('_', ' ')} cap reached on ${target.name} (${capRes.usedAfter}/${capRes.cap}).`,
+              { casterId: ev.casterId, targetId: ev.targetId, failed: true }
+            );
+          } else {
+            ev.intensity = ev.intensity >= 0 ? capRes.allowedAbs : -capRes.allowedAbs;
+            const signedDelta = op === 'Remove' ? -ev.intensity : ev.intensity;
+            const pDelta = ensureCharPersistentDelta(tc.state, target.instanceId);
+            pDelta.stats = { ...(pDelta.stats ?? {}), [s1]: (pDelta.stats?.[s1] ?? 0) + signedDelta };
+          }
+        }
+        if (cappedOutStatus) break;
         const beforeStatusVal = target.status[s1];
         const res = applyStatusOp(target, caster, s1, s2, op, ev.intensity);
         const afterStatusVal = target.status[s1];
@@ -4320,6 +4609,8 @@ function checkWinner(state: BattleState): TeamSide | 'draw' | null {
 export interface CreateBattleOptions {
   allyItems?: string[][];
   enemyItems?: string[][];
+  allyPersistentMods?: Array<PersistentHeroModifiers | undefined>;
+  enemyPersistentMods?: Array<PersistentHeroModifiers | undefined>;
 }
 
 export function createBattleState(
@@ -4342,6 +4633,7 @@ export function createBattleState(
     deadIds: [],
     activeFields: [],
     stats: {},
+    persistentDeltas: {},
     log: [],
   };
 
@@ -4352,6 +4644,7 @@ export function createBattleState(
     const def = db.heroes.find((h) => h.id === hId) ?? db.heroes[0];
     if (!def) continue;
     const c = createHeroCharacter(state, def, 'allies');
+    applyInitialPersistentMods(c, options?.allyPersistentMods?.[i]);
     state.characters[c.instanceId] = c;
     state.livingIds.push(c.instanceId);
     ensureCharStats(state, c);
@@ -4364,6 +4657,7 @@ export function createBattleState(
     const def = db.heroes.find((h) => h.id === hId) ?? db.heroes[0];
     if (!def) continue;
     const c = createHeroCharacter(state, def, 'enemies');
+    applyInitialPersistentMods(c, options?.enemyPersistentMods?.[i]);
     state.characters[c.instanceId] = c;
     state.livingIds.push(c.instanceId);
     ensureCharStats(state, c);

@@ -146,6 +146,15 @@ export function bakeRankIntoEffect(fx: EffectDefinition, rank: number): EffectDe
     const baked = bakeRankIntoFormula(next.repeatFormula, rank);
     if (baked) next.repeatFormula = baked;
   }
+  if (next.persistentCapFormula) {
+    const baked = bakeRankIntoFormula(next.persistentCapFormula, rank);
+    if (baked?.mode === 'flat') {
+      next.persistentCap = Math.max(0, baked.value);
+      delete next.persistentCapFormula;
+    } else if (baked) {
+      next.persistentCapFormula = baked;
+    }
+  }
   if (next.condition) {
     next.condition = bakeRankIntoCondition(next.condition, rank);
   }
@@ -221,6 +230,10 @@ function bakeRankIntoReaction(react: TriggerReaction, rank: number): TriggerReac
       break;
     case 'setVar':
       if (next.formula) next.formula = bakeRankIntoFormula(next.formula, rank);
+      break;
+    case 'advanceQuest':
+      next.rewardEffect = bakeRankIntoEffect(next.rewardEffect, rank);
+      if (next.amountFormula) next.amountFormula = bakeRankIntoFormula(next.amountFormula, rank);
       break;
     case 'generateAction':
       next.action = bakeRankIntoAction(next.action, rank);
@@ -783,6 +796,9 @@ function rewriteElementIdsInTrigger(rule: TriggerRule, idMap: Map<string, string
       rewriteElementIdsInFormula(r.formula, idMap);
     } else if (r.kind === 'setVar') {
       rewriteElementIdsInFormula(r.formula, idMap);
+    } else if (r.kind === 'advanceQuest') {
+      rewriteElementIdsInEffect(r.rewardEffect, idMap);
+      rewriteElementIdsInFormula(r.amountFormula, idMap);
     }
   }
 }

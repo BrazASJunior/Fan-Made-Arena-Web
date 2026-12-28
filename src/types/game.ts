@@ -54,9 +54,11 @@ export type GroupForce =
 
 export type SpecialForce = 'Critical';
 
+export type DynamicForce = 'RandomAtomic';
+
 export type StatForceKey = AtomicForce | SpecialForce;
 
-export type Force = AtomicForce | GroupForce | SpecialForce;
+export type Force = AtomicForce | GroupForce | SpecialForce | DynamicForce;
 
 export type Denial =
   | 'Disarm'
@@ -446,6 +448,13 @@ export type TriggerReaction =
       varKey: string;
       operation: 'set' | 'add' | 'subtract' | 'reset';
       formula?: ValueFormula;
+    }
+  | {
+      kind: 'advanceQuest';
+      questKey: string;
+      threshold: number;
+      amountFormula?: ValueFormula; // Defaults to TriggerIntensity
+      rewardEffect: EffectDefinition;
     };
 
 export interface TriggerRule {
@@ -507,6 +516,10 @@ export interface EffectDefinition {
   scaleMinionHpByIntensity?: boolean; // When true on Minion Add, spawn with Maximum/Current HP = resolved intensity
   durationInTurns?: number; // Extra duration added on top of Base.duration (or override)
   durationFormula?: ValueFormula; // Optional dynamic formula for extra duration turns
+  persistent?: boolean; // Persists across battles (e.g. Adventure mode / Account progression)
+  persistentKey?: string; // Optional cap bucket key (defaults to effect.id when capped)
+  persistentCap?: number; // Max total cumulative gain allowed across all battles
+  persistentCapFormula?: ValueFormula; // Rank-scaled cap formula (e.g. 100 * rank)
 }
 
 export interface ActionDefinition {
@@ -691,6 +704,14 @@ export interface PersistentHeroModifiers {
   resistance?: Partial<Record<StatForceKey, number>>;
   vulnerability?: Partial<Record<StatForceKey, number>>;
   questCounters?: Record<string, number>;
+  persistentCapsUsed?: Record<string, number>;
+}
+
+export interface AdventurePersistentUpdate {
+  slotIndex: number;
+  delta?: PersistentHeroModifiers;
+  questCounters?: Record<string, number>;
+  persistentCapsUsed?: Record<string, number>;
 }
 
 export interface HeroProgressionState {
@@ -1007,6 +1028,8 @@ export interface BattleCharacter {
   barriers: ActiveElementInstance[];
   items: ActiveElementInstance[];
   maxItemSlots?: number;
+  questCounters?: Record<string, number>;
+  persistentCapsUsed?: Record<string, number>;
 
   // Hero-specific kit snapshot
   heroKit?: {
@@ -1311,6 +1334,7 @@ export interface AdventureRunHistoryEntry {
   outcome: 'victory' | 'defeat';
   turns: number;
   rewardSummary?: string;
+  persistentSummary?: string;
 }
 
 export interface AdventureRunState {
@@ -1341,6 +1365,7 @@ export interface BattleState {
   deadIds: string[];
   activeFields: ActiveElementInstance[];
   stats: Record<string, CharacterBattleStats>;
+  persistentDeltas?: Record<string, PersistentHeroModifiers>;
   log: BattleStep[];
   lastModifiedElement?: {
     defId: string;

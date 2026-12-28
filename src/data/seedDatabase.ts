@@ -69,7 +69,7 @@ export const ASSET_GALLERY = {
 
 export function createSeedDatabase(): GameDatabase {
   return {
-    version: 10,
+    version: 11,
     balanceConfig: createDefaultBalanceConfig(),
     universes: [
       {

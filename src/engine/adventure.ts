@@ -3,12 +3,17 @@ import {
   type AdventureEncounterPreview,
   type AdventureEncounterTier,
   type AdventurePartyMember,
+  type AdventurePersistentUpdate,
   type AdventureRewardOption,
   type AdventureRunState,
   type GameDatabase,
   type HeroDef,
+  type PersistentHeroModifiers,
+  type StatForceKey,
+  type StatusKey,
   type TalentTier,
 } from '../types/game';
+import { formatPersistentDeltaSummary } from './battleEngine';
 import {
   allocateAiItems,
   canEquipItem,
@@ -166,6 +171,55 @@ export function generateEncounterForWave(
   };
 }
 
+export function mergePersistentHeroModifiers(
+  existing: PersistentHeroModifiers | undefined,
+  update: AdventurePersistentUpdate
+): PersistentHeroModifiers {
+  const next: PersistentHeroModifiers = {
+    stats: existing?.stats ? { ...existing.stats } : undefined,
+    power: existing?.power ? { ...existing.power } : undefined,
+    bonus: existing?.bonus ? { ...existing.bonus } : undefined,
+    resistance: existing?.resistance ? { ...existing.resistance } : undefined,
+    vulnerability: existing?.vulnerability ? { ...existing.vulnerability } : undefined,
+    questCounters: existing?.questCounters ? { ...existing.questCounters } : undefined,
+    persistentCapsUsed: existing?.persistentCapsUsed ? { ...existing.persistentCapsUsed } : undefined,
+  };
+
+  if (update.delta?.stats) {
+    next.stats = { ...(next.stats ?? {}) };
+    for (const [k, v] of Object.entries(update.delta.stats) as Array<[StatusKey, number]>) {
+      if (!v) continue;
+      next.stats[k] = (next.stats[k] ?? 0) + v;
+    }
+  }
+
+  for (const bucket of ['power', 'bonus', 'resistance', 'vulnerability'] as const) {
+    const src = update.delta?.[bucket];
+    if (!src) continue;
+    next[bucket] = { ...(next[bucket] ?? {}) };
+    for (const [fk, v] of Object.entries(src) as Array<[StatForceKey, number]>) {
+      if (!v) continue;
+      next[bucket]![fk] = (next[bucket]![fk] ?? 0) + v;
+    }
+  }
+
+  if (update.questCounters) {
+    next.questCounters = { ...(next.questCounters ?? {}) };
+    for (const [qKey, val] of Object.entries(update.questCounters)) {
+      next.questCounters[qKey] = val;
+    }
+  }
+
+  if (update.persistentCapsUsed) {
+    next.persistentCapsUsed = { ...(next.persistentCapsUsed ?? {}) };
+    for (const [cKey, val] of Object.entries(update.persistentCapsUsed)) {
+      next.persistentCapsUsed[cKey] = Math.max(next.persistentCapsUsed[cKey] ?? 0, val);
+    }
+  }
+
+  return next;
+}
+
 export function buildAdventureEffectiveHero(
   member: AdventurePartyMember,
   db: GameDatabase,
@@ -178,14 +232,35 @@ export function buildAdventureEffectiveHero(
     member.progressionNodeIds ?? []
   );
 
+  const pMods = member.persistentMods;
+  const pMaxHp = pMods?.stats?.Maximum_Life ?? 0;
+  const pSpeed = pMods?.stats?.Speed ?? 0;
+  const pMinLife = pMods?.stats?.Minimum_Life ?? 0;
+  const mergedBaseForces = {
+    power: { ...(progressedHero.baseForces?.power ?? {}) },
+    bonus: { ...(progressedHero.baseForces?.bonus ?? {}) },
+    resistance: { ...(progressedHero.baseForces?.resistance ?? {}) },
+    vulnerability: { ...(progressedHero.baseForces?.vulnerability ?? {}) },
+  };
+  for (const bucket of ['power', 'bonus', 'resistance', 'vulnerability'] as const) {
+    const rec = pMods?.[bucket];
+    if (!rec) continue;
+    for (const [fk, v] of Object.entries(rec) as Array<[StatForceKey, number]>) {
+      if (!v) continue;
+      mergedBaseForces[bucket][fk] = (mergedBaseForces[bucket][fk] ?? 0) + v;
+    }
+  }
+
   const upgradedBase: HeroDef = {
     ...progressedHero,
     stats: {
       ...progressedHero.stats,
-      maximumLife: Math.max(1, progressedHero.stats.maximumLife + member.bonusMaxHp),
-      currentLife: Math.max(1, progressedHero.stats.currentLife + member.bonusMaxHp),
-      speed: progressedHero.stats.speed + member.bonusSpeed,
+      maximumLife: Math.max(1, progressedHero.stats.maximumLife + member.bonusMaxHp + pMaxHp),
+      currentLife: Math.max(1, progressedHero.stats.currentLife + member.bonusMaxHp + pMaxHp),
+      minimumLife: progressedHero.stats.minimumLife + pMinLife,
+      speed: progressedHero.stats.speed + member.bonusSpeed + pSpeed,
     },
+    baseForces: mergedBaseForces,
     itemSlots: Math.min(8, getHeroMaxItemSlots(progressedHero) + member.bonusItemSlots),
     talentIds: Array.from(
       new Set([...(progressedHero.talentIds ?? []), ...member.talents.map((t) => t.talentId)])
@@ -578,11 +653,37 @@ export function recordAdventureBattleOutcome(
   run: AdventureRunState,
   outcome: 'victory' | 'defeat',
   turns: number,
-  db: GameDatabase
+  db: GameDatabase,
+  persistentUpdates?: AdventurePersistentUpdate[]
 ): AdventureRunState {
+  const nextParty = run.party.map((m) => ({
+    ...m,
+    stars: m.stars ?? 0,
+    progressionNodeIds: [...(m.progressionNodeIds ?? [])],
+    talents: m.talents.map((t) => ({ ...t })),
+    itemIds: [...m.itemIds],
+    persistentMods: m.persistentMods ? structuredClone(m.persistentMods) : undefined,
+  }));
+
+  const pBits: string[] = [];
+  if (persistentUpdates && persistentUpdates.length > 0) {
+    for (const u of persistentUpdates) {
+      const target = nextParty[u.slotIndex];
+      if (!target) continue;
+      target.persistentMods = mergePersistentHeroModifiers(target.persistentMods, u);
+      const lines = formatPersistentDeltaSummary(u.delta, u.questCounters);
+      if (lines.length > 0) {
+        const heroName = db.heroes.find((h) => h.id === target.heroId)?.name ?? target.heroId;
+        pBits.push(`${heroName}: ${lines.join(', ')}`);
+      }
+    }
+  }
+  const persistentSummary = pBits.length > 0 ? pBits.join(' | ') : undefined;
+
   if (outcome === 'defeat') {
     return {
       ...run,
+      party: nextParty,
       phase: 'gameover',
       pendingRewards: [],
       history: [
@@ -592,6 +693,7 @@ export function recordAdventureBattleOutcome(
           tier: run.nextEncounter.tier,
           outcome: 'defeat',
           turns,
+          persistentSummary,
         },
       ],
     };
@@ -600,9 +702,13 @@ export function recordAdventureBattleOutcome(
   const nextVictories = run.victories + 1;
   recordAdventureBestWave(nextVictories);
 
-  const rewards = generateAdventureRewards(run, db, 0);
-  return {
+  const runWithPersisted: AdventureRunState = {
     ...run,
+    party: nextParty,
+  };
+  const rewards = generateAdventureRewards(runWithPersisted, db, 0);
+  return {
+    ...runWithPersisted,
     victories: nextVictories,
     phase: 'reward',
     pendingRewards: rewards,
@@ -613,6 +719,7 @@ export function recordAdventureBattleOutcome(
         tier: run.nextEncounter.tier,
         outcome: 'victory',
         turns,
+        persistentSummary,
       },
     ],
   };
@@ -869,6 +976,7 @@ export function compileAdventureBattleConfig(
   enemyHeroIds: string[];
   allyItems: string[][];
   enemyItems: string[][];
+  allyPersistentMods: Array<PersistentHeroModifiers | undefined>;
   matchDb: GameDatabase;
   seed: number;
   wave: number;
@@ -928,6 +1036,7 @@ export function compileAdventureBattleConfig(
     enemyHeroIds: compiled.enemyHeroIds,
     allyItems,
     enemyItems: run.nextEncounter.enemyItems,
+    allyPersistentMods: run.party.map((m) => m.persistentMods),
     matchDb: compiled.matchDb,
     seed: run.nextEncounter.seed,
     wave: run.nextEncounter.wave,

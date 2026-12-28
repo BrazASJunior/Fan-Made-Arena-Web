@@ -984,6 +984,92 @@ export function EffectBlockEditor({
             />
           </div>
         )}
+
+        {(effect.type === 'Status' ||
+          effect.type === 'Power' ||
+          effect.type === 'Bonus' ||
+          effect.type === 'Resistance' ||
+          effect.type === 'Vulnerability') && (
+          <div className="space-y-2 rounded-xl border border-emerald-500/25 bg-emerald-950/15 p-2.5 sm:col-span-2 lg:col-span-3">
+            <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-emerald-200">
+              <input
+                type="checkbox"
+                checked={Boolean(effect.persistent)}
+                onChange={(e) =>
+                  onChange({
+                    ...effect,
+                    persistent: e.target.checked || undefined,
+                  })
+                }
+                className="rounded border-slate-600 bg-slate-950 text-emerald-400"
+              />
+              <span>Persistent Across Battles (Adventure / Account Progression)</span>
+            </label>
+            {effect.persistent && (
+              <div className="grid gap-2 sm:grid-cols-3">
+                <div>
+                  <label className="mb-0.5 block text-[10px] font-semibold text-slate-400">
+                    Cap Bucket Key (optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={effect.persistentKey ?? ''}
+                    placeholder={effect.id}
+                    onChange={(e) =>
+                      onChange({
+                        ...effect,
+                        persistentKey: e.target.value.trim() || undefined,
+                      })
+                    }
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-[11px] text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-0.5 block text-[10px] font-semibold text-slate-400">
+                    Flat Total Cap (optional)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={effect.persistentCap ?? ''}
+                    placeholder="Uncapped"
+                    onChange={(e) =>
+                      onChange({
+                        ...effect,
+                        persistentCap: e.target.value !== '' ? Math.max(0, Number(e.target.value) || 0) : undefined,
+                      })
+                    }
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-[11px] text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-0.5 block text-[10px] font-semibold text-slate-400">
+                    Cap Formula (e.g. 100 * rank)
+                  </label>
+                  <input
+                    type="text"
+                    value={
+                      effect.persistentCapFormula?.mode === 'expr'
+                        ? effect.persistentCapFormula.expression
+                        : ''
+                    }
+                    placeholder="optional"
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      onChange({
+                        ...effect,
+                        persistentCapFormula: raw.trim()
+                          ? { mode: 'expr', expression: raw }
+                          : undefined,
+                      });
+                    }}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-[11px] text-white"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Plain-English Live Preview */}

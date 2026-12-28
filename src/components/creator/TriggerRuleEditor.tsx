@@ -1151,6 +1151,34 @@ export function TriggerRuleEditor({
                   >
                     + Set Variable
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextReact: TriggerReaction = {
+                        kind: 'advanceQuest',
+                        questKey: 'quest_progress',
+                        threshold: 200,
+                        rewardEffect: {
+                          ...createBlankEffect(0),
+                          type: 'Resistance',
+                          operation: 'Add',
+                          force: 'RandomAtomic',
+                          target: 'Self',
+                          intensity: 1,
+                          canCrit: false,
+                          persistent: true,
+                          persistentKey: 'quest_reward',
+                          persistentCapFormula: { mode: 'expr', expression: '100 * rank' },
+                        },
+                      };
+                      const copy = [...triggers];
+                      copy[rIdx] = { ...rule, reactions: [...rule.reactions, nextReact] };
+                      onChange(copy);
+                    }}
+                    className="rounded bg-emerald-500/20 px-2.5 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/30"
+                  >
+                    + Advance Quest
+                  </button>
                 </div>
               </div>
 
@@ -1613,6 +1641,73 @@ export function TriggerRuleEditor({
                           onChange={(f) => updateReaction({ ...react, formula: f })}
                         />
                       )}
+                    </div>
+                  );
+                }
+
+                if (react.kind === 'advanceQuest') {
+                  return (
+                    <div key={kIdx} className="space-y-2.5 rounded-xl border border-emerald-500/40 bg-slate-950/60 p-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-emerald-300">
+                          Reaction #{kIdx + 1}: Advance Persistent Quest (Counter Carries Over Across Battles)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={removeReaction}
+                          className="text-rose-400 hover:text-rose-300"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        <div>
+                          <label className="mb-1 block text-[11px] text-slate-400">Quest Counter Key</label>
+                          <input
+                            type="text"
+                            value={react.questKey}
+                            onChange={(e) => updateReaction({ ...react, questKey: e.target.value })}
+                            placeholder="torrent_pressure"
+                            className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[11px] text-slate-400">Threshold per Reward</label>
+                          <input
+                            type="number"
+                            min={1}
+                            value={react.threshold}
+                            onChange={(e) =>
+                              updateReaction({
+                                ...react,
+                                threshold: Math.max(1, Number(e.target.value) || 100),
+                              })
+                            }
+                            className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-white"
+                          />
+                        </div>
+                      </div>
+                      <ValueFormulaEditor
+                        label="Progress Amount Formula (optional — blank uses Trigger Intensity)"
+                        value={react.amountFormula ?? { mode: 'expr', expression: 'trigger.intensity' }}
+                        db={db}
+                        onChange={(f) => updateReaction({ ...react, amountFormula: f })}
+                      />
+                      <div className="space-y-1">
+                        <div className="text-[11px] font-semibold text-emerald-200">
+                          Reward Effect (dispatched once per threshold crossed)
+                        </div>
+                        <EffectBlockEditor
+                          effect={react.rewardEffect}
+                          index={0}
+                          total={1}
+                          db={db}
+                          contextMode="reaction"
+                          allowedClasses={['Instant']}
+                          onChange={(nextFx) => updateReaction({ ...react, rewardEffect: nextFx })}
+                          onCreateLinkedEntity={onCreateLinkedEntity}
+                        />
+                      </div>
                     </div>
                   );
                 }

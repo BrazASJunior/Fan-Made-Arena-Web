@@ -53,6 +53,7 @@ import type {
   GameDatabase,
   HeroDef,
   HeroTalentAllocation,
+  PersistentHeroModifiers,
 } from '../../types/game';
 import { resolveAssetUrl } from '../../utils/assets';
 import { playSfx } from '../../utils/sound';
@@ -68,6 +69,8 @@ export interface MatchLaunchConfig {
   enemyHeroIds: string[];
   allyItems?: string[][];
   enemyItems?: string[][];
+  allyPersistentMods?: Array<PersistentHeroModifiers | undefined>;
+  enemyPersistentMods?: Array<PersistentHeroModifiers | undefined>;
   matchDb: GameDatabase;
   adventureMeta?: {
     wave: number;

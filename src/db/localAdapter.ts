@@ -508,6 +508,17 @@ function migrateV9ToV10(db: GameDatabase, seed: GameDatabase): GameDatabase {
   };
 }
 
+function migrateV10ToV11(db: GameDatabase, seed: GameDatabase): GameDatabase {
+  const existingTalents = Array.isArray(db.talents) ? db.talents : [];
+  const seenIds = new Set(existingTalents.map((t) => t.id));
+  const missingFromSeed = (seed.talents ?? []).filter((t) => !seenIds.has(t.id));
+  return {
+    ...db,
+    version: 11,
+    talents: [...existingTalents, ...missingFromSeed],
+  };
+}
+
 export function migrateDatabaseToLatest(db: GameDatabase): GameDatabase {
   let current = db;
   const seed = createSeedDatabase();
@@ -570,6 +581,10 @@ export function migrateDatabaseToLatest(db: GameDatabase): GameDatabase {
 
   if ((current.version ?? 1) < 10) {
     current = migrateV9ToV10(current, seed);
+  }
+
+  if ((current.version ?? 1) < 11) {
+    current = migrateV10ToV11(current, seed);
   }
 
   return current;

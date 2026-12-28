@@ -1,3 +1,4 @@
+import type { SeededRng } from './rng';
 import type {
   ActionClass,
   ActionStyle,
@@ -53,7 +54,7 @@ export const SPECIAL_FORCES: SpecialForce[] = ['Critical'];
 
 export const STAT_FORCE_KEYS: StatForceKey[] = [...ATOMIC_FORCES, ...SPECIAL_FORCES];
 
-export const ALL_FORCES: Force[] = [...ATOMIC_FORCES, ...GROUP_FORCES, ...SPECIAL_FORCES];
+export const ALL_FORCES: Force[] = [...ATOMIC_FORCES, ...GROUP_FORCES, ...SPECIAL_FORCES, 'RandomAtomic'];
 
 export const FORCE_META: Record<
   Force,
@@ -92,6 +93,13 @@ export const FORCE_META: Record<
     description:
       'Critical Strike Force (outside All): Potential = +1% crit chance (+100% guarantees Crit + Over-Crit), Resistance = -1% crit chance, Power/Vulnerability = +1% crit bonus damage (base +50%; +100 Power = +150% crit bonus).',
   },
+  RandomAtomic: {
+    group: 'Special',
+    color: '#f472b6',
+    bg: 'bg-pink-500/15',
+    description:
+      'Random Atomic Force: picks one of the 20 atomic forces at execution time.',
+  },
 };
 
 export function expandForce(force: Force): StatForceKey[] {
@@ -110,9 +118,19 @@ export function expandForce(force: Force): StatForceKey[] {
       return [...ATOMIC_FORCES];
     case 'Critical':
       return ['Critical'];
+    case 'RandomAtomic':
+      return ['Slashing'];
     default:
       return [force];
   }
+}
+
+export function resolveForceAtRuntime(force: Force, rng?: SeededRng): Force {
+  if (force === 'RandomAtomic') {
+    const idx = rng ? rng.rangeInt(0, ATOMIC_FORCES.length - 1) : 0;
+    return ATOMIC_FORCES[idx] ?? 'Slashing';
+  }
+  return force;
 }
 
 export const ACTION_TAXONOMY: Record<
