@@ -45,8 +45,8 @@ import {
 import {
   TALENT_RARITY_META,
   describeTalent,
+  formatTalentMaxRank,
   getEffectiveRarityAtRank,
-  getTalentMaxRank,
 } from '../../engine/talents';
 import type {
   AdventureEncounterTier,
@@ -409,7 +409,9 @@ export function AdventureScreen({
                 const tal = (db.talents ?? []).find((t) => t.id === rew.talentId);
                 const effEntry = effectiveParty.find((e) => e.member.slotId === rew.targetSlotId);
                 const targetName = effEntry?.hero.name ?? 'Hero';
-                const maxR = tal ? getTalentMaxRank(tal) : 1;
+                const maxRLabel = tal ? formatTalentMaxRank(tal) : '1';
+                const prevRank = Math.max(0, rew.nextRank - (rew.rankDelta ?? 1));
+                const isInf = Boolean(tal?.isInfinity);
                 return (
                   <div
                     key={rew.id}
@@ -418,10 +420,10 @@ export function AdventureScreen({
                     <div className="space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
                         <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-violet-300">
-                          <Sparkles className="h-3.5 w-3.5" /> Talent Upgrade
+                          <Sparkles className="h-3.5 w-3.5" /> {isInf ? '∞ Infinity Talent' : 'Talent Upgrade'}
                         </span>
                         <span className={`rounded border px-2 py-0.5 text-[10px] font-bold ${rarMeta.badgeClass}`}>
-                          {rarMeta.label} · R{rew.nextRank}/{maxR}
+                          {rarMeta.label} · {isInf ? `+${rew.rankDelta ?? 1} (R${rew.nextRank})` : `R${rew.nextRank}/${maxRLabel}`}
                         </span>
                       </div>
 
@@ -436,7 +438,13 @@ export function AdventureScreen({
                             {tal?.name ?? rew.talentId}
                           </div>
                           <div className="text-[11px] font-semibold text-emerald-300">
-                            For {targetName} ({rew.nextRank === 1 ? 'Unlock Rank 1' : `Rank ${rew.nextRank - 1} → ${rew.nextRank}`})
+                            For {targetName} (
+                            {isInf
+                              ? `Rank ${prevRank} → ${rew.nextRank} (+${rew.rankDelta ?? 1})`
+                              : rew.nextRank === 1
+                              ? 'Unlock Rank 1'
+                              : `Rank ${rew.nextRank - 1} → ${rew.nextRank}`}
+                            )
                           </div>
                         </div>
                       </div>

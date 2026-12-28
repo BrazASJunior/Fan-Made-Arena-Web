@@ -492,6 +492,22 @@ function migrateV8ToV9(db: GameDatabase): GameDatabase {
   };
 }
 
+function migrateV9ToV10(db: GameDatabase, seed: GameDatabase): GameDatabase {
+  const existingTalents = Array.isArray(db.talents) ? db.talents : [];
+  const renamed = existingTalents.map((t) =>
+    t.id === 'talent_univ_twin_strikes' && t.name === 'Twin Strikes'
+      ? { ...t, name: 'Echoing Blows' }
+      : t
+  );
+  const seenIds = new Set(renamed.map((t) => t.id));
+  const missingFromSeed = (seed.talents ?? []).filter((t) => !seenIds.has(t.id));
+  return {
+    ...db,
+    version: 10,
+    talents: [...renamed, ...missingFromSeed],
+  };
+}
+
 export function migrateDatabaseToLatest(db: GameDatabase): GameDatabase {
   let current = db;
   const seed = createSeedDatabase();
@@ -550,6 +566,10 @@ export function migrateDatabaseToLatest(db: GameDatabase): GameDatabase {
 
   if ((current.version ?? 1) < 9) {
     current = migrateV8ToV9(current);
+  }
+
+  if ((current.version ?? 1) < 10) {
+    current = migrateV9ToV10(current, seed);
   }
 
   return current;

@@ -248,10 +248,33 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
             ? ch.aimId
             : battleState.livingIds.find((oid) => battleState.characters[oid]?.team !== ch.team) ?? id;
 
+        const rawAct = existing?.act ?? ch.act ?? 'Q';
+        const getSkillForKey = (k: 'Q' | 'W' | 'E' | 'R') => {
+          if (!ch.heroKit) return undefined;
+          const sid =
+            k === 'Q'
+              ? ch.heroKit.qSkillId
+              : k === 'W'
+              ? ch.heroKit.wSkillId
+              : k === 'E'
+              ? ch.heroKit.eSkillId
+              : ch.heroKit.rSkillId;
+          return db.skills.find((s) => s.id === sid);
+        };
+        const rawSk = getSkillForKey(rawAct);
+        const isBlocked = (k: 'Q' | 'W' | 'E' | 'R') => {
+          const sk = getSkillForKey(k);
+          return Boolean(sk?.forbidConsecutiveUse && ch.lastSkillId && ch.lastSkillId === sk.id);
+        };
+        const safeAct: 'Q' | 'W' | 'E' | 'R' =
+          rawSk && isBlocked(rawAct)
+            ? (['Q', 'W', 'E', 'R'] as const).find((k) => !isBlocked(k)) ?? rawAct
+            : rawAct;
+
         next[id] = {
           characterInstanceId: id,
           aimId: validAim,
-          act: existing?.act ?? ch.act ?? 'Q',
+          act: safeAct,
           decision: existing?.decision ?? ch.decision ?? 1,
         };
       }
@@ -560,17 +583,24 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
                       : c.heroKit!.rSkillId;
                   const sk = db.skills.find((s) => s.id === skId);
                   const slotMeta = SKILL_SLOT_META[actKey];
-                  const selected = (ord?.act ?? 'Q') === actKey;
+                  const blockedRepeat = Boolean(
+                    sk?.forbidConsecutiveUse && c.lastSkillId && c.lastSkillId === sk.id
+                  );
+                  const selected = !blockedRepeat && (ord?.act ?? 'Q') === actKey;
                   return (
                     <button
                       key={actKey}
                       type="button"
+                      disabled={blockedRepeat}
                       title={
-                        sk
+                        blockedRepeat
+                          ? `${sk?.name ?? slotMeta.label} cannot be used twice in a row.`
+                          : sk
                           ? `${slotMeta.label} — ${sk.name}: ${describeSkillOrTrait(sk, db)}`
                           : slotMeta.label
                       }
                       onClick={() => {
+                        if (blockedRepeat) return;
                         playSfx('minor');
                         const nextDec = sk
                           ? resolveRuntimeDecisionChoices(battleState, c, aimChar ?? c, sk, db)
@@ -590,8 +620,10 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
                           },
                         }));
                       }}
-                      className={`flex flex-col items-center rounded-xl border p-1.5 transition ${
-                        selected
+                      className={`relative flex flex-col items-center rounded-xl border p-1.5 transition ${
+                        blockedRepeat
+                          ? 'cursor-not-allowed border-rose-900/50 bg-slate-950/40 text-slate-600 opacity-50'
+                          : selected
                           ? 'border-amber-400 bg-amber-500/20 text-amber-200'
                           : 'border-slate-700 bg-slate-950/70 text-slate-400 hover:border-slate-500'
                       }`}
@@ -603,7 +635,7 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
                       />
                       <span className="mt-0.5 text-[10px] font-black">{actKey}</span>
                       <span className="text-[8px] font-medium leading-tight opacity-75">
-                        {slotMeta.name}
+                        {blockedRepeat ? 'No Repeat' : slotMeta.name}
                       </span>
                     </button>
                   );

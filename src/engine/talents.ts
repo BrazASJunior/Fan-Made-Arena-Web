@@ -27,6 +27,7 @@ import { getBalanceConfig } from './balanceConfig';
 import { getEffectiveDecisionConfig } from './decisions';
 import { describeActionFluid, describeEffect, describeTriggerRule } from './describe';
 import { getHeroMaxItemSlots } from './items';
+import { expandForce } from './taxonomy';
 import {
   evaluateExpression,
   evaluateExpressionFloat,
@@ -273,9 +274,32 @@ export function getMaxRankForRarity(baseRarity: TalentTier = 'common'): number {
   return TALENT_RARITY_LADDER.length - idx;
 }
 
-export function getTalentMaxRank(talent: Pick<TalentDef, 'tier' | 'maxRank'>): number {
+export function getInfinityStackGainForRarity(rarity: TalentTier): number {
+  const idx = TALENT_RARITY_LADDER.indexOf(rarity);
+  return idx >= 0 ? idx + 1 : 1;
+}
+
+export function getTalentMaxRank(
+  talent: Pick<TalentDef, 'tier' | 'maxRank' | 'isInfinity'>
+): number {
+  if (talent.isInfinity) return Number.POSITIVE_INFINITY;
   if (talent.tier) return getMaxRankForRarity(talent.tier);
   return Math.max(1, talent.maxRank || 1);
+}
+
+export function getTalentPreviewRanks(
+  talent: Pick<TalentDef, 'tier' | 'maxRank' | 'isInfinity'>
+): number[] {
+  if (talent.isInfinity) return [1, 2, 3, 4, 5];
+  const maxR = getTalentMaxRank(talent);
+  return Array.from({ length: maxR }, (_, i) => i + 1);
+}
+
+export function formatTalentMaxRank(
+  talent: Pick<TalentDef, 'tier' | 'maxRank' | 'isInfinity'>
+): string {
+  if (talent.isInfinity) return '∞';
+  return String(getTalentMaxRank(talent));
 }
 
 export function getEffectiveRarityAtRank(
@@ -296,17 +320,19 @@ export function getTalentInitialCost(baseRarity: TalentTier = 'common'): number 
 }
 
 export function getTalentRankCost(
-  talent: Pick<TalentDef, 'tier'>,
+  talent: Pick<TalentDef, 'tier' | 'isInfinity'>,
   rank: number
 ): number {
   if (rank <= 0) return 0;
+  if (talent.isInfinity) return Math.round(rank);
   return getTalentInitialCost(talent.tier ?? 'common') + (Math.round(rank) - 1);
 }
 
 export function getTalentNextRankCost(
-  talent: Pick<TalentDef, 'tier'>,
+  talent: Pick<TalentDef, 'tier' | 'isInfinity'>,
   currentRank: number
 ): number {
+  if (talent.isInfinity) return 1;
   if (currentRank <= 0) return getTalentInitialCost(talent.tier ?? 'common');
   return 1;
 }
@@ -443,6 +469,16 @@ export function heroSatisfiesSlotRequirement(
     return false;
   }
   if (req.requiresNonPermanentDuration && !effects.some((fx) => isEffectTimed(fx, db))) {
+    return false;
+  }
+  if (
+    req.requiresCastTime &&
+    !actions.some(
+      (a) =>
+        Boolean(a.castTimeFormula) ||
+        (typeof a.castTime === 'number' ? a.castTime > 0 : (a.priority ?? 100) < 500)
+    )
+  ) {
     return false;
   }
   return true;
@@ -1054,6 +1090,25 @@ export function applyTalentPatchesToKit(
           compiledHero.itemSlots = Math.max(0, Math.min(8, getHeroMaxItemSlots(compiledHero) + delta));
           break;
         }
+        case 'modifyHeroForce': {
+          const delta = evaluateRankExpr(patch.amountExpr, rank);
+          const expanded = expandForce(patch.force);
+          const bucket: 'power' | 'bonus' | 'resistance' | 'vulnerability' =
+            patch.statType === 'Power'
+              ? 'power'
+              : patch.statType === 'Bonus'
+              ? 'bonus'
+              : patch.statType === 'Resistance'
+              ? 'resistance'
+              : 'vulnerability';
+          compiledHero.baseForces ??= {};
+          compiledHero.baseForces[bucket] ??= {};
+          const targetRec = compiledHero.baseForces[bucket]!;
+          for (const fk of expanded) {
+            targetRec[fk] = (targetRec[fk] ?? 0) + delta;
+          }
+          break;
+        }
 
         case 'modifyAction': {
           const actions = resolveActionsList(patch.targetType, patch.targetSkillId);
@@ -1254,6 +1309,42 @@ export function applyTalentPatchesToKit(
           const filter = patch.effectFilter ?? 'all';
           for (const actions of slotActionLists) {
             for (const act of actions) {
+              if (patch.castSpeedBonusPctExpr?.trim()) {
+                const pct = evaluateRankFloatExpr(patch.castSpeedBonusPctExpr, rank);
+                const divisor = Math.max(0.1, 1 + pct / 100);
+                if (act.castTimeFormula) {
+                  const baked = bakeRankIntoFormula(act.castTimeFormula, rank);
+                  if (baked?.mode === 'flat') {
+                    if (baked.value > 0) {
+                      act.castTimeFormula = {
+                        mode: 'flat',
+                        value: Math.max(1, Math.round(baked.value / divisor)),
+                      };
+                    }
+                  } else if (baked?.mode === 'expr') {
+                    act.castTimeFormula = {
+                      mode: 'expr',
+                      expression: `max(1, round((${baked.expression}) / ${Number(divisor.toFixed(4))}))`,
+                    };
+                  }
+                } else {
+                  const baseCt =
+                    typeof act.castTime === 'number'
+                      ? act.castTime
+                      : (act.priority ?? 100) >= 500
+                      ? 0
+                      : (act.priority ?? 100) >= 200
+                      ? 250
+                      : (act.priority ?? 100) >= 100
+                      ? 500
+                      : (act.priority ?? 100) >= 50
+                      ? 1000
+                      : Math.max(0, Math.round(2500 - (act.priority ?? 100) * 5));
+                  if (baseCt > 0) {
+                    act.castTime = Math.max(1, Math.round(baseCt / divisor));
+                  }
+                }
+              }
               if (patch.castTimeDeltaExpr?.trim()) {
                 const baseCt = typeof act.castTime === 'number' ? act.castTime : 500;
                 const ctRes = addDeltaToFormulaOrNumber(
@@ -1303,7 +1394,18 @@ export function applyTalentPatchesToKit(
                     const mult = evaluateRankFloatExpr(patch.durationMultiplierExpr, rank);
                     const baseDur = foundEl.element.duration + (fx.durationInTurns ?? 0);
                     const targetDur = Math.max(1, Math.round(baseDur * mult));
-                    if (targetDur >= foundEl.element.duration) {
+                    if (fx.durationFormula) {
+                      const baked = bakeRankIntoFormula(fx.durationFormula, rank);
+                      if (baked?.mode === 'expr') {
+                        fx.durationFormula = {
+                          mode: 'expr',
+                          expression: `round((${foundEl.element.duration} + (${baked.expression})) * (${Number(mult.toFixed(4))})) - ${foundEl.element.duration}`,
+                        };
+                      } else if (baked?.mode === 'flat') {
+                        const fTarget = Math.max(1, Math.round((foundEl.element.duration + baked.value) * mult));
+                        fx.durationFormula = { mode: 'flat', value: Math.max(0, fTarget - foundEl.element.duration) };
+                      }
+                    } else if (targetDur >= foundEl.element.duration) {
                       fx.durationInTurns = targetDur - foundEl.element.duration;
                     } else {
                       const clonedEl = structuredClone(foundEl.element);
@@ -1404,6 +1506,42 @@ export function applyTalentPatchesToKit(
                 }
                 actions.push(echoed);
               }
+            }
+          }
+          break;
+        }
+        case 'periodicTraitRetrigger': {
+          if (compiledTrait) {
+            const n = Math.max(1, Math.floor(patch.everyNTurns || 3));
+            compiledTrait.retriggerEveryNTurns = compiledTrait.retriggerEveryNTurns
+              ? Math.min(compiledTrait.retriggerEveryNTurns, n)
+              : n;
+          }
+          break;
+        }
+        case 'modifySlotFlags': {
+          const targetSkillIds: string[] = [];
+          if (patch.targetSlot === 'Q') targetSkillIds.push(compiledHero.qSkillId);
+          else if (patch.targetSlot === 'W') targetSkillIds.push(compiledHero.wSkillId);
+          else if (patch.targetSlot === 'E') targetSkillIds.push(compiledHero.eSkillId);
+          else if (patch.targetSlot === 'R') targetSkillIds.push(compiledHero.rSkillId);
+          else if (patch.targetSlot === 'ALL_SKILLS') {
+            targetSkillIds.push(
+              compiledHero.qSkillId,
+              compiledHero.wSkillId,
+              compiledHero.eSkillId,
+              compiledHero.rSkillId
+            );
+          }
+          const seen = new Set<string>();
+          for (const sid of targetSkillIds) {
+            if (!sid || seen.has(sid)) continue;
+            seen.add(sid);
+            const sk = compiledDb.skills.find((s) => s.id === sid);
+            if (!sk) continue;
+            if (patch.grantExtraAction !== undefined) sk.grantExtraAction = patch.grantExtraAction;
+            if (patch.forbidConsecutiveUse !== undefined) {
+              sk.forbidConsecutiveUse = patch.forbidConsecutiveUse;
             }
           }
           break;
@@ -1527,6 +1665,12 @@ export function describeTalentPatch(patch: TalentPatch, db: GameDatabase, rank =
       const val = evaluateRankExpr(patch.amountExpr, rank);
       const sign = val >= 0 ? '+' : '';
       return `Hero Gear Slots ${sign}${val}`;
+    }
+    case 'modifyHeroForce': {
+      const val = evaluateRankExpr(patch.amountExpr, rank);
+      const sign = val >= 0 ? '+' : '';
+      const label = patch.statType === 'Bonus' ? 'Potential' : patch.statType;
+      return `Hero ${patch.force} ${label} ${sign}${val}`;
     }
     case 'modifyAction': {
       const targetName =
@@ -1657,6 +1801,11 @@ export function describeTalentPatch(patch: TalentPatch, db: GameDatabase, rank =
         const d = evaluateRankExpr(patch.durationDeltaExpr, rank);
         parts.push(`${d >= 0 ? '+' : ''}${d}t duration`);
       }
+      if (patch.castSpeedBonusPctExpr?.trim()) {
+        const pct = evaluateRankFloatExpr(patch.castSpeedBonusPctExpr, rank);
+        const sign = pct >= 0 ? '+' : '';
+        parts.push(`${sign}${Math.round(pct)}% casting speed`);
+      }
       if (patch.castTimeDeltaExpr?.trim()) {
         const d = evaluateRankExpr(patch.castTimeDeltaExpr, rank);
         parts.push(`${d >= 0 ? '+' : ''}${d} Cast Time`);
@@ -1698,6 +1847,17 @@ export function describeTalentPatch(patch: TalentPatch, db: GameDatabase, rank =
         }
       }
       return `${slotLabel}: cast${classText} action ${casts} extra time${casts === 1 ? '' : 's'}${powerText}`;
+    }
+    case 'periodicTraitRetrigger': {
+      const n = Math.max(1, Math.floor(patch.everyNTurns || 3));
+      return `Trait re-triggers every ${n} turn${n === 1 ? '' : 's'}`;
+    }
+    case 'modifySlotFlags': {
+      const slotLabel = TALENT_SLOT_LABELS[patch.targetSlot] ?? patch.targetSlot;
+      const parts: string[] = [];
+      if (patch.grantExtraAction) parts.push('grants an extra action (regenerates Momentum)');
+      if (patch.forbidConsecutiveUse) parts.push('cannot be used twice in a row');
+      return `${slotLabel}: ${parts.join(', ') || 'modify slot flags'}`;
     }
   }
 }

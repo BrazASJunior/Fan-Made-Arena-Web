@@ -71,6 +71,7 @@ export function generateAiOrderForCharacter(
 
   const acts: Array<'Q' | 'W' | 'E' | 'R'> = ['Q', 'W', 'E', 'R'];
   const candidates: Array<{ act: 'Q' | 'W' | 'E' | 'R'; skill: SkillDef; score: number }> = [];
+  const fallbackCandidates: Array<{ act: 'Q' | 'W' | 'E' | 'R'; skill: SkillDef; score: number }> = [];
 
   for (const act of acts) {
     const skillId =
@@ -95,11 +96,16 @@ export function generateAiOrderForCharacter(
     if (isHarmfulSkill(skill) && lowestFoe.status.Current_Life <= 30) {
       score += 14;
     }
+    fallbackCandidates.push({ act, skill, score });
+    if (skill.forbidConsecutiveUse && ch.lastSkillId && ch.lastSkillId === skill.id) {
+      continue;
+    }
     candidates.push({ act, skill, score });
   }
 
-  candidates.sort((a, b) => b.score - a.score);
-  const chosen = candidates[0];
+  const pool = candidates.length > 0 ? candidates : fallbackCandidates;
+  pool.sort((a, b) => b.score - a.score);
+  const chosen = pool[0];
   const act = chosen?.act ?? 'Q';
   const skill = chosen?.skill;
 

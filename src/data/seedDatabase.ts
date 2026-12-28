@@ -1,5 +1,6 @@
 import { createDefaultBalanceConfig } from '../engine/balanceConfig';
 import type { GameDatabase } from '../types/game';
+import { createPhase2UniversalTalents } from './infinityTalents';
 
 export const ASSET_GALLERY = {
   characters: [
@@ -68,7 +69,7 @@ export const ASSET_GALLERY = {
 
 export function createSeedDatabase(): GameDatabase {
   return {
-    version: 9,
+    version: 10,
     balanceConfig: createDefaultBalanceConfig(),
     universes: [
       {
@@ -5015,7 +5016,7 @@ export function createSeedDatabase(): GameDatabase {
       },
       {
         id: 'talent_univ_twin_strikes',
-        name: 'Twin Strikes',
+        name: 'Echoing Blows',
         title: 'Slot Talent · Echoed Basic Attack',
         text: 'Echoes any Attack on your Basic Skill (Q), striking a second time with rank-scaled efficiency.',
         icon: './assets/images/Tittle.png',
@@ -5077,6 +5078,7 @@ export function createSeedDatabase(): GameDatabase {
           },
         ],
       },
+      ...createPhase2UniversalTalents(),
     ],
   };
 }

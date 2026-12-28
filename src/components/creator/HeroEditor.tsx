@@ -14,8 +14,8 @@ import {
 import { buildStartingLifePresetsForMaxHp, getPresetsFromDb } from '../../engine/presets';
 import { getStarUpgradeRarity } from '../../engine/progression';
 import {
+  formatTalentMaxRank,
   getTalentHeroIds,
-  getTalentMaxRank,
   heroSatisfiesTalentRequirements,
   isTalentBoundToHero,
   isTalentUniversal,
@@ -436,7 +436,7 @@ export function HeroEditor({
         const allTalentOpts = (db.talents ?? []).map((t) => ({
           value: t.id,
           label: t.name,
-          subtitle: `${TALENT_RARITY_META[t.tier ?? 'common'].label} · Max R${getTalentMaxRank(t)}`,
+          subtitle: `${TALENT_RARITY_META[t.tier ?? 'common'].label} · Max R${formatTalentMaxRank(t)}`,
           keywords: t.text,
         }));
 
@@ -813,7 +813,7 @@ export function HeroEditor({
                   options={attachableTalents.map((t) => ({
                     value: t.id,
                     label: t.name,
-                    subtitle: `${TALENT_RARITY_META[t.tier ?? 'common'].label} · Max R${getTalentMaxRank(t)}`,
+                    subtitle: `${TALENT_RARITY_META[t.tier ?? 'common'].label} · Max R${formatTalentMaxRank(t)}`,
                     keywords: t.text,
                   }))}
                   searchPlaceholder="Search talents to attach..."
@@ -836,7 +836,7 @@ export function HeroEditor({
               <div className="grid gap-2 md:grid-cols-2">
                 {boundTalents.map((t) => {
                   const rarityMeta = TALENT_RARITY_META[t.tier ?? 'common'];
-                  const maxRank = getTalentMaxRank(t);
+                  const maxRankLabel = formatTalentMaxRank(t);
                   const viaDirectHero = explicitIds.has(t.id) || getTalentHeroIds(t).includes(hero.id);
                   const matchingTags = (t.requiredTags ?? []).filter((tag) =>
                     heroTags.has(tag.toLowerCase())
@@ -856,7 +856,7 @@ export function HeroEditor({
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="truncate text-xs font-bold text-white">{t.name}</span>
                             <span className={`rounded border px-1.5 py-0.5 text-[9px] font-bold ${rarityMeta.badgeClass}`}>
-                              {rarityMeta.label} · Max R{maxRank}
+                              {t.isInfinity ? '∞ Infinity' : `${rarityMeta.label} · Max R${maxRankLabel}`}
                             </span>
                           </div>
                           <div className="mt-1 flex flex-wrap gap-1 text-[10px]">

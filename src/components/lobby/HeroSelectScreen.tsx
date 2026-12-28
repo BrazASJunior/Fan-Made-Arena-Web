@@ -39,6 +39,7 @@ import {
   evaluateTalentAvailability,
   evaluateTalentBalanceDelta,
   getAllocationsPointCost,
+  formatTalentMaxRank,
   getEffectiveRarityAtRank,
   getEligibleTalentsForHero,
   getTalentInitialCost,
@@ -1012,6 +1013,7 @@ export function HeroSelectScreen({ initialMode, onLaunchBattle }: HeroSelectScre
                   {eligible.map((tal) => {
                     const rank = slotAllocs.find((a) => a.talentId === tal.id)?.rank ?? 0;
                     const maxR = getTalentMaxRank(tal);
+                    const maxRLabel = formatTalentMaxRank(tal);
                     const avail = evaluateTalentAvailability(tal, slotAllocs, talentBudget, db);
                     const effRarity = getEffectiveRarityAtRank(tal.tier, Math.max(1, rank));
                     const rarityMeta = TALENT_RARITY_META[effRarity];
@@ -1034,16 +1036,20 @@ export function HeroSelectScreen({ initialMode, onLaunchBattle }: HeroSelectScre
                     const costChip =
                       rank >= maxR
                         ? 'MAX'
-                        : rank === 0
-                          ? `Unlock ${initCost}pt`
-                          : 'Next +1pt';
-                    const scopeLabel = isTalentUniversal(tal)
-                      ? (tal.slotRequirements?.length ?? 0) > 0
-                        ? 'Slot'
-                        : 'Univ'
-                      : (tal.requiredTags?.length ?? 0) > 0
-                        ? 'Tag'
-                        : 'Hero';
+                        : tal.isInfinity
+                          ? '+1pt / stack'
+                          : rank === 0
+                            ? `Unlock ${initCost}pt`
+                            : 'Next +1pt';
+                    const scopeLabel = tal.isInfinity
+                      ? '∞'
+                      : isTalentUniversal(tal)
+                        ? (tal.slotRequirements?.length ?? 0) > 0
+                          ? 'Slot'
+                          : 'Univ'
+                        : (tal.requiredTags?.length ?? 0) > 0
+                          ? 'Tag'
+                          : 'Hero';
 
                     return (
                       <div
@@ -1098,7 +1104,7 @@ export function HeroSelectScreen({ initialMode, onLaunchBattle }: HeroSelectScre
                                 -
                               </button>
                               <span className="min-w-[34px] text-center font-mono text-[11px] font-bold text-violet-200">
-                                {rank}/{maxR}
+                                {rank}/{maxRLabel}
                               </span>
                               <button
                                 type="button"

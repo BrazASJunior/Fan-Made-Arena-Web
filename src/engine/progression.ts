@@ -203,6 +203,7 @@ export function mergeProgressionAndDraftTalents(
   const getMaxForId = (talentId: string): number => {
     const tDef = (db.talents ?? []).find((t) => t.id === talentId);
     if (!tDef) return 5;
+    if (tDef.isInfinity) return Number.POSITIVE_INFINITY;
     // Matches TALENT_RARITY_LADDER length - index
     const ladder = ['common', 'uncommon', 'rare', 'epic', 'legendary'];
     const idx = tDef.tier ? ladder.indexOf(tDef.tier) : -1;

@@ -54,10 +54,12 @@ import {
   describeTalent,
   describeTalentPatch,
   evaluateTalentBalanceDelta,
+  formatTalentMaxRank,
   getEffectiveRarityAtRank,
   getTalentHeroIds,
   getTalentInitialCost,
   getTalentMaxRank,
+  getTalentPreviewRanks,
   getTalentRankCost,
   isTalentUniversal,
   getEligibleTalentsForHero,
@@ -777,7 +779,7 @@ export function DatabaseViewer({
                             entityRef={{ collection: 'talents', id: t.id }}
                             db={db}
                             variant="pill"
-                            label={`${t.name} (${TALENT_RARITY_META[t.tier ?? 'common'].label} · R${getTalentMaxRank(t)})`}
+                            label={`${t.name} (${t.isInfinity ? '∞ Infinity' : `${TALENT_RARITY_META[t.tier ?? 'common'].label} · R${formatTalentMaxRank(t)}`})`}
                             onNavigate={navigateTo}
                           />
                         ))}
@@ -1223,6 +1225,8 @@ export function DatabaseViewer({
               {selectedRef.collection === 'talents' && (() => {
                 const tal = selectedEntity as TalentDef;
                 const maxR = getTalentMaxRank(tal);
+                const maxRLabel = formatTalentMaxRank(tal);
+                const previewRanks = getTalentPreviewRanks(tal);
                 const r = Math.max(1, Math.min(maxR, talentPreviewRank));
                 const effRarity = getEffectiveRarityAtRank(tal.tier, r);
                 const effMeta = TALENT_RARITY_META[effRarity];
@@ -1250,7 +1254,7 @@ export function DatabaseViewer({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="text-xs font-bold text-violet-300">Rank:</span>
-                        {Array.from({ length: maxR }, (_, i) => i + 1).map((rankNum) => {
+                        {previewRanks.map((rankNum) => {
                           const rankMeta =
                             TALENT_RARITY_META[getEffectiveRarityAtRank(tal.tier, rankNum)];
                           return (
@@ -1264,14 +1268,16 @@ export function DatabaseViewer({
                                   : `${rankMeta.badgeClass} opacity-80 hover:opacity-100`
                               }`}
                             >
-                              R{rankNum} · {rankMeta.label} ({getTalentRankCost(tal, rankNum)}pt)
+                              R{rankNum} · {tal.isInfinity ? `+${rankNum} ${rankMeta.label}` : `${rankMeta.label} (${getTalentRankCost(tal, rankNum)}pt)`}
                             </button>
                           );
                         })}
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className={`rounded-lg border px-2.5 py-1 text-xs font-semibold ${baseMeta.badgeClass}`}>
-                          Base: {baseMeta.label} · Unlock {getTalentInitialCost(tal.tier)}pt · Max R{maxR}
+                          {tal.isInfinity
+                            ? '∞ Infinity (Stacks Uncapped)'
+                            : `Base: ${baseMeta.label} · Unlock ${getTalentInitialCost(tal.tier)}pt · Max R${maxRLabel}`}
                         </span>
                         {univ ? (
                           <span className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-xs font-semibold text-emerald-200">
@@ -1358,6 +1364,7 @@ export function DatabaseViewer({
                               const bits = [TALENT_SLOT_LABELS[sr.slot] ?? sr.slot];
                               if (sr.requiresActionClass) bits.push(sr.requiresActionClass);
                               if (sr.requiresNonPermanentDuration) bits.push('Timed');
+                              if (sr.requiresCastTime) bits.push('Cast Time');
                               if (sr.requiresDamage) bits.push('Damage');
                               if (sr.requiresHeal) bits.push('Heal');
                               return (

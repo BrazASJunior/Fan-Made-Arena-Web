@@ -5,11 +5,13 @@ import {
   describeTalent,
   describeTalentPatch,
   evaluateTalentBalanceDelta,
+  formatTalentMaxRank,
   getEffectiveRarityAtRank,
   getMaxRankForRarity,
   getTalentHeroIds,
   getTalentInitialCost,
   getTalentMaxRank,
+  getTalentPreviewRanks,
   getTalentRankCost,
   isTalentUniversal,
   TALENT_EFFECT_FILTER_LABELS,
@@ -75,6 +77,8 @@ export function TalentEditor({
 }: TalentEditorProps) {
   const [previewRank, setPreviewRank] = useState<number>(1);
   const effectiveMaxRank = getTalentMaxRank(talent);
+  const maxRankLabel = formatTalentMaxRank(talent);
+  const previewRanks = getTalentPreviewRanks(talent);
   const clampedRank = Math.max(1, Math.min(effectiveMaxRank, previewRank));
 
   const boundHeroIds = getTalentHeroIds(talent);
@@ -153,6 +157,31 @@ export function TalentEditor({
           id: makePatchId(),
           kind: 'modifyHeroItemSlots',
           amountExpr: '1',
+        };
+        break;
+      case 'modifyHeroForce':
+        nextPatch = {
+          id: makePatchId(),
+          kind: 'modifyHeroForce',
+          statType: 'Power',
+          force: 'Physical',
+          amountExpr: '10 * rank',
+        };
+        break;
+      case 'periodicTraitRetrigger':
+        nextPatch = {
+          id: makePatchId(),
+          kind: 'periodicTraitRetrigger',
+          everyNTurns: 3,
+        };
+        break;
+      case 'modifySlotFlags':
+        nextPatch = {
+          id: makePatchId(),
+          kind: 'modifySlotFlags',
+          targetSlot: 'R',
+          grantExtraAction: true,
+          forbidConsecutiveUse: true,
         };
         break;
       case 'modifyAction':
@@ -354,7 +383,7 @@ export function TalentEditor({
 
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-400">
-                Base Rarity (Unlock {getTalentInitialCost(talent.tier)} pt · Max R{effectiveMaxRank})
+                Base Rarity ({talent.isInfinity ? '∞ Uncapped' : `Unlock ${getTalentInitialCost(talent.tier)} pt · Max R${maxRankLabel}`})
               </label>
               <select
                 value={talent.tier ?? 'common'}
@@ -377,27 +406,47 @@ export function TalentEditor({
               </select>
             </div>
 
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-400">
-                Global Availability
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-slate-400">
+                Availability &amp; Stacking
               </label>
-              <button
-                type="button"
-                onClick={() =>
-                  onChange({
-                    ...talent,
-                    isUniversal: !universalFlag,
-                    heroId: undefined,
-                  })
-                }
-                className={`w-full rounded-lg border px-3 py-2 text-left text-xs font-semibold transition ${
-                  universalFlag
-                    ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
-                    : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500'
-                }`}
-              >
-                {universalFlag ? 'Universal (Any Hero)' : 'Scoped (Selected Heroes / Tags)'}
-              </button>
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChange({
+                      ...talent,
+                      isUniversal: !universalFlag,
+                      heroId: undefined,
+                    })
+                  }
+                  className={`flex-1 rounded-lg border px-2 py-2 text-left text-[11px] font-semibold transition ${
+                    universalFlag
+                      ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
+                      : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500'
+                  }`}
+                >
+                  {universalFlag ? 'Universal' : 'Scoped'}
+                </button>
+                <button
+                  type="button"
+                  title="Infinity Talents never leave the Adventure draft pool. Rolled rarity adds +1..+5 stacks at once."
+                  onClick={() =>
+                    onChange({
+                      ...talent,
+                      isInfinity: !talent.isInfinity,
+                      tier: !talent.isInfinity ? 'common' : talent.tier ?? 'common',
+                    })
+                  }
+                  className={`rounded-lg border px-2.5 py-2 text-[11px] font-bold transition ${
+                    talent.isInfinity
+                      ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200'
+                      : 'border-slate-700 bg-slate-950 text-slate-400 hover:border-slate-500 hover:text-slate-200'
+                  }`}
+                >
+                  ∞ {talent.isInfinity ? 'On' : 'Off'}
+                </button>
+              </div>
             </div>
 
             {!universalFlag && (
@@ -795,6 +844,20 @@ export function TalentEditor({
                           />
                           Has Heal
                         </label>
+                        <label className="flex items-center gap-1 text-slate-300">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(req.requiresCastTime)}
+                            onChange={(e) =>
+                              updateReq({
+                                ...req,
+                                requiresCastTime: e.target.checked || undefined,
+                              })
+                            }
+                            className="rounded border-slate-600 bg-slate-950 text-cyan-400"
+                          />
+                          Has Cast Time (&gt;0)
+                        </label>
                         <select
                           value={req.requiresActionClass ?? ''}
                           onChange={(e) =>
@@ -876,7 +939,7 @@ export function TalentEditor({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-xs font-bold text-violet-300">Live Rank Preview:</span>
-              {Array.from({ length: effectiveMaxRank }, (_, i) => i + 1).map((r) => {
+              {previewRanks.map((r) => {
                 const effRarity = getEffectiveRarityAtRank(talent.tier, r);
                 const meta = TALENT_RARITY_META[effRarity];
                 return (
@@ -890,7 +953,7 @@ export function TalentEditor({
                         : `${meta.badgeClass} opacity-80 hover:opacity-100`
                     }`}
                   >
-                    R{r} · {meta.label} · {getTalentRankCost(talent, r)}pt
+                    R{r} · {talent.isInfinity ? `+${r} ${meta.label}` : `${meta.label} · ${getTalentRankCost(talent, r)}pt`}
                   </button>
                 );
               })}
@@ -918,6 +981,7 @@ export function TalentEditor({
           {(
             [
               ['modifyHeroStat', '+ Hero Stat'],
+              ['modifyHeroForce', '+ Force Affinity'],
               ['modifyHeroItemSlots', '+ Gear Slots'],
               ['modifyEffect', '+ Edit Effect'],
               ['addEffect', '+ Add Effect'],
@@ -930,6 +994,8 @@ export function TalentEditor({
               ['modifyHeroIdentity', '+ Hero Identity (Evolution)'],
               ['scaleSlotEffects', '+ Scale Slot (Agnostic)'],
               ['echoSlotActions', '+ Echo / Cast Twice'],
+              ['periodicTraitRetrigger', '+ Retrigger Trait'],
+              ['modifySlotFlags', '+ Slot Extra Action / No Repeat'],
             ] as Array<[TalentPatch['kind'], string]>
           ).map(([kind, label]) => (
             <button
@@ -980,7 +1046,7 @@ export function TalentEditor({
                       className="rounded border border-slate-700 bg-slate-950 px-1 py-0.5 text-[10px] text-white"
                     >
                       <option value="">Any</option>
-                      {Array.from({ length: effectiveMaxRank }, (_, i) => i + 1).map((r) => (
+                      {previewRanks.map((r) => (
                         <option key={r} value={r}>
                           R{r}
                         </option>
@@ -1000,7 +1066,7 @@ export function TalentEditor({
                       className="rounded border border-slate-700 bg-slate-950 px-1 py-0.5 text-[10px] text-white"
                     >
                       <option value="">Any</option>
-                      {Array.from({ length: effectiveMaxRank }, (_, i) => i + 1).map((r) => (
+                      {previewRanks.map((r) => (
                         <option key={r} value={r}>
                           R{r}
                         </option>
@@ -1067,6 +1133,132 @@ export function TalentEditor({
                     placeholder="1"
                     className="w-full rounded-lg border border-violet-500/40 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white"
                   />
+                </div>
+              )}
+
+              {patch.kind === 'modifyHeroForce' && (
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className="mb-1 block text-[11px] text-slate-400">Force (or Group / Critical)</label>
+                    <select
+                      value={patch.force}
+                      onChange={(e) =>
+                        updatePatch(idx, { ...patch, force: e.target.value as Force })
+                      }
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                    >
+                      {ALL_FORCES.map((f) => (
+                        <option key={f} value={f}>
+                          {f}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] text-slate-400">Modifier Type</label>
+                    <select
+                      value={patch.statType}
+                      onChange={(e) =>
+                        updatePatch(idx, {
+                          ...patch,
+                          statType: e.target.value as 'Power' | 'Bonus' | 'Resistance' | 'Vulnerability',
+                        })
+                      }
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                    >
+                      <option value="Power">Power</option>
+                      <option value="Bonus">Potential</option>
+                      <option value="Resistance">Resistance</option>
+                      <option value="Vulnerability">Vulnerability</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] text-slate-400">
+                      Amount Formula (uses <code className="text-violet-300">rank</code>)
+                    </label>
+                    <input
+                      type="text"
+                      value={patch.amountExpr}
+                      onChange={(e) =>
+                        updatePatch(idx, { ...patch, amountExpr: e.target.value })
+                      }
+                      placeholder="10 * rank"
+                      className="w-full rounded-lg border border-violet-500/40 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {patch.kind === 'periodicTraitRetrigger' && (
+                <div className="max-w-xs">
+                  <label className="mb-1 block text-[11px] text-slate-400">
+                    Re-trigger Trait Every N World Turns
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={patch.everyNTurns}
+                    onChange={(e) =>
+                      updatePatch(idx, {
+                        ...patch,
+                        everyNTurns: Math.max(1, Number(e.target.value) || 3),
+                      })
+                    }
+                    className="w-full rounded-lg border border-violet-500/40 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white"
+                  />
+                </div>
+              )}
+
+              {patch.kind === 'modifySlotFlags' && (
+                <div className="flex flex-wrap items-end gap-4">
+                  <div>
+                    <label className="mb-1 block text-[11px] text-slate-400">Target Slot</label>
+                    <select
+                      value={patch.targetSlot}
+                      onChange={(e) =>
+                        updatePatch(idx, {
+                          ...patch,
+                          targetSlot: e.target.value as TalentSkillSlot,
+                        })
+                      }
+                      className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                    >
+                      {(Object.keys(TALENT_SLOT_LABELS) as TalentSkillSlot[]).map((slotKey) => (
+                        <option key={slotKey} value={slotKey}>
+                          {TALENT_SLOT_LABELS[slotKey]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <label className="flex items-center gap-1.5 pb-1.5 text-xs text-slate-200">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(patch.grantExtraAction)}
+                      onChange={(e) =>
+                        updatePatch(idx, {
+                          ...patch,
+                          grantExtraAction: e.target.checked,
+                        })
+                      }
+                      className="rounded border-slate-600 bg-slate-950 text-amber-400"
+                    />
+                    Grant Extra Action (restore Momentum to 1000)
+                  </label>
+                  <label className="flex items-center gap-1.5 pb-1.5 text-xs text-slate-200">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(patch.forbidConsecutiveUse)}
+                      onChange={(e) =>
+                        updatePatch(idx, {
+                          ...patch,
+                          forbidConsecutiveUse: e.target.checked,
+                        })
+                      }
+                      className="rounded border-slate-600 bg-slate-950 text-rose-400"
+                    />
+                    Cannot Be Used Twice in a Row
+                  </label>
                 </div>
               )}
 
@@ -1932,6 +2124,23 @@ export function TalentEditor({
                         }
                         placeholder="optional"
                         className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] text-slate-400">
+                        Cast Speed Bonus % (e.g. 20 * rank)
+                      </label>
+                      <input
+                        type="text"
+                        value={patch.castSpeedBonusPctExpr ?? ''}
+                        onChange={(e) =>
+                          updatePatch(idx, {
+                            ...patch,
+                            castSpeedBonusPctExpr: e.target.value || undefined,
+                          })
+                        }
+                        placeholder="optional"
+                        className="w-full rounded-lg border border-cyan-500/40 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white"
                       />
                     </div>
                   </div>

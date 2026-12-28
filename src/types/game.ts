@@ -657,10 +657,13 @@ export interface SkillDef extends FMThingBase {
   decisionBounds: number; // 0 = no choices, >0 = fixed choices, <0 = dynamic
   decisionLabels?: string[];
   decisionConfig?: SkillDecisionConfig;
+  grantExtraAction?: boolean; // Restores Momentum to 1000 after cast completion
+  forbidConsecutiveUse?: boolean; // Blocks casting this skill twice in a row
   actions: ActionDefinition[];
 }
 
 export interface TraitDef extends FMThingBase {
+  retriggerEveryNTurns?: number; // Re-triggers trait.actions every N World Turns
   actions: ActionDefinition[];
   triggers?: TriggerRule[];
 }
@@ -744,6 +747,7 @@ export interface TalentSlotRequirement {
   requiresNonPermanentDuration?: boolean;
   requiresDamage?: boolean;
   requiresHeal?: boolean;
+  requiresCastTime?: boolean;
   requiresActionClass?: ActionClass;
 }
 
@@ -770,6 +774,12 @@ export type TalentPatch = TalentPatchBase &
     | {
         kind: 'modifyHeroItemSlots';
         amountExpr: string; // e.g. "1" or "rank"
+      }
+    | {
+        kind: 'modifyHeroForce';
+        statType: 'Power' | 'Bonus' | 'Resistance' | 'Vulnerability';
+        force: Force;
+        amountExpr: string; // e.g. "10 * rank" or "-10 * rank"
       }
     | {
         kind: 'modifyAction';
@@ -856,6 +866,7 @@ export type TalentPatch = TalentPatchBase &
         durationDeltaExpr?: string;
         priorityDeltaExpr?: string;
         castTimeDeltaExpr?: string;
+        castSpeedBonusPctExpr?: string; // e.g. "20 * rank" -> castTime = round(castTime / (1 + pct/100))
         accuracyDeltaExpr?: string;
         chanceDeltaExpr?: string;
       }
@@ -867,6 +878,16 @@ export type TalentPatch = TalentPatchBase &
         priorityOffset?: number;
         castTimeOffset?: number;
         actionClassFilter?: ActionClass;
+      }
+    | {
+        kind: 'periodicTraitRetrigger';
+        everyNTurns: number;
+      }
+    | {
+        kind: 'modifySlotFlags';
+        targetSlot: TalentSkillSlot;
+        grantExtraAction?: boolean;
+        forbidConsecutiveUse?: boolean;
       }
   );
 
@@ -880,6 +901,7 @@ export interface TalentDef extends FMThingBase {
   heroIds?: string[]; // Multiple specific heroes allowed
   requiredTags?: string[]; // Tag-based access (e.g. ['Zerg', 'Support'])
   isUniversal?: boolean; // Explicit universal flag (true = every hero)
+  isInfinity?: boolean; // Uncapped stackable talent; rarity determines +1..+5 stacks per pick
   slotRequirements?: TalentSlotRequirement[]; // Semi-agnostic hero slot capability filters
   requiredMinStar?: number; // Optional 0..5 minimum hero star requirement
   requiredProgressionNodeId?: string; // Optional required evolution/progression node ID
@@ -1243,6 +1265,7 @@ export type AdventureRewardOption =
       targetSlotId: string;
       talentId: string;
       nextRank: number;
+      rankDelta?: number;
     }
   | {
       id: string;

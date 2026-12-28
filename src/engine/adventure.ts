@@ -33,6 +33,8 @@ import {
   evaluateTalentAvailability,
   getEffectiveRarityAtRank,
   getEligibleTalentsForHero,
+  getInfinityStackGainForRarity,
+  isTalentBoundToHero,
 } from './talents';
 
 export const ADVENTURE_RUN_STORAGE_KEY = 'fma_adventure_run_v1';
@@ -297,6 +299,7 @@ export function generateAdventureRewards(
     member: AdventurePartyMember;
     talentId: string;
     nextRank: number;
+    rankDelta: number;
     rarity: TalentTier;
     weight: number;
     key: string;
@@ -343,15 +346,38 @@ export function generateAdventureRewards(
         tempDb
       );
       if (!avail.canIncrease) continue;
-      const nextRank = avail.currentRank + 1;
-      const effRarity = getEffectiveRarityAtRank(tal.tier ?? 'common', nextRank);
+
+      let rankDelta = 1;
+      let effRarity: TalentTier;
+      let weight: number;
+
+      if (tal.isInfinity) {
+        const rarityOptions = TALENT_RARITY_LADDER.map((r) => ({
+          rarity: r,
+          weight: getRarityWeightForWave(r, run.wave, tier),
+        }));
+        effRarity = rarityOptions[pickWeightedIndex(rarityOptions, rng)].rarity;
+        rankDelta = getInfinityStackGainForRarity(effRarity);
+        weight = getRarityWeightForWave(effRarity, run.wave, tier) * 0.35;
+      } else {
+        const nextR = avail.currentRank + 1;
+        effRarity = getEffectiveRarityAtRank(tal.tier ?? 'common', nextR);
+        const boundBoost = isTalentBoundToHero(tal, baseHero) ? 2.8 : 1.6;
+        weight =
+          getRarityWeightForWave(effRarity, run.wave, tier) *
+          boundBoost *
+          (avail.currentRank > 0 ? 1.2 : 1);
+      }
+
+      const nextRank = avail.currentRank + rankDelta;
       const key = `talent:${member.slotId}:${tal.id}`;
       talentPool.push({
         member,
         talentId: tal.id,
         nextRank,
+        rankDelta,
         rarity: effRarity,
-        weight: getRarityWeightForWave(effRarity, run.wave, tier) * (avail.currentRank > 0 ? 1.2 : 1),
+        weight,
         key,
       });
     }
@@ -446,6 +472,7 @@ export function generateAdventureRewards(
       targetSlotId: pick.member.slotId,
       talentId: pick.talentId,
       nextRank: pick.nextRank,
+      rankDelta: pick.rankDelta,
     });
     return true;
   };
@@ -636,7 +663,9 @@ export function applyAdventureReward(
         target.talents.push({ talentId: reward.talentId, rank: reward.nextRank });
       }
       const heroName = db.heroes.find((h) => h.id === target.heroId)?.name ?? target.heroId;
-      summary = `${heroName}: ${tal?.name ?? reward.talentId} Rank ${reward.nextRank}`;
+      summary = tal?.isInfinity
+        ? `${heroName}: ${tal.name} +${reward.rankDelta ?? 1} (R${reward.nextRank})`
+        : `${heroName}: ${tal?.name ?? reward.talentId} Rank ${reward.nextRank}`;
     }
   } else if (reward.kind === 'item') {
     const itemDef = db.items.find((i) => i.id === reward.itemId);

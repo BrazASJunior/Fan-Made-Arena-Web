@@ -16,8 +16,8 @@ import type {
 } from '../types/game';
 import {
   TALENT_RARITY_META,
+  formatTalentMaxRank,
   getTalentHeroIds,
-  getTalentMaxRank,
   isTalentBoundToHero,
   isTalentUniversal,
 } from './talents';
@@ -239,7 +239,7 @@ export function getEntitySubtitle(
     case 'talents': {
       const tal = entity as TalentDef;
       const baseRarity = TALENT_RARITY_META[tal.tier ?? 'common']?.label ?? 'Common';
-      const maxR = getTalentMaxRank(tal);
+      const maxRLabel = formatTalentMaxRank(tal);
       const ids = getTalentHeroIds(tal);
       const scope = isTalentUniversal(tal)
         ? 'Universal'
@@ -248,7 +248,9 @@ export function getEntitySubtitle(
         : tal.requiredTags && tal.requiredTags.length > 0
         ? `Tags: ${tal.requiredTags.join(', ')}`
         : 'Hero-Bound';
-      return `${baseRarity} Talent · ${scope} · ${maxR} Rank${maxR === 1 ? '' : 's'}`;
+      return tal.isInfinity
+        ? `∞ Infinity Talent · ${scope}`
+        : `${baseRarity} Talent · ${scope} · ${maxRLabel} Rank${maxRLabel === '1' ? '' : 's'}`;
     }
   }
 }

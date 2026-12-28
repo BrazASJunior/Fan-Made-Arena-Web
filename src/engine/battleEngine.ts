@@ -4454,11 +4454,53 @@ export function getHeroSkillForAct(hero: BattleCharacter, db: GameDatabase) {
   return db.skills.find((s) => s.id === skillId);
 }
 
+export function isSkillBlockedByConsecutiveUse(
+  ch: BattleCharacter,
+  skill: { id: string; forbidConsecutiveUse?: boolean } | undefined
+): boolean {
+  return Boolean(skill?.forbidConsecutiveUse && ch.lastSkillId && ch.lastSkillId === skill.id);
+}
+
+function runPeriodicTraitRetriggers(tc: TurnContext) {
+  const { state } = tc;
+  for (const id of state.livingIds) {
+    const c = state.characters[id];
+    if (!c || !c.alive || c.kind !== 'Hero' || !c.heroKit?.traitId) continue;
+    const trait = tc.db.traits.find((t) => t.id === c.heroKit?.traitId);
+    if (
+      trait &&
+      trait.retriggerEveryNTurns &&
+      trait.retriggerEveryNTurns > 0 &&
+      state.turn > 0 &&
+      state.turn % trait.retriggerEveryNTurns === 0 &&
+      trait.actions.length > 0
+    ) {
+      recordStep(
+        tc,
+        'trigger',
+        9950,
+        trait.icon,
+        `${c.name}'s [${trait.name}] re-triggers (every ${trait.retriggerEveryNTurns} turns)!`,
+        { casterId: c.instanceId, targetId: c.instanceId }
+      );
+      for (const actDef of trait.actions) {
+        tc.orderedActions.push(
+          ...buildActionQueueItems(state, tc.rng, actDef, c, c, 0, trait.name, trait.id, undefined, {
+            iconOverride: resolveActionIcon(actDef, trait),
+          })
+        );
+      }
+      drainQueues(tc);
+    }
+  }
+}
+
 function executeWorldTurnTick(tc: TurnContext) {
   const { state } = tc;
   recordStep(tc, 'turn_start', 9999, './assets/images/Tittle.png', `--- World Turn ${state.turn} Tick ---`);
   fireTriggers(tc, { event: 'ActionGenerating', intensity: 0 });
   drainQueues(tc);
+  runPeriodicTraitRetriggers(tc);
 
   // Periodic Checking & Duration Decrement
   recordTurnUptimeStats(state);
@@ -4659,6 +4701,18 @@ function startHeroOrMinionCast(
     ch.status.Momentum = Math.max(0, ch.status.Momentum - ATB_THRESHOLD);
     return;
   }
+  if (isSkillBlockedByConsecutiveUse(ch, skill)) {
+    recordStep(
+      tc,
+      'action',
+      50,
+      skill.icon,
+      `${ch.name} cannot use [${skill.name}] twice in a row!`,
+      { casterId: ch.instanceId, failed: true }
+    );
+    ch.status.Momentum = Math.max(0, ch.status.Momentum - ATB_THRESHOLD);
+    return;
+  }
   updateHeroSkillStreak(ch, skill.id);
   const resolvedDec = resolveRuntimeDecisionChoices(tc.state, ch, aim, skill, tc.db);
   const decision = clampDecisionForSkill(ch.decision, resolvedDec);
@@ -4721,6 +4775,17 @@ function startHeroOrMinionCast(
   if (timedActs.length === 0) {
     ch.activeCast = null;
     ch.status.Momentum = Math.max(0, ch.status.Momentum - ATB_THRESHOLD);
+    if (skill.grantExtraAction && ch.alive) {
+      ch.status.Momentum = Math.max(ch.status.Momentum, ATB_THRESHOLD);
+      recordStep(
+        tc,
+        'trigger',
+        60,
+        skill.icon,
+        `${ch.name}'s [${skill.name}] grants an extra action!`,
+        { casterId: ch.instanceId }
+      );
+    }
     return;
   }
 
@@ -4807,10 +4872,23 @@ function advanceAtbLoop(
         }
         drainQueues(tc);
         if (caster.alive && caster.activeCast && caster.activeCast.elapsed >= caster.activeCast.totalCastTime - EPS && caster.activeCast.actions.every((a) => a.fired)) {
+          const completedSkillId = caster.activeCast.skillId;
           caster.activeCast = null;
           caster.status.Momentum = 0;
           fadeElementsByLifecycle(tc, caster, 'castEnd', 1);
           drainQueues(tc);
+          const completedSkill = db.skills.find((s) => s.id === completedSkillId);
+          if (caster.alive && completedSkill?.grantExtraAction) {
+            caster.status.Momentum = ATB_THRESHOLD;
+            recordStep(
+              tc,
+              'trigger',
+              60,
+              completedSkill.icon,
+              `${caster.name}'s [${completedSkill.name}] grants an extra action!`,
+              { casterId: caster.instanceId }
+            );
+          }
         }
       }
       state.winner = checkWinner(state);
@@ -5043,8 +5121,10 @@ export function submitTurn(
 
   recordStep(tc, 'turn_start', 9999, './assets/images/Tittle.png', `--- Turn ${state.turn} Begins ---`);
 
-  // 1. Fire ActionGenerating triggers
+  // 1. Fire ActionGenerating triggers & periodic Trait re-triggers
   fireTriggers(tc, { event: 'ActionGenerating', intensity: 0 });
+  drainQueues(tc);
+  runPeriodicTraitRetriggers(tc);
 
   // 2. Build orders from all living characters sorted by ATB Speed + Casting Time completion
   state.livingIds = syncSortIds(state, state.livingIds);
@@ -5058,6 +5138,17 @@ export function submitTurn(
     if (ch.kind === 'Hero') {
       const skill = getHeroSkillForAct(ch, db);
       if (skill) {
+        if (isSkillBlockedByConsecutiveUse(ch, skill)) {
+          recordStep(
+            tc,
+            'action',
+            50,
+            skill.icon,
+            `${ch.name} cannot use [${skill.name}] twice in a row!`,
+            { casterId: ch.instanceId, failed: true }
+          );
+          continue;
+        }
         updateHeroSkillStreak(ch, skill.id);
         const resolvedDec = resolveRuntimeDecisionChoices(state, ch, aim, skill, db);
         const decision = clampDecisionForSkill(ch.decision, resolvedDec);
