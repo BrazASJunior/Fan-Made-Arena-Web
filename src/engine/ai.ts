@@ -97,9 +97,6 @@ export function generateAiOrderForCharacter(
       score += 14;
     }
     fallbackCandidates.push({ act, skill, score });
-    if (skill.forbidConsecutiveUse && ch.lastSkillId && ch.lastSkillId === skill.id) {
-      continue;
-    }
     candidates.push({ act, skill, score });
   }
 

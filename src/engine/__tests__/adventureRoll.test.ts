@@ -262,4 +262,50 @@ describe('Adventure Draw/Roll System (2:1 Ladder, Luck, 3-Stage Decks, 3-Layer R
     const { hero: effHero } = buildAdventureEffectiveHero(run2.party[0], db);
     expect(effHero.stats.maximumLife).toBe(180); // 100 base + 50 (progOnly) + 30 (1 node + 2 drafted)
   });
+
+  it('session-locks Deck and Rarity across all cards in a draft (with same-deck scarcity fallback)', () => {
+    const db = createSeedDatabase();
+    const run = createAdventureRun(['hero_squirtle', 'hero_bulbasaur'], 4, db, 2027);
+
+    // Test across multiple seeds: every card in a draft shares the same Deck (kind)
+    // and shares the same Rarity whenever that (deck, rarity) has >= 3 cards.
+    for (let seed = 1; seed <= 25; seed++) {
+      const r = { ...run, seed: seed * 1009 };
+      const rewards = generateAdventureRewards(r, db, 0);
+      expect(rewards.length).toBe(3);
+      const kinds = new Set(rewards.map((c) => c.kind));
+      expect(kinds.size).toBe(1);
+
+      const rarities = new Set(rewards.map((c) => c.rarity));
+      if (rewards[0].kind === 'talent') {
+        expect(rarities.size).toBe(1);
+      }
+    }
+
+    // Scarcity fallback: 1 Legendary item + 3 Epic items, Item-only deck with high luck
+    const itemDb = createSeedDatabase();
+    const baseItem = structuredClone(itemDb.items[0]);
+    itemDb.items = [
+      { ...baseItem, id: 'it_leg_only', name: 'Leg Only', itemConfig: { equippable: true, slotType: 'Weapon', slotCost: 1, rarity: 'legendary' } },
+      { ...baseItem, id: 'it_epic_1', name: 'Epic 1', itemConfig: { equippable: true, slotType: 'Weapon', slotCost: 1, rarity: 'epic' } },
+      { ...baseItem, id: 'it_epic_2', name: 'Epic 2', itemConfig: { equippable: true, slotType: 'Weapon', slotCost: 1, rarity: 'epic' } },
+      { ...baseItem, id: 'it_epic_3', name: 'Epic 3', itemConfig: { equippable: true, slotType: 'Weapon', slotCost: 1, rarity: 'epic' } },
+    ];
+    const itemRun = createAdventureRun(['hero_squirtle'], 2, itemDb, 777, {
+      deckWeights: { talent: 0, item: 100, hero: 0 },
+      bossLuckBonus: 5,
+      cardsPerDraft: 3,
+    });
+    itemRun.nextEncounter.tier = 'boss';
+    const itemRewards = generateAdventureRewards(itemRun, itemDb, 0);
+    expect(itemRewards.length).toBe(3);
+    expect(itemRewards.every((c) => c.kind === 'item')).toBe(true);
+    const itemIds = new Set(itemRewards.map((c) => (c.kind === 'item' ? c.itemId : '')));
+    expect(itemIds.size).toBe(3);
+
+    // Odds report still sums singleSlotChance to 1.0 and bounds inDraftChance to [0, 1]
+    const odds = computeAdventureDrawOdds(itemRun, itemDb);
+    expect(odds.entries.reduce((s, e) => s + e.singleSlotChance, 0)).toBeCloseTo(1, 8);
+    expect(odds.entries.every((e) => e.inDraftChance >= 0 && e.inDraftChance <= 1)).toBe(true);
+  });
 });

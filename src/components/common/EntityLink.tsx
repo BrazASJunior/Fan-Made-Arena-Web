@@ -25,7 +25,7 @@ import type {
   SkillDef,
   TraitDef,
 } from '../../types/game';
-import { resolveAssetUrl } from '../../utils/assets';
+import { AssetImg } from './AssetImg';
 
 export interface EntityLinkProps {
   entityRef: EntityRef;
@@ -190,8 +190,8 @@ export function EntityLink({
         className={`${baseStyle} ${className}`}
       >
         {showIcon && (
-          <img
-            src={resolveAssetUrl(entity.icon)}
+          <AssetImg
+            src={entity.icon}
             alt=""
             className={
               variant === 'pill'
@@ -235,8 +235,8 @@ export function EntityLink({
           >
             {/* Header */}
             <div className="flex items-start gap-3">
-              <img
-                src={resolveAssetUrl(entity.icon)}
+              <AssetImg
+                src={entity.icon}
                 alt={entity.name}
                 className="h-12 w-12 shrink-0 rounded-xl border border-slate-700 object-cover"
               />

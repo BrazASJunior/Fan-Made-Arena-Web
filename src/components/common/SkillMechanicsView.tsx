@@ -8,7 +8,7 @@ import {
 import { collectEntityReferences } from '../../engine/entityLinks';
 import { resolveActionIcon } from '../../engine/decisions';
 import type { EntityRef, GameDatabase, SkillDef, TraitDef } from '../../types/game';
-import { resolveAssetUrl } from '../../utils/assets';
+import { AssetImg } from './AssetImg';
 import { RichEntityText } from './RichEntityText';
 
 interface SkillMechanicsViewProps {
@@ -237,8 +237,8 @@ export function SkillMechanicsView({
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <img
-                    src={resolveAssetUrl(resolveActionIcon(da.action, item))}
+                  <AssetImg
+                    src={resolveActionIcon(da.action, item)}
                     alt=""
                     className="h-6 w-6 rounded border border-slate-700 object-cover"
                   />

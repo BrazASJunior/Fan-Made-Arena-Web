@@ -26,8 +26,9 @@ import type {
   TraitDef,
   UniverseDef,
 } from '../../types/game';
+import { EMPTY_ICON_PATH, remapIconUrlInEntity } from '../../utils/assets';
 import { IconPickerModal } from '../common/IconPickerModal';
-import { resolveAssetUrl } from '../../utils/assets';
+import { AssetImg } from '../common/AssetImg';
 import { ElementEditor } from './ElementEditor';
 import { HeroEditor } from './HeroEditor';
 import { MinionEditor } from './MinionEditor';
@@ -62,7 +63,7 @@ function createBlankEntity(col: EntityCollection, db: GameDatabase): FMThingBase
         name: 'New Hero',
         title: 'Custom Champion',
         text: 'A custom hero forged in the Arena Workshop.',
-        icon: './assets/images/characters/Testiel.jpg',
+        icon: './assets/images/Empty.png',
         links: [],
         universeId: db.universes[0]?.id ?? 'univ_custom',
         stats: { maximumLife: 100, currentLife: 100, minimumLife: 0, speed: 0 },
@@ -78,10 +79,10 @@ function createBlankEntity(col: EntityCollection, db: GameDatabase): FMThingBase
         name: 'New Skill',
         title: '',
         text: '',
-        icon: './assets/images/skills/ILLI The Hunt.jpg',
+        icon: './assets/images/Empty.png',
         links: [],
         decisionBounds: 0,
-        actions: [createBlankAction('Strike', './assets/images/skills/ILLI The Hunt.jpg')],
+        actions: [createBlankAction('Strike', './assets/images/Empty.png')],
       } as SkillDef;
     case 'traits':
       return {
@@ -89,7 +90,7 @@ function createBlankEntity(col: EntityCollection, db: GameDatabase): FMThingBase
         name: 'New Trait',
         title: '',
         text: '',
-        icon: './assets/images/skills/ABAT Biomass Harvester.jpg',
+        icon: './assets/images/Empty.png',
         links: [],
         actions: [],
       } as TraitDef;
@@ -106,7 +107,7 @@ function createBlankEntity(col: EntityCollection, db: GameDatabase): FMThingBase
         name: `New ${cat}`,
         title: '',
         text: '',
-        icon: './assets/images/elements/Biomass.png',
+        icon: './assets/images/Empty.png',
         links: [],
         duration: isItem ? 0 : 3,
         stackable: true,
@@ -122,10 +123,10 @@ function createBlankEntity(col: EntityCollection, db: GameDatabase): FMThingBase
         name: 'New Minion',
         title: 'Summon',
         text: 'Attacks the aimed enemy each turn.',
-        icon: './assets/images/elements/Zerg Larvae.png',
+        icon: './assets/images/Empty.png',
         links: [],
         stats: { maximumLife: 20, currentLife: 20, minimumLife: 0, speed: 0 },
-        action: createBlankAction('Minion Strike', './assets/images/elements/Zerg Larvae.png'),
+        action: createBlankAction('Minion Strike', './assets/images/Empty.png'),
       } as MinionDef;
     case 'universes':
       return {
@@ -386,8 +387,8 @@ export function CreatorWorkshop({
                   : 'border-slate-800/80 bg-slate-950/40 hover:border-slate-700'
               }`}
             >
-              <img
-                src={resolveAssetUrl(item.icon)}
+              <AssetImg
+                src={item.icon}
                 alt={item.name}
                 className="h-9 w-9 shrink-0 rounded-lg object-cover"
               />
@@ -598,7 +599,7 @@ export function CreatorWorkshop({
                 }
                 className="h-20 w-20 overflow-hidden rounded-2xl border-2 border-slate-600 hover:border-amber-400"
               >
-                <img src={resolveAssetUrl(draft.icon)} alt={draft.name} className="h-full w-full object-cover" />
+                <AssetImg src={draft.icon} alt={draft.name} className="h-full w-full object-cover" />
               </button>
               <div className="flex-1 space-y-3">
                 <input
@@ -664,6 +665,25 @@ export function CreatorWorkshop({
               : 'elements'
           }
           defaultNameHint={draft?.name ?? ''}
+          defaultHeroFolderId={activeCol === 'heroes' && draft ? draft.id : undefined}
+          draftOverlay={draft ? { collection: activeCol, entity: draft } : undefined}
+          onRetargetDeletedUrls={(deletedUrls) => {
+            setDraft((prev) => {
+              if (!prev) return prev;
+              let next = prev;
+              let changed = false;
+              for (const url of deletedUrls) {
+                const res = remapIconUrlInEntity(activeCol, next, url, EMPTY_ICON_PATH, {
+                  preserveFragment: false,
+                });
+                if (res.replacedCount > 0) {
+                  next = res.nextEntity;
+                  changed = true;
+                }
+              }
+              return changed ? next : prev;
+            });
+          }}
           onSelect={(path) => iconPickerState.apply(path)}
           onClose={() => setIconPickerState(null)}
         />

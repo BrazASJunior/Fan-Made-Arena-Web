@@ -31,7 +31,7 @@ import type {
   SkillDef,
   TraitDef,
 } from '../../types/game';
-import { resolveAssetUrl } from '../../utils/assets';
+import { AssetImg } from '../common/AssetImg';
 import { RichEntityText } from '../common/RichEntityText';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { SkillMechanicsView } from '../common/SkillMechanicsView';
@@ -99,7 +99,7 @@ export function HeroEditor({
             onClick={() => onPickIcon(hero.icon, (icon) => onChange({ ...hero, icon }))}
             className="group relative h-28 w-28 shrink-0 overflow-hidden rounded-2xl border-2 border-amber-500/60 shadow-lg hover:border-amber-300"
           >
-            <img src={resolveAssetUrl(hero.icon)} alt={hero.name} className="h-full w-full object-cover" />
+            <AssetImg src={hero.icon} alt={hero.name} className="h-full w-full object-cover" />
             <span className="absolute inset-x-0 bottom-0 bg-black/75 py-1 text-[11px] font-semibold text-amber-300 opacity-0 transition group-hover:opacity-100">
               Change Portrait
             </span>
@@ -354,8 +354,8 @@ export function HeroEditor({
                   </div>
 
                   <div className="flex items-center gap-3">
-                    <img
-                      src={resolveAssetUrl(item?.icon)}
+                    <AssetImg
+                      src={item?.icon}
                       alt={item?.name || slot.badge}
                       className="h-12 w-12 shrink-0 rounded-xl border border-slate-700 object-cover"
                     />
@@ -492,8 +492,8 @@ export function HeroEditor({
                             className="group relative h-16 w-16 overflow-hidden rounded-xl border border-slate-700 hover:border-amber-400"
                             title="Set stage portrait/skin (empty inherits previous stage)"
                           >
-                            <img
-                              src={resolveAssetUrl(node.icon || hero.icon)}
+                            <AssetImg
+                              src={node.icon || hero.icon}
                               alt={node.name || `${node.star}★`}
                               className="h-full w-full object-cover"
                             />
@@ -847,8 +847,8 @@ export function HeroEditor({
                       className="flex items-start justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/70 p-2.5"
                     >
                       <div className="flex min-w-0 items-start gap-2.5">
-                        <img
-                          src={resolveAssetUrl(t.icon)}
+                        <AssetImg
+                          src={t.icon}
                           alt=""
                           className="h-9 w-9 shrink-0 rounded-lg border border-slate-700 object-cover"
                         />
@@ -988,8 +988,8 @@ export function HeroEditor({
                       className="flex items-start justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/70 p-2.5"
                     >
                       <div className="flex min-w-0 items-start gap-2.5">
-                        <img
-                          src={resolveAssetUrl(it.icon)}
+                        <AssetImg
+                          src={it.icon}
                           alt=""
                           className="h-9 w-9 shrink-0 rounded-lg border border-slate-700 object-cover"
                         />

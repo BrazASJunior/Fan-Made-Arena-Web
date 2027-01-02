@@ -142,7 +142,8 @@ export type EffectType =
   | 'LifeState'
   | 'Storage'
   | 'Fading'
-  | 'Variable';
+  | 'Variable'
+  | 'CastAction';
 
 export type EffectClass =
   | 'Instant'
@@ -492,11 +493,20 @@ export interface EffectDefinition {
   // Payload
   intensity: number;
   intensityFormula?: ValueFormula; // Optional dynamic formula evaluated at runtime (Skill/Action/Periodic/etc.)
-  repeatFormula?: ValueFormula; // Optional repeat count expression evaluated per effect execution
+  periodTurns?: number; // Interval in World Turns when classification === 'Periodic' (default 1)
   condition?: TriggerCondition; // Optional pre-condition gate before applying effect
   varKey?: string; // Variable key when type === 'Variable'
   varOperation?: 'set' | 'add' | 'subtract' | 'reset';
   operation?: ElementChanger; // Used by Bonus/Power/Resistance/Vulnerability/Denial/Protection/Status/Buff/Barrier/Item/Field/Minion
+
+  // CastAction fields (type === 'CastAction')
+  castTargetKind?: 'slot' | 'skill' | 'trait' | 'inline';
+  castSlot?: 'Q' | 'W' | 'E' | 'R' | 'TRAIT';
+  castSkillId?: string; // Target Skill or Trait ID when castTargetKind is 'skill' | 'trait'
+  castDecisionMode?: 'inherit' | 'fixed' | 'formula' | 'random';
+  castDecisionValue?: number;
+  castDecisionFormula?: ValueFormula;
+  castInlineAction?: ActionDefinition;
 
   // Force fields (Damage, Heal, Bonus, Power, Resistance, Vulnerability)
   force?: Force;
@@ -670,13 +680,10 @@ export interface SkillDef extends FMThingBase {
   decisionBounds: number; // 0 = no choices, >0 = fixed choices, <0 = dynamic
   decisionLabels?: string[];
   decisionConfig?: SkillDecisionConfig;
-  grantExtraAction?: boolean; // Restores Momentum to 1000 after cast completion
-  forbidConsecutiveUse?: boolean; // Blocks casting this skill twice in a row
   actions: ActionDefinition[];
 }
 
 export interface TraitDef extends FMThingBase {
-  retriggerEveryNTurns?: number; // Re-triggers trait.actions every N World Turns
   actions: ActionDefinition[];
   triggers?: TriggerRule[];
 }
@@ -758,7 +765,7 @@ export const TALENT_RARITY_LADDER = [
 
 export type TalentTier = (typeof TALENT_RARITY_LADDER)[number];
 
-export type TalentTargetScope = 'skill' | 'trait' | 'element';
+export type TalentTargetScope = 'skill' | 'trait' | 'element' | 'slot';
 
 export type TalentSkillSlot = 'Q' | 'W' | 'E' | 'R' | 'ALL_SKILLS' | 'TRAIT';
 export type TalentEffectFilter = 'all' | 'damage' | 'heal' | 'element' | 'timed';
@@ -781,13 +788,6 @@ export interface TalentPatchBase {
 export type TalentPatch = TalentPatchBase &
   (
     | {
-        kind: 'modifyHeroIdentity';
-        name?: string;
-        title?: string;
-        icon?: string;
-        addTags?: string[];
-      }
-    | {
         kind: 'modifyHeroStat';
         stat: StatusKey;
         amountExpr: string; // e.g. "10 * rank"
@@ -804,7 +804,8 @@ export type TalentPatch = TalentPatchBase &
       }
     | {
         kind: 'modifyAction';
-        targetType: 'skill' | 'trait';
+        targetType: 'skill' | 'trait' | 'slot';
+        targetSlot?: TalentSkillSlot;
         targetSkillId?: string;
         targetActionId: string;
         priorityDeltaExpr?: string;
@@ -818,19 +819,22 @@ export type TalentPatch = TalentPatchBase &
       }
     | {
         kind: 'addAction';
-        targetType: 'skill' | 'trait';
+        targetType: 'skill' | 'trait' | 'slot';
+        targetSlot?: TalentSkillSlot;
         targetSkillId?: string;
         action: ActionDefinition;
       }
     | {
         kind: 'removeAction';
-        targetType: 'skill' | 'trait';
+        targetType: 'skill' | 'trait' | 'slot';
+        targetSlot?: TalentSkillSlot;
         targetSkillId?: string;
         targetActionId: string;
       }
     | {
         kind: 'modifyEffect';
         targetType: TalentTargetScope;
+        targetSlot?: TalentSkillSlot;
         targetSkillId?: string;
         targetElementId?: string;
         targetActionId?: string;
@@ -850,14 +854,17 @@ export type TalentPatch = TalentPatchBase &
     | {
         kind: 'addEffect';
         targetType: TalentTargetScope;
+        targetSlot?: TalentSkillSlot;
         targetSkillId?: string;
         targetElementId?: string;
         targetActionId?: string;
+        actionPosition?: 'first' | 'last' | 'all';
         effect: EffectDefinition;
       }
     | {
         kind: 'removeEffect';
         targetType: TalentTargetScope;
+        targetSlot?: TalentSkillSlot;
         targetSkillId?: string;
         targetElementId?: string;
         targetActionId?: string;
@@ -891,25 +898,6 @@ export type TalentPatch = TalentPatchBase &
         accuracyDeltaExpr?: string;
         chanceDeltaExpr?: string;
       }
-    | {
-        kind: 'echoSlotActions';
-        targetSlot: TalentSkillSlot;
-        extraCastsExpr: string;
-        intensityMultiplierExpr?: string;
-        priorityOffset?: number;
-        castTimeOffset?: number;
-        actionClassFilter?: ActionClass;
-      }
-    | {
-        kind: 'periodicTraitRetrigger';
-        everyNTurns: number;
-      }
-    | {
-        kind: 'modifySlotFlags';
-        targetSlot: TalentSkillSlot;
-        grantExtraAction?: boolean;
-        forbidConsecutiveUse?: boolean;
-      }
   );
 
 export interface TalentPrerequisite {
@@ -942,6 +930,7 @@ export interface HeroTalentAllocation {
 export interface GameDatabase {
   version: number;
   balanceConfig?: BalanceConfig;
+  assetFolders?: Record<string, string>;
   universes: UniverseDef[];
   heroes: HeroDef[];
   traits: TraitDef[];
@@ -967,6 +956,7 @@ export interface ActiveElementInstance {
   charges: number;
   duration: number;
   baseDuration?: number;
+  periodicTicks?: number; // World Turns elapsed since element was applied (for periodTurns intervals)
   stackable: boolean;
   decaying?: boolean;
   independent?: boolean;
@@ -1012,6 +1002,7 @@ export interface BattleCharacter {
   decision: number;
   lastSkillId?: string;
   skillStreak?: number;
+  extraActionChainSkillIds?: string[];
 
   status: Record<StatusKey, number>;
   bonus: Record<StatForceKey, number>;
@@ -1074,6 +1065,7 @@ export interface PlayerOrder {
   decision: number;
   lastSkillId?: string;
   skillStreak?: number;
+  extraActionChainSkillIds?: string[];
 }
 
 export interface TriggerContextSnapshot {
@@ -1139,6 +1131,7 @@ export interface QueuedEffect {
   transformed?: boolean;
   critTier?: number;
   generatedByTrigger?: boolean;
+  fromActiveCast?: boolean;
 }
 
 export interface BattleStep {
@@ -1172,6 +1165,31 @@ export interface ActiveControlSource {
   sourceName: string;
   remainingTurns: number; // -1 for element-backed Modifier (lives until element fades), >0 for timed
   fromElementInstanceId?: string;
+}
+
+export interface StatEffectModifierSummary {
+  forces?: string[];
+  power?: number;
+  potential?: number;
+  resistance?: number;
+  vulnerability?: number;
+  netMult?: number;
+  critTier?: number;
+  critMult?: number;
+  defenseMitigated?: number;
+  barrierAbsorbed?: number;
+  effectMitigated?: number;
+  note?: string;
+}
+
+export interface StatEffectInstance {
+  turn: number;
+  casterName: string;
+  targetName: string;
+  projected?: number;
+  effective: number;
+  force?: string;
+  modifiers?: StatEffectModifierSummary;
 }
 
 export interface CharacterBattleStats {
@@ -1248,6 +1266,7 @@ export interface CharacterBattleStats {
   kills: number;
   deaths: number;
   breakdowns: Record<string, Record<string, number>>;
+  instances?: Record<string, Record<string, StatEffectInstance[]>>;
 }
 
 export interface BattleSnapshot {

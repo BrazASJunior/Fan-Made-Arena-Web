@@ -2,7 +2,7 @@ import { useId, useState } from 'react';
 import { BookOpen, Link as LinkIcon, X } from 'lucide-react';
 import { describeActionFluid, describeElement, describeSkillOrTrait } from '../../engine/describe';
 import { collectEntityReferences, getMinionInnateBuffIds, resolveEntity } from '../../engine/entityLinks';
-import { resolveAssetUrl } from '../../utils/assets';
+import { AssetImg } from './AssetImg';
 import type {
   ElementDef,
   EntityRef,
@@ -124,7 +124,7 @@ export function DetailsModal({ hero, initialRef, db, onClose }: DetailsModalProp
                       : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-600'
                   }`}
                 >
-                  <img src={resolveAssetUrl(t.icon)} alt={t.label} className="h-5 w-5 rounded object-cover" />
+                  <AssetImg src={t.icon} alt={t.label} className="h-5 w-5 rounded object-cover" />
                   <span>{t.label}</span>
                 </button>
               );
@@ -136,8 +136,8 @@ export function DetailsModal({ hero, initialRef, db, onClose }: DetailsModalProp
           {entity ? (
             <>
               <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
-                <img
-                  src={resolveAssetUrl(entity.icon)}
+                <AssetImg
+                  src={entity.icon}
                   alt={entity.name}
                   className="h-24 w-24 shrink-0 rounded-2xl border border-slate-700 object-cover shadow-lg"
                 />

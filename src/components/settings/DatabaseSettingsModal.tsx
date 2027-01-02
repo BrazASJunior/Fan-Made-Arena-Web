@@ -1,4 +1,4 @@
-import React, { useId, useState } from 'react';
+import React, { useCallback, useEffect, useId, useState } from 'react';
 import {
   CheckCircle2,
   Cloud,
@@ -14,13 +14,21 @@ import {
 } from 'lucide-react';
 import { useDatabase } from '../../context/DatabaseContext';
 import {
+  downloadSupabaseStorageAssetsZip,
+  listSupabaseStorageAssets,
   migrateDatabaseImagesToSupabase,
   SUPABASE_SCHEMA_SQL,
 } from '../../db/supabaseAdapter';
 import type { DbConfig, DbMode } from '../../db/types';
 import type { HeroBundle } from '../../db/bundle';
 import type { GameDatabase } from '../../types/game';
-import { resolveAssetUrl } from '../../utils/assets';
+import {
+  formatStorageBytes,
+  resolveAssetUrl,
+  summarizeCloudStorageUsage,
+  type CloudStorageUsageSummary,
+} from '../../utils/assets';
+import { triggerBlobDownload } from '../../utils/zip';
 import { ModalDialog } from '../common/ModalDialog';
 
 interface DatabaseSettingsModalProps {
@@ -48,6 +56,28 @@ export function DatabaseSettingsModal({ onClose }: DatabaseSettingsModalProps) {
   const [busy, setBusy] = useState(false);
   const [copiedSql, setCopiedSql] = useState(false);
   const [migrationStatus, setMigrationStatus] = useState('');
+  const [storageUsage, setStorageUsage] = useState<CloudStorageUsageSummary | null>(null);
+  const [loadingUsage, setLoadingUsage] = useState(false);
+
+  const refreshStorageUsage = useCallback(async (cfg: DbConfig) => {
+    if (cfg.mode !== 'supabase' || !cfg.supabase.url.trim() || !cfg.supabase.anonKey.trim()) {
+      setStorageUsage(null);
+      return;
+    }
+    setLoadingUsage(true);
+    try {
+      const listed = await listSupabaseStorageAssets(cfg.supabase);
+      setStorageUsage(summarizeCloudStorageUsage(listed));
+    } catch {
+      setStorageUsage(null);
+    } finally {
+      setLoadingUsage(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshStorageUsage(draft);
+  }, [draft.mode, draft.supabase.url, draft.supabase.anonKey, refreshStorageUsage]);
 
   const handleSaveAndTest = async () => {
     setBusy(true);
@@ -120,6 +150,43 @@ export function DatabaseSettingsModal({ onClose }: DatabaseSettingsModalProps) {
       setTestResult({
         ok: false,
         message: err instanceof Error ? err.message : 'Image migration failed.',
+      });
+    } finally {
+      setMigrationStatus('');
+      setBusy(false);
+    }
+  };
+
+  const handleDownloadCloudZip = async () => {
+    setBusy(true);
+    setTestResult(null);
+    setMigrationStatus('Listing cloud images...');
+    try {
+      const listed = await listSupabaseStorageAssets(draft.supabase);
+      const items = [
+        ...listed.characters,
+        ...listed.skills,
+        ...listed.elements,
+        ...listed.universes,
+      ];
+      if (items.length === 0) {
+        setTestResult({ ok: true, message: 'No cloud images found in fma-assets.' });
+        return;
+      }
+      const res = await downloadSupabaseStorageAssetsZip(items, ({ done, total, label }) => {
+        setMigrationStatus(`Downloading ${done}/${total}: ${label}`);
+      });
+      const dateStamp = new Date().toISOString().slice(0, 10);
+      triggerBlobDownload(res.blob, `fma-cloud-images-${dateStamp}.zip`);
+      const failNote = res.failed.length > 0 ? ` (${res.failed.length} failed)` : '';
+      setTestResult({
+        ok: res.failed.length === 0,
+        message: `Downloaded ${res.downloadedCount} cloud image${res.downloadedCount === 1 ? '' : 's'} as ZIP.${failNote}`,
+      });
+    } catch (err) {
+      setTestResult({
+        ok: false,
+        message: err instanceof Error ? err.message : 'Cloud backup download failed.',
       });
     } finally {
       setMigrationStatus('');
@@ -287,6 +354,63 @@ export function DatabaseSettingsModal({ onClose }: DatabaseSettingsModalProps) {
                   {SUPABASE_SCHEMA_SQL}
                 </pre>
               </div>
+              {/* Cloud Image Storage Usage Meter */}
+              {draft.supabase.url.trim() && draft.supabase.anonKey.trim() && (
+                <div className="space-y-1.5 rounded-lg border border-indigo-500/30 bg-slate-950/70 px-3 py-2.5 text-[11px]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-indigo-200">
+                      Cloud Image Storage (fma-assets)
+                    </span>
+                    <button
+                      type="button"
+                      disabled={loadingUsage}
+                      onClick={() => void refreshStorageUsage(draft)}
+                      className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] text-slate-300 hover:border-indigo-400 hover:text-white disabled:opacity-50"
+                    >
+                      <RefreshCw className={`h-2.5 w-2.5 ${loadingUsage ? 'animate-spin' : ''}`} />
+                      {loadingUsage ? 'Checking...' : 'Refresh'}
+                    </button>
+                  </div>
+                  {storageUsage ? (
+                    <>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-slate-300">
+                        <span>
+                          {storageUsage.fileCount} file{storageUsage.fileCount === 1 ? '' : 's'} ·{' '}
+                          <span className="font-semibold text-white">
+                            {formatStorageBytes(storageUsage.usedBytes)}
+                          </span>{' '}
+                          / {formatStorageBytes(storageUsage.quotaBytes)}
+                        </span>
+                        <span className="text-slate-400">
+                          {storageUsage.percentUsed.toFixed(1)}% used ·{' '}
+                          <span className="font-semibold text-emerald-300">
+                            {formatStorageBytes(storageUsage.remainingBytes)} left
+                          </span>
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                        <div
+                          className={`h-full transition-all ${
+                            storageUsage.percentUsed > 85
+                              ? 'bg-rose-500'
+                              : storageUsage.percentUsed > 60
+                              ? 'bg-amber-400'
+                              : 'bg-emerald-500'
+                          }`}
+                          style={{
+                            width: `${Math.max(storageUsage.usedBytes > 0 ? 0.5 : 0, storageUsage.percentUsed)}%`,
+                          }}
+                        />
+                      </div>
+                    </>
+                  ) : (
+                    <span className="text-[10px] text-slate-500">
+                      {loadingUsage ? 'Calculating bucket usage...' : 'Click Refresh to check bucket usage.'}
+                    </span>
+                  )}
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center gap-2.5 pt-1">
                 <button
                   type="button"
@@ -296,6 +420,15 @@ export function DatabaseSettingsModal({ onClose }: DatabaseSettingsModalProps) {
                 >
                   <Cloud className="h-3.5 w-3.5" />
                   Migrate Local / Base64 Images → Supabase Storage
+                </button>
+                <button
+                  type="button"
+                  disabled={busy || !draft.supabase.url.trim() || !draft.supabase.anonKey.trim()}
+                  onClick={() => void handleDownloadCloudZip()}
+                  className="flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-950/40 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:border-emerald-400 disabled:opacity-50"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Download All Cloud Images (.zip)
                 </button>
                 {migrationStatus && (
                   <span className="text-[11px] text-indigo-200">{migrationStatus}</span>

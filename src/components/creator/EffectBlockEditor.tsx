@@ -19,6 +19,7 @@ import type {
   EffectClass,
   EffectDefinition,
   EffectType,
+  ElementCategory,
   ElementChanger,
   EntityCollection,
   Force,
@@ -37,6 +38,7 @@ interface EffectBlockEditorProps {
   total: number;
   db: GameDatabase;
   contextMode: 'action' | 'element' | 'reaction';
+  elementCategory?: ElementCategory;
   allowedClasses?: EffectClass[];
   decisionConfig?: SkillDecisionConfig;
   onChange: (next: EffectDefinition) => void;
@@ -52,7 +54,7 @@ function getCategory(type: EffectType): CategoryGroup {
   if (type === 'Buff' || type === 'Barrier' || type === 'Item' || type === 'Field' || type === 'Minion') return 'element';
   if (type === 'Denial' || type === 'Protection') return 'control';
   if (type === 'Status') return 'status';
-  if (type === 'Variable') return 'meta';
+  if (type === 'Variable' || type === 'CastAction') return 'meta';
   return 'force';
 }
 
@@ -80,6 +82,7 @@ export function EffectBlockEditor({
   total,
   db,
   contextMode,
+  elementCategory,
   allowedClasses = ['Instant', 'Periodic', 'Modifier'],
   decisionConfig,
   onChange,
@@ -103,6 +106,8 @@ export function EffectBlockEditor({
         elementSelector: 'Static',
         entityId: db.buffs[0]?.id,
         intensity: effect.intensity || 1,
+        force: undefined,
+        secondaryForce: undefined,
       });
     } else if (cat === 'control') {
       onChange({
@@ -111,6 +116,8 @@ export function EffectBlockEditor({
         operation: 'Add',
         denial: 'Stun',
         intensity: effect.intensity || 1,
+        force: undefined,
+        secondaryForce: undefined,
       });
     } else if (cat === 'force') {
       onChange({
@@ -127,6 +134,8 @@ export function EffectBlockEditor({
         varKey: effect.varKey || 'dmg',
         varOperation: effect.varOperation || 'reset',
         intensity: 0,
+        force: undefined,
+        secondaryForce: undefined,
       });
     } else {
       onChange({
@@ -135,6 +144,8 @@ export function EffectBlockEditor({
         operation: 'Add',
         statusKey: 'Maximum_Life',
         intensity: effect.intensity || 5,
+        force: undefined,
+        secondaryForce: undefined,
       });
     }
   };
@@ -181,7 +192,7 @@ export function EffectBlockEditor({
               ['control', 'Control', 'Denial / Protection'],
               ['force', 'Force', 'Power / Potential / Resistance / Vulnerability'],
               ['status', 'Status', 'Max / Current / Min Life / Speed / Momentum'],
-              ['meta', 'Meta', 'Variable (Element Counter / Memory Reset & Mutate)'],
+              ['meta', 'Meta', 'Variable (Element Memory) / Cast Action (Skill or Trait)'],
             ] as const
           ).map(([catKey, label, tip]) => (
             <button
@@ -261,11 +272,32 @@ export function EffectBlockEditor({
             onChange={(e) => {
               const nextType = e.target.value as EffectType;
               const patch: Partial<EffectDefinition> = { type: nextType };
+              const requiredForceTypes: EffectType[] = [
+                'Damage',
+                'Heal',
+                'Power',
+                'Bonus',
+                'Resistance',
+                'Vulnerability',
+              ];
+              if (
+                requiredForceTypes.includes(effect.type) &&
+                !requiredForceTypes.includes(nextType)
+              ) {
+                patch.force = undefined;
+                patch.secondaryForce = undefined;
+              }
               if (nextType === 'Buff') patch.entityId = db.buffs[0]?.id;
               if (nextType === 'Barrier') patch.entityId = db.barriers[0]?.id;
               if (nextType === 'Item') patch.entityId = db.items[0]?.id;
               if (nextType === 'Field') patch.entityId = db.fields[0]?.id;
               if (nextType === 'Minion') patch.entityId = db.minions[0]?.id;
+              if (nextType === 'CastAction') {
+                patch.castTargetKind = effect.castTargetKind ?? 'slot';
+                patch.castSlot = effect.castSlot ?? 'Q';
+                patch.castDecisionMode = effect.castDecisionMode ?? 'inherit';
+                patch.intensity = 0;
+              }
               const validOps = getOperationOptionsForEffectType(nextType);
               if (!validOps.some((o) => o.op === effect.operation)) {
                 patch.operation = validOps[0]?.op ?? 'Add';
@@ -304,17 +336,22 @@ export function EffectBlockEditor({
               </>
             )}
             {category === 'status' && <option value="Status">Status (Life / Speed)</option>}
-            {category === 'meta' && <option value="Variable">Variable (Element Memory)</option>}
+            {category === 'meta' && (
+              <>
+                <option value="Variable">Variable (Element Memory)</option>
+                <option value="CastAction">Cast Action (Skill / Trait / Slot)</option>
+              </>
+            )}
           </select>
         </div>
 
-        {/* Classification (for Element effects) */}
-        {contextMode === 'element' && (
+        {/* Classification (for Element effects or Trait Periodic CastAction) */}
+        {(contextMode === 'element' || effect.type === 'CastAction') && (
           <div>
             <div className="mb-1">
               <FieldLabel
                 label="Timing"
-                tooltip="Instant fires once when applied. Periodic triggers every turn. Modifier applies stats while active and reverts them when the element fades."
+                tooltip="Instant fires once when applied. Periodic triggers every N World Turns. Modifier applies stats while active and reverts them when the element fades."
               />
             </div>
             <select
@@ -327,11 +364,184 @@ export function EffectBlockEditor({
                   {c === 'Instant'
                     ? 'Instant (On Apply)'
                     : c === 'Periodic'
-                    ? 'Periodic (Every Turn)'
+                    ? 'Periodic (Every N Turns)'
                     : 'Modifier (Active & Reverted on Fade)'}
                 </option>
               ))}
             </select>
+          </div>
+        )}
+
+        {/* Periodic Interval (Every N World Turns) */}
+        {effect.classification === 'Periodic' && (
+          <div>
+            <div className="mb-1">
+              <FieldLabel
+                label="Period (Every N Turns)"
+                tooltip="How many World Turns pass between each trigger of this Periodic effect (default 1 = every turn)."
+              />
+            </div>
+            <input
+              type="number"
+              min={1}
+              max={50}
+              value={effect.periodTurns ?? 1}
+              onChange={(e) => {
+                const n = Math.max(1, Math.min(50, Math.floor(Number(e.target.value) || 1)));
+                onChange({ ...effect, periodTurns: n <= 1 ? undefined : n });
+              }}
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white"
+            />
+          </div>
+        )}
+
+        {/* CastAction Configuration */}
+        {effect.type === 'CastAction' && (
+          <div className="grid gap-2.5 rounded-xl border border-fuchsia-500/30 bg-fuchsia-950/15 p-3 sm:col-span-2 sm:grid-cols-3 lg:col-span-4">
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-fuchsia-200">
+                Cast Target Kind
+              </label>
+              <select
+                value={effect.castTargetKind ?? 'slot'}
+                onChange={(e) => {
+                  const nextKind = e.target.value as 'slot' | 'skill' | 'trait';
+                  onChange({
+                    ...effect,
+                    castTargetKind: nextKind,
+                    castSlot: nextKind === 'slot' ? effect.castSlot ?? 'Q' : effect.castSlot,
+                    castSkillId:
+                      nextKind === 'skill'
+                        ? db.skills[0]?.id
+                        : nextKind === 'trait'
+                        ? db.traits[0]?.id
+                        : undefined,
+                  });
+                }}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+              >
+                <option value="slot">Agnostic Slot (Hero Kit)</option>
+                <option value="skill">Specific Skill</option>
+                <option value="trait">Specific Trait</option>
+              </select>
+            </div>
+            {(effect.castTargetKind ?? 'slot') === 'slot' && (
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-fuchsia-200">
+                  Hero Slot
+                </label>
+                <select
+                  value={effect.castSlot ?? 'Q'}
+                  onChange={(e) =>
+                    onChange({
+                      ...effect,
+                      castSlot: e.target.value as 'Q' | 'W' | 'E' | 'R' | 'TRAIT',
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                >
+                  <option value="TRAIT">Trait</option>
+                  <option value="Q">Basic (Q)</option>
+                  <option value="W">Signature (W)</option>
+                  <option value="E">Auxiliary (E)</option>
+                  <option value="R">Alternative (R)</option>
+                </select>
+              </div>
+            )}
+            {effect.castTargetKind === 'skill' && (
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-fuchsia-200">
+                  Skill
+                </label>
+                <SearchableSelect
+                  value={effect.castSkillId ?? ''}
+                  onChange={(val) => onChange({ ...effect, castSkillId: val })}
+                  options={db.skills.map((s) => ({
+                    value: s.id,
+                    label: s.name,
+                    subtitle: s.title || s.id,
+                  }))}
+                  searchPlaceholder="Search skills..."
+                />
+              </div>
+            )}
+            {effect.castTargetKind === 'trait' && (
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-fuchsia-200">
+                  Trait
+                </label>
+                <SearchableSelect
+                  value={effect.castSkillId ?? ''}
+                  onChange={(val) => onChange({ ...effect, castSkillId: val })}
+                  options={db.traits.map((t) => ({
+                    value: t.id,
+                    label: t.name,
+                    subtitle: t.title || t.id,
+                  }))}
+                  searchPlaceholder="Search traits..."
+                />
+              </div>
+            )}
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-fuchsia-200">
+                Decision Mode
+              </label>
+              <select
+                value={effect.castDecisionMode ?? 'inherit'}
+                onChange={(e) =>
+                  onChange({
+                    ...effect,
+                    castDecisionMode: e.target.value as 'inherit' | 'fixed' | 'formula' | 'random',
+                  })
+                }
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+              >
+                <option value="inherit">Inherit Current Decision (dynamic)</option>
+                <option value="fixed">Fixed Choice #</option>
+                <option value="formula">Formula Expression</option>
+                <option value="random">Random Choice</option>
+              </select>
+            </div>
+            {effect.castDecisionMode === 'fixed' && (
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-slate-300">
+                  Choice #
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={effect.castDecisionValue ?? 1}
+                  onChange={(e) =>
+                    onChange({
+                      ...effect,
+                      castDecisionValue: Math.max(0, Math.floor(Number(e.target.value) || 0)),
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white"
+                />
+              </div>
+            )}
+            {effect.castDecisionMode === 'formula' && (
+              <div className="sm:col-span-2 lg:col-span-3">
+                <label className="mb-1 block text-[11px] font-medium text-slate-300">
+                  Decision Formula
+                </label>
+                <input
+                  type="text"
+                  value={effect.castDecisionFormula?.mode === 'expr' ? effect.castDecisionFormula.expression : ''}
+                  onChange={(e) =>
+                    onChange({
+                      ...effect,
+                      castDecisionFormula: e.target.value.trim()
+                        ? { mode: 'expr', expression: e.target.value }
+                        : undefined,
+                    })
+                  }
+                  placeholder="e.g. decision"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white"
+                />
+              </div>
+            )}
           </div>
         )}
 
@@ -786,8 +996,20 @@ export function EffectBlockEditor({
             <div>
               <div className="mb-1">
                 <FieldLabel
-                  label="Effect Caster"
-                  tooltip="Who acts as the source/beneficiary of this effect (e.g. for Field periodic Life Drains, set AllAlliedMinions + filter Bulb so the Bulb drains HP from everyone)."
+                  label={
+                    elementCategory === 'Field'
+                      ? effect.operation === 'Steal'
+                        ? 'Effect Caster (Drains TO — Field Owner by default)'
+                        : 'Effect Caster (Field Owner by default)'
+                      : effect.operation === 'Steal'
+                      ? 'Effect Caster (Drains TO)'
+                      : 'Effect Caster'
+                  }
+                  tooltip={
+                    elementCategory === 'Field'
+                      ? "Who acts as the source/beneficiary of this Field effect. 'Caster' / 'Self' resolves to the Owner of the Field (whoever established or last Claimed/Stole it). For draining to a specific minion like Bulb, set AllAlliedMinions + filter Bulb."
+                      : 'Who acts as the source/beneficiary of this effect (e.g. for Field periodic Life Drains, set AllAlliedMinions + filter Bulb so the Bulb drains HP from everyone).'
+                  }
                 />
               </div>
               <select
@@ -836,8 +1058,20 @@ export function EffectBlockEditor({
           <div>
             <div className="mb-1">
               <FieldLabel
-                label="Effect Target"
-                tooltip="Who receives this effect: Selected Aim, Self (caster), Area (AllFoes/AllAllies), Random, or Trigger Caster/Target inside reactive rules."
+                label={
+                  elementCategory === 'Field'
+                    ? effect.operation === 'Steal'
+                      ? 'Effect Target (Drains FROM — Aim = Everyone)'
+                      : 'Effect Target (Aim = Everyone)'
+                    : effect.operation === 'Steal'
+                    ? 'Effect Target (Drains FROM)'
+                    : 'Effect Target'
+                }
+                tooltip={
+                  elementCategory === 'Field'
+                    ? "On Field periodic effects, 'Aim' hits every living combatant on the battlefield. Use another resolver (e.g. AllFoes) or a Unit ID filter to narrow it."
+                    : 'Who receives this effect: Selected Aim, Self (caster), Area (AllFoes/AllAllies), Random, or Trigger Caster/Target inside reactive rules.'
+                }
               />
             </div>
             <select
@@ -879,6 +1113,42 @@ export function EffectBlockEditor({
             />
           </div>
         </div>
+
+        {/* Directional flow summary for Status Steal / GiveAway */}
+        {effect.type === 'Status' && (effect.operation === 'Steal' || effect.operation === 'GiveAway') && (() => {
+          const resolveSummaryName = (resolver: TargetResolver, filterDefId?: string, isCasterSlot = false) => {
+            if (elementCategory === 'Field' && isCasterSlot && !filterDefId && (resolver === 'Caster' || resolver === 'Self')) {
+              return 'Field Owner (claimable)';
+            }
+            if (elementCategory === 'Field' && !isCasterSlot && resolver === 'Aim' && !filterDefId) {
+              return 'Everyone';
+            }
+            const base = TARGET_RESOLVERS.find((t) => t.value === resolver)?.label ?? resolver;
+            if (!filterDefId) return base;
+            const unitName =
+              db.minions.find((m) => m.id === filterDefId)?.name ??
+              db.heroes.find((h) => h.id === filterDefId)?.name ??
+              filterDefId;
+            return `${base} (${unitName})`;
+          };
+          const fromLabel =
+            effect.operation === 'Steal'
+              ? resolveSummaryName(effect.target, effect.targetFilterDefId, false)
+              : resolveSummaryName(effect.caster, effect.casterFilterDefId, true);
+          const toLabel =
+            effect.operation === 'Steal'
+              ? resolveSummaryName(effect.caster, effect.casterFilterDefId, true)
+              : resolveSummaryName(effect.target, effect.targetFilterDefId, false);
+          const verb = effect.operation === 'Steal' ? 'Steals' : 'Gives Away';
+          const statusLabel = (effect.statusKey ?? 'Current_Life').replace(/_/g, ' ');
+          return (
+            <div className="sm:col-span-2 lg:col-span-3 rounded-lg border border-fuchsia-500/35 bg-fuchsia-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-fuchsia-200">
+              {verb} {statusLabel}: <span className="text-amber-200">FROM [{fromLabel}]</span>{' '}
+              <span className="text-slate-400">→</span>{' '}
+              <span className="text-emerald-200">TO [{toLabel}]</span>
+            </div>
+          );
+        })()}
 
         {/* Accuracy */}
         <QuickNumberInput
@@ -958,30 +1228,6 @@ export function EffectBlockEditor({
               />
               <span>Scale Minion HP by Intensity</span>
             </label>
-          </div>
-        )}
-
-        {contextMode === 'action' && (
-          <div>
-            <div className="mb-1">
-              <FieldLabel
-                label="Repeat Formula (optional)"
-                tooltip="Expression determining how many times this effect repeats (re-rolling Random targets per repeat). Leave blank for 1 execution."
-              />
-            </div>
-            <input
-              type="text"
-              value={effect.repeatFormula?.mode === 'expr' ? effect.repeatFormula.expression : ''}
-              onChange={(e) => {
-                const raw = e.target.value;
-                onChange({
-                  ...effect,
-                  repeatFormula: raw.trim() ? { mode: 'expr', expression: raw } : undefined,
-                });
-              }}
-              placeholder="e.g. floor(caster.maxHp / 10)"
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white"
-            />
           </div>
         )}
 

@@ -41,7 +41,7 @@ import {
   type TargetResolver,
   type TriggerRule,
 } from '../../types/game';
-import { resolveAssetUrl } from '../../utils/assets';
+import { AssetImg } from '../common/AssetImg';
 import { RichEntityText } from '../common/RichEntityText';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { ActionCardEditor, createBlankEffect } from './ActionCardEditor';
@@ -168,22 +168,6 @@ export function TalentEditor({
           amountExpr: '10 * rank',
         };
         break;
-      case 'periodicTraitRetrigger':
-        nextPatch = {
-          id: makePatchId(),
-          kind: 'periodicTraitRetrigger',
-          everyNTurns: 3,
-        };
-        break;
-      case 'modifySlotFlags':
-        nextPatch = {
-          id: makePatchId(),
-          kind: 'modifySlotFlags',
-          targetSlot: 'R',
-          grantExtraAction: true,
-          forbidConsecutiveUse: true,
-        };
-        break;
       case 'modifyAction':
         nextPatch = {
           id: makePatchId(),
@@ -279,16 +263,6 @@ export function TalentEditor({
         };
         break;
       }
-      case 'modifyHeroIdentity':
-        nextPatch = {
-          id: makePatchId(),
-          kind: 'modifyHeroIdentity',
-          name: '',
-          title: '',
-          icon: '',
-          addTags: [],
-        };
-        break;
       case 'scaleSlotEffects':
         nextPatch = {
           id: makePatchId(),
@@ -296,16 +270,6 @@ export function TalentEditor({
           targetSlot: 'W',
           effectFilter: 'all',
           intensityMultiplierExpr: '1 + 0.25 * rank',
-        };
-        break;
-      case 'echoSlotActions':
-        nextPatch = {
-          id: makePatchId(),
-          kind: 'echoSlotActions',
-          targetSlot: 'Q',
-          extraCastsExpr: '1',
-          intensityMultiplierExpr: '0.5 * rank',
-          priorityOffset: -1,
         };
         break;
     }
@@ -322,7 +286,7 @@ export function TalentEditor({
     onChange({ ...talent, patches: talent.patches.filter((_, i) => i !== idx) });
   };
 
-  const getActionsForScope = (targetType: 'skill' | 'trait' | 'element', targetSkillId?: string) => {
+  const getActionsForScope = (targetType: 'skill' | 'trait' | 'element' | 'slot', targetSkillId?: string) => {
     if (targetType === 'trait') {
       const tr = hero ? db.traits.find((t) => t.id === hero.traitId) : db.traits[0];
       return tr?.actions ?? [];
@@ -334,7 +298,7 @@ export function TalentEditor({
   };
 
   const getEffectsForScope = (
-    targetType: 'skill' | 'trait' | 'element',
+    targetType: 'skill' | 'trait' | 'element' | 'slot',
     targetSkillId?: string,
     targetElementId?: string,
     targetActionId?: string
@@ -358,8 +322,8 @@ export function TalentEditor({
             className="group relative h-20 w-20 shrink-0 overflow-hidden rounded-2xl border-2 border-violet-500/50 hover:border-amber-400"
             title="Pick Talent Icon"
           >
-            <img
-              src={resolveAssetUrl(talent.icon)}
+            <AssetImg
+              src={talent.icon}
               alt={talent.name}
               className="h-full w-full object-cover"
             />
@@ -369,7 +333,7 @@ export function TalentEditor({
           </button>
 
           <div className="grid flex-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="sm:col-span-2">
+            <div>
               <label className="mb-1 block text-xs font-medium text-slate-400">
                 Talent Name
               </label>
@@ -378,6 +342,19 @@ export function TalentEditor({
                 value={talent.name}
                 onChange={(e) => onChange({ ...talent, name: e.target.value })}
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-bold text-white"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-400">
+                Title / Subtitle
+              </label>
+              <input
+                type="text"
+                value={talent.title}
+                placeholder="e.g. Hero Upgrade · Basic (Q)"
+                onChange={(e) => onChange({ ...talent, title: e.target.value })}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200"
               />
             </div>
 
@@ -496,8 +473,8 @@ export function TalentEditor({
                               : 'border-slate-700 bg-slate-900 text-slate-400 hover:border-slate-500 hover:text-slate-200'
                           }`}
                         >
-                          <img
-                            src={resolveAssetUrl(h.icon)}
+                          <AssetImg
+                            src={h.icon}
                             alt=""
                             className="h-4 w-4 rounded object-cover"
                           />
@@ -982,7 +959,7 @@ export function TalentEditor({
           </div>
 
           <BalanceMeter
-            title={`Net Power Delta (Rank ${clampedRank}${hero ? ` on ${hero.name}` : ''})`}
+            title={`Rarity-Adjusted Balance (${TALENT_RARITY_META[getEffectiveRarityAtRank(talent.tier, clampedRank)].label} ${getTalentInitialCost(getEffectiveRarityAtRank(talent.tier, clampedRank))}× · Rank ${clampedRank}${hero ? ` on ${hero.name}` : ''})`}
             report={balanceDelta}
           />
         </div>
@@ -1000,19 +977,10 @@ export function TalentEditor({
               ['modifyHeroStat', '+ Hero Stat'],
               ['modifyHeroForce', '+ Force Affinity'],
               ['modifyHeroItemSlots', '+ Gear Slots'],
-              ['modifyEffect', '+ Edit Effect'],
-              ['addEffect', '+ Add Effect'],
-              ['removeEffect', '+ Remove Effect'],
-              ['modifyAction', '+ Edit Action'],
-              ['addAction', '+ Add Action'],
-              ['removeAction', '+ Remove Action'],
+              ['addEffect', '+ Effect'],
+              ['addAction', '+ Action'],
               ['modifyDecisions', '+ Edit Decisions'],
               ['addTrigger', '+ Add Trigger'],
-              ['modifyHeroIdentity', '+ Hero Identity (Evolution)'],
-              ['scaleSlotEffects', '+ Scale Slot (Agnostic)'],
-              ['echoSlotActions', '+ Echo / Cast Twice'],
-              ['periodicTraitRetrigger', '+ Retrigger Trait'],
-              ['modifySlotFlags', '+ Slot Extra Action / No Repeat'],
             ] as Array<[TalentPatch['kind'], string]>
           ).map(([kind, label]) => (
             <button
@@ -1206,100 +1174,105 @@ export function TalentEditor({
                 </div>
               )}
 
-              {patch.kind === 'periodicTraitRetrigger' && (
-                <div className="max-w-xs">
-                  <label className="mb-1 block text-[11px] text-slate-400">
-                    Re-trigger Trait Every N World Turns
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={20}
-                    value={patch.everyNTurns}
-                    onChange={(e) =>
-                      updatePatch(idx, {
-                        ...patch,
-                        everyNTurns: Math.max(1, Number(e.target.value) || 3),
-                      })
-                    }
-                    className="w-full rounded-lg border border-violet-500/40 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white"
-                  />
-                </div>
-              )}
-
-              {patch.kind === 'modifySlotFlags' && (
-                <div className="flex flex-wrap items-end gap-4">
-                  <div>
-                    <label className="mb-1 block text-[11px] text-slate-400">Target Slot</label>
-                    <select
-                      value={patch.targetSlot}
-                      onChange={(e) =>
-                        updatePatch(idx, {
-                          ...patch,
-                          targetSlot: e.target.value as TalentSkillSlot,
-                        })
-                      }
-                      className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
-                    >
-                      {(Object.keys(TALENT_SLOT_LABELS) as TalentSkillSlot[]).map((slotKey) => (
-                        <option key={slotKey} value={slotKey}>
-                          {TALENT_SLOT_LABELS[slotKey]}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <label className="flex items-center gap-1.5 pb-1.5 text-xs text-slate-200">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(patch.grantExtraAction)}
-                      onChange={(e) =>
-                        updatePatch(idx, {
-                          ...patch,
-                          grantExtraAction: e.target.checked,
-                        })
-                      }
-                      className="rounded border-slate-600 bg-slate-950 text-amber-400"
-                    />
-                    Grant Extra Action (restore Momentum to 1000)
-                  </label>
-                  <label className="flex items-center gap-1.5 pb-1.5 text-xs text-slate-200">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(patch.forbidConsecutiveUse)}
-                      onChange={(e) =>
-                        updatePatch(idx, {
-                          ...patch,
-                          forbidConsecutiveUse: e.target.checked,
-                        })
-                      }
-                      className="rounded border-slate-600 bg-slate-950 text-rose-400"
-                    />
-                    Cannot Be Used Twice in a Row
-                  </label>
-                </div>
-              )}
-
               {(patch.kind === 'modifyAction' ||
                 patch.kind === 'addAction' ||
                 patch.kind === 'removeAction') && (
                 <div className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[10px] font-semibold uppercase text-slate-400">Operation:</span>
+                    {(['addAction', 'modifyAction', 'removeAction'] as const).map((opKind) => (
+                      <button
+                        key={opKind}
+                        type="button"
+                        onClick={() => {
+                          if (opKind === patch.kind) return;
+                          if (opKind === 'addAction') {
+                            updatePatch(idx, {
+                              id: patch.id,
+                              minRank: patch.minRank,
+                              maxRank: patch.maxRank,
+                              kind: 'addAction',
+                              targetType: patch.targetType,
+                              targetSlot: patch.targetSlot,
+                              targetSkillId: patch.targetSkillId,
+                              action: createBlankAction('Talent Action', talent.icon),
+                            });
+                          } else if (opKind === 'modifyAction') {
+                            updatePatch(idx, {
+                              id: patch.id,
+                              minRank: patch.minRank,
+                              maxRank: patch.maxRank,
+                              kind: 'modifyAction',
+                              targetType: patch.targetType,
+                              targetSlot: patch.targetSlot,
+                              targetSkillId: patch.targetSkillId,
+                              targetActionId: defaultAction?.id ?? '',
+                            });
+                          } else {
+                            updatePatch(idx, {
+                              id: patch.id,
+                              minRank: patch.minRank,
+                              maxRank: patch.maxRank,
+                              kind: 'removeAction',
+                              targetType: patch.targetType,
+                              targetSlot: patch.targetSlot,
+                              targetSkillId: patch.targetSkillId,
+                              targetActionId: defaultAction?.id ?? '',
+                            });
+                          }
+                        }}
+                        className={`rounded-md px-2 py-0.5 text-[10px] font-semibold transition ${
+                          patch.kind === opKind
+                            ? 'bg-violet-500 text-white'
+                            : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                        }`}
+                      >
+                        {opKind === 'addAction' ? 'Add' : opKind === 'modifyAction' ? 'Edit' : 'Remove'}
+                      </button>
+                    ))}
+                  </div>
                   <div className="grid gap-2.5 sm:grid-cols-3">
                     <div>
                       <label className="mb-1 block text-[11px] text-slate-400">Owner Scope</label>
                       <select
                         value={patch.targetType}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          const nt = e.target.value as 'skill' | 'trait' | 'slot';
                           updatePatch(idx, {
                             ...patch,
-                            targetType: e.target.value as 'skill' | 'trait',
-                          })
-                        }
+                            targetType: nt,
+                            targetSlot: nt === 'slot' ? patch.targetSlot ?? 'Q' : undefined,
+                            targetSkillId: nt === 'skill' ? patch.targetSkillId ?? defaultSkillId : undefined,
+                          });
+                        }}
                         className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
                       >
-                        <option value="skill">Hero Skill</option>
+                        <option value="slot">Agnostic Slot (Q/W/E/R/Trait)</option>
+                        <option value="skill">Specific Skill</option>
                         <option value="trait">Hero Trait</option>
                       </select>
                     </div>
+                    {patch.targetType === 'slot' && (
+                      <div>
+                        <label className="mb-1 block text-[11px] text-slate-400">Target Slot</label>
+                        <select
+                          value={patch.targetSlot ?? 'Q'}
+                          onChange={(e) =>
+                            updatePatch(idx, {
+                              ...patch,
+                              targetSlot: e.target.value as TalentSkillSlot,
+                            })
+                          }
+                          className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                        >
+                          {(Object.keys(TALENT_SLOT_LABELS) as TalentSkillSlot[]).map((sk) => (
+                            <option key={sk} value={sk}>
+                              {TALENT_SLOT_LABELS[sk]}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
                     {patch.targetType === 'skill' && (
                       <div>
                         <label className="mb-1 block text-[11px] text-slate-400">Target Skill</label>
@@ -1425,19 +1398,96 @@ export function TalentEditor({
                 patch.kind === 'addEffect' ||
                 patch.kind === 'removeEffect') && (
                 <div className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[10px] font-semibold uppercase text-slate-400">Operation:</span>
+                    {(['addEffect', 'modifyEffect', 'scaleSlotEffects', 'removeEffect'] as const).map((opKind) => (
+                      <button
+                        key={opKind}
+                        type="button"
+                        onClick={() => {
+                          if (opKind === patch.kind) return;
+                          if (opKind === 'scaleSlotEffects') {
+                            updatePatch(idx, {
+                              id: patch.id,
+                              minRank: patch.minRank,
+                              maxRank: patch.maxRank,
+                              kind: 'scaleSlotEffects',
+                              targetSlot: patch.targetSlot ?? 'Q',
+                              effectFilter: 'all',
+                              intensityMultiplierExpr: '1 + 0.25 * rank',
+                            });
+                          } else if (opKind === 'addEffect') {
+                            updatePatch(idx, {
+                              id: patch.id,
+                              minRank: patch.minRank,
+                              maxRank: patch.maxRank,
+                              kind: 'addEffect',
+                              targetType: patch.targetType,
+                              targetSlot: patch.targetSlot,
+                              targetSkillId: patch.targetSkillId,
+                              targetElementId: patch.targetElementId,
+                              targetActionId: patch.targetActionId,
+                              effect: { ...createBlankEffect(0), intensity: 5 },
+                            });
+                          } else if (opKind === 'modifyEffect') {
+                            updatePatch(idx, {
+                              id: patch.id,
+                              minRank: patch.minRank,
+                              maxRank: patch.maxRank,
+                              kind: 'modifyEffect',
+                              targetType: patch.targetType,
+                              targetSlot: patch.targetSlot,
+                              targetSkillId: patch.targetSkillId,
+                              targetElementId: patch.targetElementId,
+                              targetActionId: patch.targetActionId,
+                              targetEffectId: '',
+                            });
+                          } else {
+                            updatePatch(idx, {
+                              id: patch.id,
+                              minRank: patch.minRank,
+                              maxRank: patch.maxRank,
+                              kind: 'removeEffect',
+                              targetType: patch.targetType,
+                              targetSlot: patch.targetSlot,
+                              targetSkillId: patch.targetSkillId,
+                              targetElementId: patch.targetElementId,
+                              targetActionId: patch.targetActionId,
+                              targetEffectId: '',
+                            });
+                          }
+                        }}
+                        className={`rounded-md px-2 py-0.5 text-[10px] font-semibold transition ${
+                          patch.kind === opKind
+                            ? 'bg-violet-500 text-white'
+                            : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                        }`}
+                      >
+                        {opKind === 'addEffect'
+                          ? 'Add'
+                          : opKind === 'modifyEffect'
+                          ? 'Edit'
+                          : opKind === 'scaleSlotEffects'
+                          ? 'Scale Slot'
+                          : 'Remove'}
+                      </button>
+                    ))}
+                  </div>
                   <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
                     <div>
                       <label className="mb-1 block text-[11px] text-slate-400">Target Scope</label>
                       <select
                         value={patch.targetType}
                         onChange={(e) => {
-                          const nextType = e.target.value as 'skill' | 'trait' | 'element';
+                          const nextType = e.target.value as 'slot' | 'skill' | 'trait' | 'element';
+                          const nextSlot = nextType === 'slot' ? patch.targetSlot ?? 'Q' : undefined;
                           const nextSkillId = nextType === 'skill' ? defaultSkillId : undefined;
                           const nextElId = nextType === 'element' ? defaultElement?.id : undefined;
                           if (patch.kind === 'addEffect') {
                             updatePatch(idx, {
                               ...patch,
                               targetType: nextType,
+                              targetSlot: nextSlot,
                               targetSkillId: nextSkillId,
                               targetElementId: nextElId,
                             });
@@ -1451,6 +1501,7 @@ export function TalentEditor({
                             updatePatch(idx, {
                               ...patch,
                               targetType: nextType,
+                              targetSlot: nextSlot,
                               targetSkillId: nextSkillId,
                               targetElementId: nextElId,
                               targetEffectId: fxs[0]?.id ?? '',
@@ -1459,11 +1510,55 @@ export function TalentEditor({
                         }}
                         className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
                       >
-                        <option value="skill">Skill Action</option>
+                        <option value="slot">Agnostic Slot (Q/W/E/R/Trait)</option>
+                        <option value="skill">Specific Skill Action</option>
                         <option value="trait">Hero Trait</option>
                         <option value="element">Element (Buff/Barrier/Item/Field)</option>
                       </select>
                     </div>
+
+                    {patch.targetType === 'slot' && (
+                      <>
+                        <div>
+                          <label className="mb-1 block text-[11px] text-slate-400">Target Slot</label>
+                          <select
+                            value={patch.targetSlot ?? 'Q'}
+                            onChange={(e) =>
+                              updatePatch(idx, {
+                                ...patch,
+                                targetSlot: e.target.value as TalentSkillSlot,
+                              })
+                            }
+                            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                          >
+                            {(Object.keys(TALENT_SLOT_LABELS) as TalentSkillSlot[]).map((sk) => (
+                              <option key={sk} value={sk}>
+                                {TALENT_SLOT_LABELS[sk]}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        {patch.kind === 'addEffect' && (
+                          <div>
+                            <label className="mb-1 block text-[11px] text-slate-400">Action Position</label>
+                            <select
+                              value={patch.actionPosition ?? 'last'}
+                              onChange={(e) =>
+                                updatePatch(idx, {
+                                  ...patch,
+                                  actionPosition: e.target.value as 'first' | 'last' | 'all',
+                                })
+                              }
+                              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                            >
+                              <option value="last">Last Action</option>
+                              <option value="first">First Action</option>
+                              <option value="all">Every Action</option>
+                            </select>
+                          </div>
+                        )}
+                      </>
+                    )}
 
                     {patch.targetType === 'skill' && (
                       <div>
@@ -1518,7 +1613,7 @@ export function TalentEditor({
                       </div>
                     )}
 
-                    {patch.targetType !== 'element' && (
+                    {patch.targetType !== 'element' && patch.targetType !== 'slot' && (
                       <div>
                         <label className="mb-1 block text-[11px] text-slate-400">Action</label>
                         <select
@@ -1879,108 +1974,6 @@ export function TalentEditor({
                 </div>
               )}
 
-              {patch.kind === 'modifyHeroIdentity' && (
-                <div className="space-y-3">
-                  <p className="text-[11px] text-slate-400">
-                    Use <code className="rounded bg-slate-950 px-1">Min R</code> /{' '}
-                    <code className="rounded bg-slate-950 px-1">Max R</code> above to evolve a hero at specific ranks (e.g., R1 Ivysaur, R2 Venusaur). Leave blank to keep existing hero fields.
-                  </p>
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
-                    <div className="flex flex-col items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onPickIcon(patch.icon || talent.icon, (icon) =>
-                            updatePatch(idx, { ...patch, icon })
-                          )
-                        }
-                        className="h-14 w-14 overflow-hidden rounded-xl border border-slate-700 bg-slate-950 hover:border-violet-400"
-                        title="Pick evolved hero portrait"
-                      >
-                        {patch.icon ? (
-                          <img
-                            src={resolveAssetUrl(patch.icon)}
-                            alt=""
-                            className="h-full w-full object-cover"
-                          />
-                        ) : (
-                          <span className="flex h-full w-full items-center justify-center text-[10px] text-slate-500">
-                            No Icon
-                          </span>
-                        )}
-                      </button>
-                      {patch.icon && (
-                        <button
-                          type="button"
-                          onClick={() => updatePatch(idx, { ...patch, icon: undefined })}
-                          className="text-[10px] text-rose-400 hover:underline"
-                        >
-                          Clear Icon
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="grid flex-1 gap-2.5 sm:grid-cols-2">
-                      <div>
-                        <label className="mb-1 block text-[11px] text-slate-400">
-                          New Hero Name
-                        </label>
-                        <input
-                          type="text"
-                          value={patch.name ?? ''}
-                          placeholder="e.g. Ivysaur"
-                          onChange={(e) =>
-                            updatePatch(idx, {
-                              ...patch,
-                              name: e.target.value || undefined,
-                            })
-                          }
-                          className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-[11px] text-slate-400">
-                          New Hero Title
-                        </label>
-                        <input
-                          type="text"
-                          value={patch.title ?? ''}
-                          placeholder="e.g. Seed Pokemon"
-                          onChange={(e) =>
-                            updatePatch(idx, {
-                              ...patch,
-                              title: e.target.value || undefined,
-                            })
-                          }
-                          className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
-                        />
-                      </div>
-                      <div className="sm:col-span-2">
-                        <label className="mb-1 block text-[11px] text-slate-400">
-                          Grant Hero Tags (comma-separated, e.g. Ivysaur, Grass)
-                        </label>
-                        <input
-                          type="text"
-                          value={(patch.addTags ?? []).join(', ')}
-                          onChange={(e) => {
-                            const tags = e.target.value
-                              .split(',')
-                              .map((s) => s.trim())
-                              .filter(Boolean);
-                            updatePatch(idx, {
-                              ...patch,
-                              addTags: tags.length > 0 ? tags : undefined,
-                            });
-                          }}
-                          placeholder="Ivysaur, Evolved..."
-                          className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )}
-
               {patch.kind === 'addTrigger' && (
                 <div className="space-y-3">
                   <div className="grid gap-2.5 sm:grid-cols-2">
@@ -2164,87 +2157,6 @@ export function TalentEditor({
                 </div>
               )}
 
-              {patch.kind === 'echoSlotActions' && (
-                <div className="space-y-3">
-                  <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-                    <div>
-                      <label className="mb-1 block text-[11px] text-slate-400">Target Slot</label>
-                      <select
-                        value={patch.targetSlot}
-                        onChange={(e) =>
-                          updatePatch(idx, {
-                            ...patch,
-                            targetSlot: e.target.value as TalentSkillSlot,
-                          })
-                        }
-                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
-                      >
-                        {(Object.keys(TALENT_SLOT_LABELS) as TalentSkillSlot[]).map((slotKey) => (
-                          <option key={slotKey} value={slotKey}>
-                            {TALENT_SLOT_LABELS[slotKey]}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-[11px] text-slate-400">
-                        Extra Casts (e.g. 1 or rank)
-                      </label>
-                      <input
-                        type="text"
-                        value={patch.extraCastsExpr}
-                        onChange={(e) =>
-                          updatePatch(idx, {
-                            ...patch,
-                            extraCastsExpr: e.target.value || '1',
-                          })
-                        }
-                        placeholder="1"
-                        className="w-full rounded-lg border border-violet-500/40 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-[11px] text-slate-400">
-                        Echo Intensity Mult (e.g. 0.5 * rank)
-                      </label>
-                      <input
-                        type="text"
-                        value={patch.intensityMultiplierExpr ?? ''}
-                        onChange={(e) =>
-                          updatePatch(idx, {
-                            ...patch,
-                            intensityMultiplierExpr: e.target.value || undefined,
-                          })
-                        }
-                        placeholder="1 (full power)"
-                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-[11px] text-slate-400">
-                        Action Class Filter
-                      </label>
-                      <select
-                        value={patch.actionClassFilter ?? ''}
-                        onChange={(e) =>
-                          updatePatch(idx, {
-                            ...patch,
-                            actionClassFilter: (e.target.value || undefined) as
-                              | ActionClass
-                              | undefined,
-                          })
-                        }
-                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
-                      >
-                        <option value="">Any Class</option>
-                        <option value="Attack">Attack Only</option>
-                        <option value="Technique">Technique Only</option>
-                        <option value="Ability">Ability Only</option>
-                      </select>
-                    </div>
-                  </div>
-                </div>
-              )}
             </div>
           ))}
         </div>

@@ -565,12 +565,22 @@ export function evaluateEffectBalance(
       raw = m && !visited.has(m.id) ? evaluateMinionBalance(m, db, visited).score : 32;
       break;
     }
+    case 'CastAction': {
+      if (fx.classification === 'Periodic') {
+        const period = Math.max(1, Math.floor(fx.periodTurns ?? 1));
+        const avgTicks = cfg.nested.permanentPeriodicTurns / period;
+        raw = fx.castSlot === 'TRAIT' ? 40 * avgTicks : 55 * avgTicks;
+      } else {
+        raw = fx.castSlot === 'TRAIT' ? 40 : 65;
+      }
+      break;
+    }
     default:
       raw = 10;
   }
 
   // Standalone timing fallback (inside Element, evaluateElementBalance handles exact duration weighting)
-  if (!options?.inElement) {
+  if (!options?.inElement && fx.type !== 'CastAction') {
     if (fx.classification === 'Periodic') raw *= cfg.nested.periodicPerTurnFactor * 2.5;
     else if (fx.classification === 'Modifier') raw *= cfg.nested.modifierPerTurnFactor * 3.0;
   }
@@ -591,12 +601,6 @@ export function evaluateEffectBalance(
 
   // Accuracy & Chance scaling
   const accMult = Math.max(0.05, Math.min(1, fx.accuracy / 100));
-  let repeatMult = 1;
-  if (fx.repeatFormula) {
-    if (fx.repeatFormula.mode === 'flat') repeatMult = Math.max(1, fx.repeatFormula.value);
-    else if (fx.repeatFormula.mode === 'expr' && fx.repeatFormula.expression.includes('maxHp')) repeatMult = 10;
-    else repeatMult = 3;
-  }
   let chanceMult = 1;
   if (fx.absoluteChance) {
     chanceMult = Math.max(0, Math.min(1, fx.chance / 100));
@@ -604,7 +608,7 @@ export function evaluateEffectBalance(
     chanceMult = Math.max(0, fx.chance / poolTotalWeight);
   }
 
-  const finalScore = roundScore(signed * repeatMult * accMult * chanceMult);
+  const finalScore = roundScore(signed * accMult * chanceMult);
   const probPct = Math.round(chanceMult * 100);
   return {
     score: finalScore,
@@ -630,7 +634,13 @@ export function evaluateActionBalance(
   const nodes: BalanceNode[] = [];
   let total = 0;
 
-  const seqCount = Math.max(1, Math.floor(action.sequenceCount ?? 1));
+  const seqCount = action.sequenceCountFormula
+    ? action.sequenceCountFormula.mode === 'flat'
+      ? Math.max(1, action.sequenceCountFormula.value)
+      : action.sequenceCountFormula.mode === 'expr' && action.sequenceCountFormula.expression.includes('maxHp')
+      ? 10
+      : 3
+    : Math.max(1, Math.floor(action.sequenceCount ?? 1));
 
   if (includePriority) {
     const ct = resolveActionCastTime(action);

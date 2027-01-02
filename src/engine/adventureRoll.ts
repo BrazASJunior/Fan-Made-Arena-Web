@@ -472,42 +472,24 @@ function getNormalizedSubBucketProbs(
   return map;
 }
 
-/**
- * 3-Stage Random Card Roller:
- *   Stage 1: Deck (Talent / Item / Hero) weighted by rules.deckWeights
- *   Stage 2: Rarity weighted by w(r, L) = 2^(r * (L - 1)) across available rarities in that deck
- *   Stage 3: Card inside (Deck, Rarity) — for Talent, first picks Sub-Bucket (heroBound / universal / infinity)
- */
-export function rollAdventureRewardCard(
+export interface AdventureDraftSessionResult {
+  deck: AdventureDeckKind | null;
+  rarity: TalentTier | null;
+  cards: AdventureRewardOption[];
+}
+
+function drawCardFromDeckAtRarity(
   pools: AdventureDeckPools,
+  deck: AdventureDeckKind,
+  rarity: TalentTier,
   rules: AdventureRollRules,
-  luck: number,
   usedKeys: Set<string>,
   rng: SeededRng,
   cardId: string
 ): AdventureRewardOption | null {
-  const deckProbs = getNormalizedDeckProbs(pools, rules, usedKeys);
-  const deckOptions = (['talent', 'item', 'hero'] as const)
-    .filter((d) => deckProbs[d] > 0)
-    .map((d) => ({ deck: d, weight: deckProbs[d] }));
-  const pickedDeckObj = pickWeighted(deckOptions, rng);
-  if (!pickedDeckObj) return null;
-
-  const deck = pickedDeckObj.deck;
-
   if (deck === 'talent') {
-    const rem = pools.talent.filter((c) => !usedKeys.has(c.key));
-    const rarityProbs = getNormalizedRarityProbs(
-      rem.map((c) => c.rarity),
-      luck
-    );
-    const pickedRar = pickWeighted(
-      Array.from(rarityProbs.entries()).map(([rarity, weight]) => ({ rarity, weight })),
-      rng
-    );
-    if (!pickedRar) return null;
-
-    const atRar = rem.filter((c) => c.rarity === pickedRar.rarity);
+    const atRar = pools.talent.filter((c) => !usedKeys.has(c.key) && c.rarity === rarity);
+    if (atRar.length === 0) return null;
     const subProbs = getNormalizedSubBucketProbs(
       atRar.map((c) => c.subBucket),
       rules
@@ -535,21 +517,8 @@ export function rollAdventureRewardCard(
   }
 
   if (deck === 'item') {
-    const rem = pools.item.filter((c) => !usedKeys.has(c.key));
-    const rarityProbs = getNormalizedRarityProbs(
-      rem.map((c) => c.rarity),
-      luck
-    );
-    const pickedRar = pickWeighted(
-      Array.from(rarityProbs.entries()).map(([rarity, weight]) => ({ rarity, weight })),
-      rng
-    );
-    if (!pickedRar) return null;
-
-    const card = pickWeighted(
-      rem.filter((c) => c.rarity === pickedRar.rarity),
-      rng
-    );
+    const atRar = pools.item.filter((c) => !usedKeys.has(c.key) && c.rarity === rarity);
+    const card = pickWeighted(atRar, rng);
     if (!card) return null;
 
     usedKeys.add(card.key);
@@ -561,22 +530,8 @@ export function rollAdventureRewardCard(
     };
   }
 
-  // deck === 'hero'
-  const rem = pools.hero.filter((c) => !usedKeys.has(c.key));
-  const rarityProbs = getNormalizedRarityProbs(
-    rem.map((c) => c.rarity),
-    luck
-  );
-  const pickedRar = pickWeighted(
-    Array.from(rarityProbs.entries()).map(([rarity, weight]) => ({ rarity, weight })),
-    rng
-  );
-  if (!pickedRar) return null;
-
-  const card = pickWeighted(
-    rem.filter((c) => c.rarity === pickedRar.rarity),
-    rng
-  );
+  const atRar = pools.hero.filter((c) => !usedKeys.has(c.key) && c.rarity === rarity);
+  const card = pickWeighted(atRar, rng);
   if (!card) return null;
 
   usedKeys.add(card.key);
@@ -590,6 +545,123 @@ export function rollAdventureRewardCard(
     targetStar: card.targetStar,
     targetNodeId: card.targetNodeId,
   };
+}
+
+function getRaritiesByProximity(target: TalentTier): TalentTier[] {
+  const targetIdx = Math.max(0, TALENT_RARITY_LADDER.indexOf(target));
+  return [...TALENT_RARITY_LADDER].sort((a, b) => {
+    const idxA = TALENT_RARITY_LADDER.indexOf(a);
+    const idxB = TALENT_RARITY_LADDER.indexOf(b);
+    const distDiff = Math.abs(idxA - targetIdx) - Math.abs(idxB - targetIdx);
+    if (distDiff !== 0) return distDiff;
+    return idxA - idxB; // tie-break lower first, then higher
+  });
+}
+
+/**
+ * Session-locked 3-Stage Draft Roller:
+ *   Stage 1: Roll ONE Deck (Talent / Item / Hero) for the entire draft session.
+ *   Stage 2: Roll ONE Rarity for the entire draft session.
+ *   Stage 3: Draw up to `rules.cardsPerDraft` unique cards matching (Deck, Rarity).
+ * If that exact (Deck, Rarity) runs short, steps to the nearest rarity within the SAME Deck
+ * before ever spilling into another deck.
+ */
+export function rollAdventureDraftSession(
+  pools: AdventureDeckPools,
+  rules: AdventureRollRules,
+  luck: number,
+  rng: SeededRng,
+  idPrefix: string
+): AdventureDraftSessionResult {
+  const usedKeys = new Set<string>();
+  const deckProbs = getNormalizedDeckProbs(pools, rules, usedKeys);
+  const deckOptions = (['talent', 'item', 'hero'] as const)
+    .filter((d) => deckProbs[d] > 0)
+    .map((d) => ({ deck: d, weight: deckProbs[d] }));
+  const pickedDeckObj = pickWeighted(deckOptions, rng);
+  if (!pickedDeckObj) return { deck: null, rarity: null, cards: [] };
+
+  const sessionDeck = pickedDeckObj.deck;
+  const remInDeck = pools[sessionDeck].filter((c) => !usedKeys.has(c.key));
+  const rarityProbs = getNormalizedRarityProbs(
+    remInDeck.map((c) => c.rarity),
+    luck
+  );
+  const pickedRar = pickWeighted(
+    Array.from(rarityProbs.entries()).map(([rarity, weight]) => ({ rarity, weight })),
+    rng
+  );
+  if (!pickedRar) return { deck: sessionDeck, rarity: null, cards: [] };
+
+  const sessionRarity = pickedRar.rarity;
+  const cards: AdventureRewardOption[] = [];
+
+  // 1. Primary pass: draw matching (sessionDeck, sessionRarity)
+  for (const r of getRaritiesByProximity(sessionRarity)) {
+    while (cards.length < rules.cardsPerDraft) {
+      const card = drawCardFromDeckAtRarity(
+        pools,
+        sessionDeck,
+        r,
+        rules,
+        usedKeys,
+        rng,
+        `${idPrefix}_${cards.length}`
+      );
+      if (!card) break;
+      cards.push(card);
+    }
+    if (cards.length >= rules.cardsPerDraft) break;
+  }
+
+  // 2. Final fallback only if the entire sessionDeck was exhausted
+  while (cards.length < rules.cardsPerDraft) {
+    const fallback = rollAdventureRewardCard(
+      pools,
+      rules,
+      luck,
+      usedKeys,
+      rng,
+      `${idPrefix}_${cards.length}`
+    );
+    if (!fallback) break;
+    cards.push(fallback);
+  }
+
+  return { deck: sessionDeck, rarity: sessionRarity, cards };
+}
+
+/**
+ * 3-Stage Single Card Roller (used as last-resort spill fallback when a whole deck runs out).
+ */
+export function rollAdventureRewardCard(
+  pools: AdventureDeckPools,
+  rules: AdventureRollRules,
+  luck: number,
+  usedKeys: Set<string>,
+  rng: SeededRng,
+  cardId: string
+): AdventureRewardOption | null {
+  const deckProbs = getNormalizedDeckProbs(pools, rules, usedKeys);
+  const deckOptions = (['talent', 'item', 'hero'] as const)
+    .filter((d) => deckProbs[d] > 0)
+    .map((d) => ({ deck: d, weight: deckProbs[d] }));
+  const pickedDeckObj = pickWeighted(deckOptions, rng);
+  if (!pickedDeckObj) return null;
+
+  const deck = pickedDeckObj.deck;
+  const rem = pools[deck].filter((c) => !usedKeys.has(c.key));
+  const rarityProbs = getNormalizedRarityProbs(
+    rem.map((c) => c.rarity),
+    luck
+  );
+  const pickedRar = pickWeighted(
+    Array.from(rarityProbs.entries()).map(([rarity, weight]) => ({ rarity, weight })),
+    rng
+  );
+  if (!pickedRar) return null;
+
+  return drawCardFromDeckAtRarity(pools, deck, pickedRar.rarity, rules, usedKeys, rng, cardId);
 }
 
 export interface AdventureOddsEntry {
@@ -664,7 +736,7 @@ export function computeAdventureDrawOdds(
     return e;
   };
 
-  // TALENT DECK exact probabilities
+  // TALENT DECK exact probabilities (session-locked Deck & Rarity)
   if (deckProbabilities.talent > 0 && pools.talent.length > 0) {
     const rarProbs = getNormalizedRarityProbs(
       pools.talent.map((c) => c.rarity),
@@ -672,6 +744,8 @@ export function computeAdventureDrawOdds(
     );
     for (const [rarity, rarProb] of rarProbs.entries()) {
       const atRar = pools.talent.filter((c) => c.rarity === rarity);
+      const countAtRar = new Set(atRar.map((c) => c.key)).size;
+      const pSession = deckProbabilities.talent * rarProb;
       const subProbs = getNormalizedSubBucketProbs(
         atRar.map((c) => c.subBucket),
         rules
@@ -680,7 +754,12 @@ export function computeAdventureDrawOdds(
         const inBucket = atRar.filter((c) => c.subBucket === subBucket);
         const wSum = inBucket.reduce((s, c) => s + Math.max(0, c.weight), 0) || 1;
         for (const c of inBucket) {
-          const p = deckProbabilities.talent * rarProb * subProb * (Math.max(0, c.weight) / wSum);
+          const pWithinSlot = subProb * (Math.max(0, c.weight) / wSum);
+          const p = pSession * pWithinSlot;
+          const pInSession =
+            countAtRar <= rules.cardsPerDraft
+              ? 1
+              : 1 - Math.pow(Math.max(0, 1 - pWithinSlot), rules.cardsPerDraft);
           const entry = ensureEntry({
             key: c.key,
             deck: 'talent',
@@ -696,6 +775,7 @@ export function computeAdventureDrawOdds(
             isInfinity: c.isInfinity,
           });
           entry.singleSlotChance += p;
+          entry.inDraftChance += pSession * pInSession;
           entry.byRarity[rarity] = {
             chance: (entry.byRarity[rarity]?.chance ?? 0) + p,
             rankDelta: c.rankDelta,
@@ -706,7 +786,7 @@ export function computeAdventureDrawOdds(
     }
   }
 
-  // ITEM DECK exact probabilities
+  // ITEM DECK exact probabilities (session-locked Deck & Rarity)
   if (deckProbabilities.item > 0 && pools.item.length > 0) {
     const rarProbs = getNormalizedRarityProbs(
       pools.item.map((c) => c.rarity),
@@ -714,9 +794,16 @@ export function computeAdventureDrawOdds(
     );
     for (const [rarity, rarProb] of rarProbs.entries()) {
       const atRar = pools.item.filter((c) => c.rarity === rarity);
+      const countAtRar = new Set(atRar.map((c) => c.key)).size;
+      const pSession = deckProbabilities.item * rarProb;
       const wSum = atRar.reduce((s, c) => s + Math.max(0, c.weight), 0) || 1;
       for (const c of atRar) {
-        const p = deckProbabilities.item * rarProb * (Math.max(0, c.weight) / wSum);
+        const pWithinSlot = Math.max(0, c.weight) / wSum;
+        const p = pSession * pWithinSlot;
+        const pInSession =
+          countAtRar <= rules.cardsPerDraft
+            ? 1
+            : 1 - Math.pow(Math.max(0, 1 - pWithinSlot), rules.cardsPerDraft);
         const entry = ensureEntry({
           key: c.key,
           deck: 'item',
@@ -724,12 +811,13 @@ export function computeAdventureDrawOdds(
           subtitle: `Persistent Gear · ${rarity}`,
         });
         entry.singleSlotChance += p;
+        entry.inDraftChance += pSession * pInSession;
         entry.byRarity[rarity] = { chance: (entry.byRarity[rarity]?.chance ?? 0) + p };
       }
     }
   }
 
-  // HERO DECK exact probabilities
+  // HERO DECK exact probabilities (session-locked Deck & Rarity)
   if (deckProbabilities.hero > 0 && pools.hero.length > 0) {
     const rarProbs = getNormalizedRarityProbs(
       pools.hero.map((c) => c.rarity),
@@ -737,9 +825,16 @@ export function computeAdventureDrawOdds(
     );
     for (const [rarity, rarProb] of rarProbs.entries()) {
       const atRar = pools.hero.filter((c) => c.rarity === rarity);
+      const countAtRar = new Set(atRar.map((c) => c.key)).size;
+      const pSession = deckProbabilities.hero * rarProb;
       const wSum = atRar.reduce((s, c) => s + Math.max(0, c.weight), 0) || 1;
       for (const c of atRar) {
-        const p = deckProbabilities.hero * rarProb * (Math.max(0, c.weight) / wSum);
+        const pWithinSlot = Math.max(0, c.weight) / wSum;
+        const p = pSession * pWithinSlot;
+        const pInSession =
+          countAtRar <= rules.cardsPerDraft
+            ? 1
+            : 1 - Math.pow(Math.max(0, 1 - pWithinSlot), rules.cardsPerDraft);
         const entry = ensureEntry({
           key: c.key,
           deck: 'hero',
@@ -748,6 +843,7 @@ export function computeAdventureDrawOdds(
           isStarUp: c.isStarUp,
         });
         entry.singleSlotChance += p;
+        entry.inDraftChance += pSession * pInSession;
         entry.byRarity[rarity] = { chance: (entry.byRarity[rarity]?.chance ?? 0) + p };
       }
     }
@@ -756,7 +852,7 @@ export function computeAdventureDrawOdds(
   const entries = Array.from(entryMap.values())
     .map((e) => ({
       ...e,
-      inDraftChance: 1 - Math.pow(Math.max(0, 1 - e.singleSlotChance), rules.cardsPerDraft),
+      inDraftChance: Math.min(1, Math.max(0, e.inDraftChance)),
     }))
     .sort((a, b) => b.singleSlotChance - a.singleSlotChance || a.label.localeCompare(b.label));
 

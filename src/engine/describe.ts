@@ -192,7 +192,7 @@ export function prettifyFormulaExpr(expr: string, db?: GameDatabase): string {
   return out;
 }
 
-function describeRepeatFormula(
+function describeSequenceFormula(
   formula: ValueFormula,
   db?: GameDatabase,
   options?: { triggerEvent?: TriggerEvent }
@@ -543,9 +543,12 @@ export function describeEffect(
       })
     : `${fx.intensity}`;
   const isScaledFormula = effectiveFormula?.mode === 'scaled';
+  const periodN = Math.max(1, Math.floor(fx.periodTurns ?? 1));
   const timing =
     fx.classification === 'Periodic'
-      ? 'every turn'
+      ? periodN > 1
+        ? `every ${periodN} turns`
+        : 'every turn'
       : fx.classification === 'Modifier'
       ? '(while active)'
       : '';
@@ -741,6 +744,8 @@ export function describeEffect(
           toCaster = ` to ${scopePrefix}${casterUnitName}`;
         } else if (fx.caster && fx.caster !== 'Caster' && fx.caster !== 'Self') {
           toCaster = ` to ${formatTargetPhrase(fx.caster)}`;
+        } else if (options?.elementContext?.category === 'Field') {
+          toCaster = " to the field's owner";
         }
         core = `drain ${amount}${forceTag} Current Life from ${targetPhrase}${forEachSuffix}${toCaster}`;
       } else {
@@ -764,6 +769,41 @@ export function describeEffect(
       }
       break;
     }
+    case 'CastAction': {
+      const kind = fx.castTargetKind ?? 'slot';
+      let targetLabel = 'your Basic skill (Q)';
+      if (kind === 'slot') {
+        const slot = fx.castSlot ?? 'Q';
+        targetLabel =
+          slot === 'TRAIT'
+            ? 'your Trait'
+            : slot === 'Q'
+            ? 'your Basic skill (Q)'
+            : slot === 'W'
+            ? 'your Signature skill (W)'
+            : slot === 'E'
+            ? 'your Auxiliary skill (E)'
+            : 'your Alternative skill (R)';
+      } else if (kind === 'trait') {
+        const trName = fx.castSkillId ? db.traits.find((t) => t.id === fx.castSkillId)?.name ?? fx.castSkillId : 'a Trait';
+        targetLabel = trName;
+      } else if (kind === 'skill') {
+        const skName = fx.castSkillId ? db.skills.find((s) => s.id === fx.castSkillId)?.name ?? fx.castSkillId : 'a Skill';
+        targetLabel = skName;
+      } else if (kind === 'inline' && fx.castInlineAction) {
+        targetLabel = fx.castInlineAction.name || 'an inline action';
+      }
+      const decNote =
+        fx.castDecisionMode === 'fixed'
+          ? ` (choice #${fx.castDecisionValue ?? 1})`
+          : fx.castDecisionMode === 'random'
+          ? ' (random choice)'
+          : fx.castDecisionMode === 'formula'
+          ? ' (dynamic choice)'
+          : '';
+      core = `cast ${targetLabel}${decNote}`;
+      break;
+    }
     default:
       core = `${fx.type} (${amount}) on ${targetPhrase}${forEachSuffix}`;
   }
@@ -771,9 +811,6 @@ export function describeEffect(
   if (fx.targetFilterDefId) {
     const unitName = lookupAnyEntityName(db, fx.targetFilterDefId) ?? fx.targetFilterDefId;
     core += ` (only ${unitName})`;
-  }
-  if (fx.repeatFormula) {
-    core += `, repeated ${describeRepeatFormula(fx.repeatFormula, db, { triggerEvent: options?.triggerEvent })}`;
   }
   if (fx.condition) {
     core += ` if ${describeCondition(fx.condition, db)}`;
@@ -1349,6 +1386,9 @@ export function describeActionFluid(
   }
 
   let combined = clauses.join(', then ');
+  if (action.sequenceCountFormula) {
+    combined += `, repeated ${describeSequenceFormula(action.sequenceCountFormula, db)}`;
+  }
   if (action.condition) {
     combined = `if ${describeCondition(action.condition, db)}, ${lowercaseFirst(combined)}`;
   }

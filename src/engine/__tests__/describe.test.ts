@@ -394,7 +394,7 @@ describe('Smart Description Engine', () => {
       'Drain 1 (Grass) Current Life from everyone to allied Bulb every turn for 4 turns.'
     );
 
-    // Petal Dance: humanized repeatFormula ("once for each 10 of your Maximum Health")
+    // Petal Dance: humanized sequenceCountFormula ("once for each 10 of your Maximum Health")
     const petalDance = db.skills.find((s) => s.id === 'skill_petal_dance')!;
     expect(describeSkillOrTrait(petalDance, db)).toBe(
       'Deal 1 Grass damage to a random enemy, repeated once for each 10 of your Maximum Health.'

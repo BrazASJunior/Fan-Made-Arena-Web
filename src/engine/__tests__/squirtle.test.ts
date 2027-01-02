@@ -297,16 +297,17 @@ describe('Squirtle Kit, Battle Statistics & Reusable Primitives', () => {
       db
     );
     const start1 = cast1.steps.find((s) => s.kind === 'cast_start' && s.casterId === sq.instanceId)!;
-    // Pressure 40 -> Impact cast time = 100 - 40 = 60
-    expect(start1.snapshot.characters[sq.instanceId].activeCast!.totalCastTime).toBe(60);
+    // Pressure 40 -> Impact cast time remains 200 (protects for full spin window) and refunds floor(40 * 2.5) = +100 Momentum
+    expect(start1.snapshot.characters[sq.instanceId].activeCast!.totalCastTime).toBe(200);
     // Stance Dispersing Twirl is UP during the cast
     expect(start1.snapshot.characters[sq.instanceId].buffs.some((b) => b.defId === 'buff_spin_twirl')).toBe(true);
 
-    // After Action 2 resolves, stance fades cleanly and Pressure remains 40
+    // After Action 2 resolves, stance fades cleanly, Pressure remains 40, and Momentum >= 100
     state = cast1.state;
     sq = state.characters[sq.instanceId];
     expect(sq.buffs.some((b) => b.defId === 'buff_flamethrower_burn')).toBe(false);
     expect(getPressure(sq)).toBe(40);
+    expect(sq.status.Momentum).toBeGreaterThanOrEqual(100);
     expect(sq.buffs.some((b) => b.defId === 'buff_spin_twirl')).toBe(false);
     expect(state.characters[dummy.instanceId].status.Current_Life).toBe(398);
 

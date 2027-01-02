@@ -7,7 +7,6 @@ import {
   createAdventureRun,
   generateAdventureRewards,
 } from '../adventure';
-import { generateAiOrderForCharacter } from '../ai';
 import {
   advanceAtbUntilNextHumanTurn,
   createBattleState,
@@ -246,7 +245,7 @@ describe('Phase 2: Infinity Talents & 5 Non-Infinity Legendary Agnostic Talents'
         ],
         compiled.matchDb
       );
-      if (res.steps.some((st) => st.summary.includes('[Overgrow] re-triggers (every 3 turns)'))) {
+      if (res.steps.some((st) => st.summary.includes('cast [Overgrow]!'))) {
         sawTurn3Retrigger = true;
       }
       state = res.state;
@@ -646,25 +645,19 @@ describe('Phase 2: Infinity Talents & 5 Non-Infinity Legendary Agnostic Talents'
     expect(rRes.state.awaitingOrderForId).toBe(aInst);
     expect(rRes.state.characters[aInst].status.Momentum).toBeGreaterThanOrEqual(1000);
 
-    // AI must NOT pick R again consecutively
-    const aiOrd = generateAiOrderForCharacter(
-      rRes.state,
-      rRes.state.characters[aInst],
-      cInst.matchDb
-    );
-    expect(aiOrd?.act).not.toBe('R');
-
-    // Engine directly blocks repeating R twice in a row
-    const blockedRes = submitActionOrder(
+    // Repeating R immediately hits the Momentum extra-action chain cap (2nd R deals damage, fails Momentum regen)
+    const repeatRes = submitActionOrder(
       rRes.state,
       { characterInstanceId: aInst, aimId: eInst, act: 'R', decision: 0 },
       cInst.matchDb,
       { stopForAlliesOnly: true }
     );
-    expect(blockedRes.steps.some((st) => st.failed && st.summary.includes('twice in a row'))).toBe(
-      true
-    );
-    expect(blockedRes.state.characters[eInst].status.Current_Life).toBe(90); // no extra dmg dealt
+    expect(
+      repeatRes.steps.some((st) =>
+        st.summary.includes('extra-action chain prevented full Momentum regeneration')
+      )
+    ).toBe(true);
+    expect(repeatRes.state.characters[eInst].status.Current_Life).toBe(80);
 
     // Timed R case: grants extra action after cast bar finishes!
     const cTimed = compileMatchDatabaseWithTalents(

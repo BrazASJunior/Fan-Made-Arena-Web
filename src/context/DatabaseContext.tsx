@@ -17,6 +17,7 @@ interface DatabaseContextValue {
   deleteEntity: (collection: EntityCollection, id: string) => Promise<void>;
   updateBalanceConfig: (next: BalanceConfig) => Promise<void>;
   resetBalanceConfig: () => Promise<void>;
+  updateAssetFolders: (next: Record<string, string>) => Promise<void>;
   pullFromRemote: () => Promise<void>;
   pushToRemote: (cfgOverride?: DbConfig) => Promise<void>;
   replaceDatabaseAndPush: (nextDb: GameDatabase, cfgOverride?: DbConfig) => Promise<void>;
@@ -259,6 +260,34 @@ export function DatabaseProvider({ children }: { children: React.ReactNode }) {
     await updateBalanceConfig(createDefaultBalanceConfig());
   }, [updateBalanceConfig]);
 
+  const updateAssetFolders = useCallback(
+    async (nextFolders: Record<string, string>) => {
+      const copy = { ...nextFolders };
+      setDb((prev) => {
+        const next = { ...structuredClone(prev), assetFolders: copy };
+        writeLocalDatabase(next);
+        return next;
+      });
+      if (config.mode !== 'local' && adapter.saveAssetFolders) {
+        setSyncStatus({ state: 'syncing', message: `Saving asset folders to ${config.mode}...` });
+        try {
+          await adapter.saveAssetFolders(copy);
+          setSyncStatus({
+            state: 'ok',
+            message: `Saved asset folders to ${config.mode}`,
+            lastSyncedAt: new Date().toLocaleTimeString(),
+          });
+        } catch (err) {
+          setSyncStatus({
+            state: 'error',
+            message: err instanceof Error ? err.message : 'Asset folders remote save failed (saved locally)',
+          });
+        }
+      }
+    },
+    [adapter, config.mode]
+  );
+
   const value: DatabaseContextValue = {
     db,
     config,
@@ -268,6 +297,7 @@ export function DatabaseProvider({ children }: { children: React.ReactNode }) {
     deleteEntity,
     updateBalanceConfig,
     resetBalanceConfig,
+    updateAssetFolders,
     pullFromRemote,
     pushToRemote,
     replaceDatabaseAndPush,

@@ -19,7 +19,7 @@ import type {
   TargetResolver,
   TraitDef,
 } from '../../types/game';
-import { resolveAssetUrl } from '../../utils/assets';
+import { AssetImg } from '../common/AssetImg';
 import { BalanceMeter } from './BalanceMeter';
 import { EffectBlockEditor } from './EffectBlockEditor';
 import { FieldLabel, QuickNumberInput } from './QuickNumberInput';
@@ -141,7 +141,7 @@ export function ActionCardEditor({
                     : 'Change Action Icon (Currently Inherited from Decision/Skill)'
                 }
               >
-                <img src={resolveAssetUrl(resolvedIcon)} alt={action.name} className="h-full w-full object-cover" />
+                <AssetImg src={resolvedIcon} alt={action.name} className="h-full w-full object-cover" />
                 {!hasExplicitActionIcon && (
                   <span className="absolute inset-x-0 bottom-0 bg-slate-950/75 py-px text-[8px] font-semibold uppercase tracking-wide text-slate-300">
                     Inherit
@@ -173,7 +173,7 @@ export function ActionCardEditor({
                         : 'border-slate-700 opacity-75 hover:border-amber-300 hover:opacity-100'
                     }`}
                   >
-                    <img src={resolveAssetUrl(sc.icon)} alt={sc.name} className="h-full w-full object-cover" />
+                    <AssetImg src={sc.icon} alt={sc.name} className="h-full w-full object-cover" />
                   </button>
                 ))}
               </div>
@@ -383,21 +383,54 @@ export function ActionCardEditor({
               tooltip="Runs this action N sequential times at castTime, 2×castTime, …, N×castTime (total cast time = N × castTime). Affected by sequence modifiers like Obsessed / Grumpy / Stubborn."
             />
           </div>
-          <input
-            type="number"
-            min={1}
-            max={50}
-            value={action.sequenceCount ?? 1}
-            onChange={(e) => {
-              const n = Math.max(1, Math.min(50, Math.floor(Number(e.target.value) || 1)));
-              onChange({ ...action, sequenceCount: n === 1 ? undefined : n });
-            }}
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
-          />
-          {(action.sequenceCount ?? 1) > 1 && (
-            <p className="mt-1 text-[10px] text-amber-300">
-              Total cast: {(action.sequenceCount ?? 1) * (action.castTime ?? 500)} ({action.sequenceCount}×{action.castTime ?? 500})
-            </p>
+          {action.sequenceCountFormula ? (
+            <div className="space-y-1.5">
+              <ValueFormulaEditor
+                value={action.sequenceCountFormula}
+                db={db}
+                label="Sequence Count Formula"
+                onChange={(f) => onChange({ ...action, sequenceCountFormula: f })}
+              />
+              <button
+                type="button"
+                onClick={() => onChange({ ...action, sequenceCountFormula: undefined })}
+                className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] text-slate-300 hover:bg-slate-800"
+              >
+                Switch to Fixed Count
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-1">
+              <input
+                type="number"
+                min={1}
+                max={50}
+                value={action.sequenceCount ?? 1}
+                onChange={(e) => {
+                  const n = Math.max(1, Math.min(50, Math.floor(Number(e.target.value) || 1)));
+                  onChange({ ...action, sequenceCount: n === 1 ? undefined : n });
+                }}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+              />
+              <button
+                type="button"
+                onClick={() =>
+                  onChange({
+                    ...action,
+                    sequenceCountFormula: { mode: 'expr', expression: 'floor(caster.maxHp / 10)' },
+                  })
+                }
+                className="w-full rounded-lg border border-fuchsia-500/35 bg-fuchsia-500/10 px-2 py-1 text-[10px] font-semibold text-fuchsia-300 hover:bg-fuchsia-500/20"
+                title="Use a Math Formula for Sequence Count (e.g. floor(caster.maxHp / 10))"
+              >
+                fx Sequence Count Formula
+              </button>
+              {(action.sequenceCount ?? 1) > 1 && (
+                <p className="mt-1 text-[10px] text-amber-300">
+                  Total cast: {(action.sequenceCount ?? 1) * (action.castTime ?? 500)} ({action.sequenceCount}×{action.castTime ?? 500})
+                </p>
+              )}
+            </div>
           )}
         </div>
         <div>

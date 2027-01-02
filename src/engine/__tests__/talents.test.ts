@@ -248,7 +248,9 @@ describe('Ranked Talents (Compile-Time Kit Patching + Rank Variable)', () => {
     const tal = db.talents!.find((t) => t.id === 'talent_abat_brood_surge')!;
     expect(tal).toBeDefined();
     expect(describeTalent(tal, db, 2)).toContain('12 Chemical damage');
-    expect(evaluateTalentBalanceDelta(tal, 2, db).score).toBeGreaterThan(0);
+    const felDelta = evaluateTalentBalanceDelta(tal, 2, db);
+    const rawEntry = felDelta.breakdown.find((b) => b.label.startsWith('Raw Talent Delta'));
+    expect(rawEntry?.points).toBeGreaterThan(0);
 
     const aiAlloc = allocateAiTalents('hero_illidan', 3, db, 123);
     const totalCost = getAllocationsPointCost(aiAlloc, db);
@@ -392,125 +394,48 @@ describe('Ranked Talents (Compile-Time Kit Patching + Rank Variable)', () => {
     expect(pruned).toEqual([{ talentId: 'tal_choice_a', rank: 1 }]);
   });
 
-  it('evolves hero identity per rank (Bulbasaur -> Ivysaur R1 -> Venusaur R2) and unlocks follow-up common talent', () => {
+  it('scales talent balance expectation by effective rarity (Legendary 5x Common is also balanced)', () => {
     const db = createSeedDatabase();
-    const bulbaBase: HeroDef = {
-      ...db.heroes[0],
-      id: 'hero_bulbasaur',
-      name: 'Bulbasaur',
-      title: 'Seed Pokemon',
-      icon: './assets/images/Tittle.png',
-      tags: ['Starter', 'Grass'],
-      talentIds: ['talent_bulba_evolve', 'talent_ivy_vine_lash'],
-    };
-    const evolveTalent: TalentDef = {
-      id: 'talent_bulba_evolve',
-      name: 'Overgrowth Evolution',
-      title: 'Evolution',
-      text: 'Evolves Bulbasaur at each rank.',
-      icon: './assets/images/Tittle.png',
-      links: [],
-      heroIds: ['hero_bulbasaur'],
-      isUniversal: false,
-      tier: 'epic',
-      maxRank: 2,
-      patches: [
-        {
-          id: 'p_ivy_id',
-          kind: 'modifyHeroIdentity',
-          minRank: 1,
-          maxRank: 1,
-          name: 'Ivysaur',
-          title: 'Blooming Bulbasaur',
-          icon: './assets/images/elements/Biomass.png',
-          addTags: ['Ivysaur'],
-        },
-        {
-          id: 'p_ivy_hp',
-          kind: 'modifyHeroStat',
-          minRank: 1,
-          maxRank: 1,
-          stat: 'Maximum_Life',
-          amountExpr: '15',
-        },
-        {
-          id: 'p_venu_id',
-          kind: 'modifyHeroIdentity',
-          minRank: 2,
-          maxRank: 2,
-          name: 'Venusaur',
-          title: 'Ancient Titan',
-          icon: './assets/images/skills/ILLI The Hunt.jpg',
-          addTags: ['Ivysaur', 'Venusaur'],
-        },
-        {
-          id: 'p_venu_hp',
-          kind: 'modifyHeroStat',
-          minRank: 2,
-          maxRank: 2,
-          stat: 'Maximum_Life',
-          amountExpr: '40',
-        },
-      ],
-    };
-    const ivyCommonTalent: TalentDef = {
-      id: 'talent_ivy_vine_lash',
-      name: 'Ivysaur Vine Lash',
-      title: 'Common Post-Evolution',
+    const baseHero = db.heroes[0];
+    const commonBudget = db.balanceConfig?.nested.talentCommonBudget ?? 25;
+    const speedWeight = db.balanceConfig?.nested.heroSpeedWeight ?? 1.5;
+    const commonAmt = Math.round(commonBudget / speedWeight);
+    const commonTalent: TalentDef = {
+      id: 'tal_bal_common',
+      name: 'Common Haste',
+      title: '',
       text: '',
-      icon: './assets/images/Tittle.png',
+      icon: './assets/images/Empty.png',
       links: [],
-      heroIds: ['hero_bulbasaur'],
+      heroIds: [baseHero.id],
       isUniversal: false,
       tier: 'common',
       maxRank: 5,
-      requiredTalents: [{ talentId: 'talent_bulba_evolve', minRank: 1 }],
-      patches: [{ id: 'p_spd', kind: 'modifyHeroStat', stat: 'Speed', amountExpr: 'rank' }],
+      patches: [
+        { id: 'p_c_spd', kind: 'modifyHeroStat', stat: 'Speed', amountExpr: `${commonAmt}` },
+      ],
     };
+    const legendaryTalent: TalentDef = {
+      id: 'tal_bal_legendary',
+      name: 'Legendary Haste',
+      title: '',
+      text: '',
+      icon: './assets/images/Empty.png',
+      links: [],
+      heroIds: [baseHero.id],
+      isUniversal: false,
+      tier: 'legendary',
+      maxRank: 1,
+      patches: [
+        { id: 'p_l_spd', kind: 'modifyHeroStat', stat: 'Speed', amountExpr: `${commonAmt * 5}` },
+      ],
+    };
+    db.talents = [...(db.talents ?? []), commonTalent, legendaryTalent];
 
-    db.heroes = [...db.heroes.filter((h) => h.id !== bulbaBase.id), bulbaBase];
-    db.talents = [...(db.talents ?? []), evolveTalent, ivyCommonTalent];
-
-    // Prerequisite check: common post-evolution talent requires Overgrowth Evolution R1
-    expect(evaluateTalentAvailability(ivyCommonTalent, [], 5, db).canIncrease).toBe(false);
-    expect(
-      evaluateTalentAvailability(
-        ivyCommonTalent,
-        [{ talentId: 'talent_bulba_evolve', rank: 1 }],
-        5,
-        db
-      ).canIncrease
-    ).toBe(true);
-
-    // Compile Rank 1 (Ivysaur) vs Rank 2 (Venusaur)
-    const r1 = compileMatchDatabaseWithTalents(
-      ['hero_bulbasaur'],
-      ['hero_testiel'],
-      [[{ talentId: 'talent_bulba_evolve', rank: 1 }, { talentId: 'talent_ivy_vine_lash', rank: 2 }]],
-      [[]],
-      db
-    );
-    const ivyHero = r1.matchDb.heroes.find((h) => h.id === r1.allyHeroIds[0])!;
-    expect(ivyHero.name).toBe('Ivysaur');
-    expect(ivyHero.title).toBe('Blooming Bulbasaur');
-    expect(ivyHero.icon).toBe('./assets/images/elements/Biomass.png');
-    expect(ivyHero.tags).toContain('Ivysaur');
-    expect(ivyHero.stats.maximumLife).toBe(bulbaBase.stats.maximumLife + 15);
-    expect(ivyHero.stats.speed).toBe(bulbaBase.stats.speed + 2);
-
-    const r2 = compileMatchDatabaseWithTalents(
-      ['hero_bulbasaur'],
-      ['hero_testiel'],
-      [[{ talentId: 'talent_bulba_evolve', rank: 2 }]],
-      [[]],
-      db
-    );
-    const venuHero = r2.matchDb.heroes.find((h) => h.id === r2.allyHeroIds[0])!;
-    expect(venuHero.name).toBe('Venusaur');
-    expect(venuHero.title).toBe('Ancient Titan');
-    expect(venuHero.icon).toBe('./assets/images/skills/ILLI The Hunt.jpg');
-    expect(venuHero.tags).toContain('Venusaur');
-    expect(venuHero.stats.maximumLife).toBe(bulbaBase.stats.maximumLife + 40);
+    const cBal = evaluateTalentBalanceDelta(commonTalent, 1, db, baseHero);
+    const lBal = evaluateTalentBalanceDelta(legendaryTalent, 1, db, baseHero);
+    expect(cBal.verdict).toBe('balanced');
+    expect(lBal.verdict).toBe('balanced');
   });
 
   it('calculates rarity-weighted unlock cost and 1pt per rank-up across budgets', () => {

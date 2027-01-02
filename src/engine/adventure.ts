@@ -18,7 +18,7 @@ import {
   computeEffectiveLuck,
   getEncounterTierForRules,
   normalizeAdventureRollRules,
-  rollAdventureRewardCard,
+  rollAdventureDraftSession,
 } from './adventureRoll';
 import { formatPersistentDeltaSummary } from './battleEngine';
 import {
@@ -346,21 +346,14 @@ export function generateAdventureRewards(
   const rules = normalizeAdventureRollRules(run.rollRules);
   const luck = computeEffectiveLuck(run.wave, run.nextEncounter.tier, rules);
   const pools = buildAdventureDeckPools(run, db);
-  const chosen: AdventureRewardOption[] = [];
-  const usedKeys = new Set<string>();
-
-  for (let i = 0; i < rules.cardsPerDraft; i++) {
-    const card = rollAdventureRewardCard(
-      pools,
-      rules,
-      luck,
-      usedKeys,
-      rng,
-      `rew_${run.wave}_${rerollOffset}_${chosen.length}`
-    );
-    if (!card) break;
-    chosen.push(card);
-  }
+  const session = rollAdventureDraftSession(
+    pools,
+    rules,
+    luck,
+    rng,
+    `rew_${run.wave}_${rerollOffset}`
+  );
+  const chosen: AdventureRewardOption[] = [...session.cards];
 
   // Fallback Camp Blessings only if all decks were exhausted before filling cardsPerDraft
   const fallbackTemplates = [
@@ -397,7 +390,7 @@ export function generateAdventureRewards(
     chosen.push({
       id: `rew_${run.wave}_${rerollOffset}_fb_${fbCursor}`,
       kind: 'statBoost',
-      rarity: tpl.rarity,
+      rarity: session.rarity ?? tpl.rarity,
       targetSlotId: member.slotId,
       bonusMaxHp: tpl.bonusMaxHp,
       bonusSpeed: tpl.bonusSpeed,

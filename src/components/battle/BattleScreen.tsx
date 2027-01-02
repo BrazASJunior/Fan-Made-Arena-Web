@@ -41,10 +41,11 @@ import type {
   TeamSide,
 } from '../../types/game';
 import { isSfxMuted, playSfx, setSfxMuted } from '../../utils/sound';
-import { resolveAssetUrl } from '../../utils/assets';
+import { AssetImg } from '../common/AssetImg';
 import { DetailsModal } from '../common/DetailsModal';
 import { ModalDialog } from '../common/ModalDialog';
 import { BattleStatsModal } from './BattleStatsModal';
+import { CharacterBattleInfoModal } from './CharacterBattleInfoModal';
 import type { MatchLaunchConfig } from '../lobby/HeroSelectScreen';
 
 interface BattleScreenProps {
@@ -63,6 +64,30 @@ const SPEED_MS: Record<string, number> = {
   '4x': 180,
   Instant: 0,
 };
+
+const BATTLE_SPEED_STORAGE_KEY = 'fma_battle_speed_v1';
+const BATTLE_SHOW_LOG_STORAGE_KEY = 'fma_battle_show_log_v1';
+
+function loadSavedBattleSpeed(): keyof typeof SPEED_MS {
+  try {
+    const saved = localStorage.getItem(BATTLE_SPEED_STORAGE_KEY);
+    if (saved && saved in SPEED_MS) return saved as keyof typeof SPEED_MS;
+  } catch {
+    // Ignore storage errors
+  }
+  return '2x';
+}
+
+function loadSavedShowLog(): boolean {
+  try {
+    const saved = localStorage.getItem(BATTLE_SHOW_LOG_STORAGE_KEY);
+    if (saved === 'false') return false;
+    if (saved === 'true') return true;
+  } catch {
+    // Ignore storage errors
+  }
+  return true;
+}
 
 function LifeBar({ current, max }: { current: number; max: number }) {
   const safeMax = Math.max(1, max);
@@ -172,7 +197,7 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
   const [stepQueue, setStepQueue] = useState<BattleStep[]>(initialBattle.steps);
   const [cursor, setCursor] = useState(0);
   const [isPlaying, setIsPlaying] = useState(true);
-  const [speed, setSpeed] = useState<keyof typeof SPEED_MS>('2x');
+  const [speed, setSpeed] = useState<keyof typeof SPEED_MS>(() => loadSavedBattleSpeed());
   const [muted, setMuted] = useState(() => isSfxMuted());
 
   // Planning orders
@@ -181,7 +206,24 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
 
   // Modals / logs
   const [inspectRef, setInspectRef] = useState<{ hero?: ReturnType<typeof db.heroes.find>; ref?: EntityRef } | null>(null);
-  const [showLog, setShowLog] = useState(true);
+  const [inspectCombatantId, setInspectCombatantId] = useState<string | null>(null);
+  const [showLog, setShowLog] = useState<boolean>(() => loadSavedShowLog());
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(BATTLE_SPEED_STORAGE_KEY, String(speed));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [speed]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(BATTLE_SHOW_LOG_STORAGE_KEY, String(showLog));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [showLog]);
   const [showStats, setShowStats] = useState(false);
 
   const isAnimating = cursor < stepQueue.length;
@@ -258,32 +300,10 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
             : battleState.livingIds.find((oid) => battleState.characters[oid]?.team !== ch.team) ?? id;
 
         const rawAct = existing?.act ?? ch.act ?? 'Q';
-        const getSkillForKey = (k: 'Q' | 'W' | 'E' | 'R') => {
-          if (!ch.heroKit) return undefined;
-          const sid =
-            k === 'Q'
-              ? ch.heroKit.qSkillId
-              : k === 'W'
-              ? ch.heroKit.wSkillId
-              : k === 'E'
-              ? ch.heroKit.eSkillId
-              : ch.heroKit.rSkillId;
-          return db.skills.find((s) => s.id === sid);
-        };
-        const rawSk = getSkillForKey(rawAct);
-        const isBlocked = (k: 'Q' | 'W' | 'E' | 'R') => {
-          const sk = getSkillForKey(k);
-          return Boolean(sk?.forbidConsecutiveUse && ch.lastSkillId && ch.lastSkillId === sk.id);
-        };
-        const safeAct: 'Q' | 'W' | 'E' | 'R' =
-          rawSk && isBlocked(rawAct)
-            ? (['Q', 'W', 'E', 'R'] as const).find((k) => !isBlocked(k)) ?? rawAct
-            : rawAct;
-
         next[id] = {
           characterInstanceId: id,
           aimId: validAim,
-          act: safeAct,
+          act: rawAct,
           decision: existing?.decision ?? ch.decision ?? 1,
         };
       }
@@ -381,7 +401,6 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
     const isCasterFlashing = isAnimating && activeStep?.casterId === c.instanceId;
     const isTargetFlashing = isAnimating && activeStep?.targetId === c.instanceId;
     const isControlled = canControlChar(c);
-    const heroDef = c.kind === 'Hero' ? db.heroes.find((h) => h.id === c.defId) : undefined;
     const activeSkillId =
       c.kind === 'Hero' && c.heroKit
         ? ord?.act === 'W'
@@ -442,8 +461,8 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
         {/* Top Row: Portrait + Name + HP */}
         <div className="flex items-start gap-3">
           <div className="relative shrink-0">
-            <img
-              src={resolveAssetUrl(c.icon)}
+            <AssetImg
+              src={c.icon}
               alt={c.name}
               className={`h-16 w-16 rounded-xl border object-cover ${
                 c.kind === 'Minion' ? 'border-teal-500/60' : 'border-slate-600'
@@ -466,19 +485,17 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
                   </span>
                 )}
               </div>
-              {heroDef && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setInspectRef({ hero: heroDef });
-                  }}
-                  className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-amber-300"
-                  title="Inspect Hero Kit"
-                >
-                  <Info className="h-3.5 w-3.5" />
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setInspectCombatantId(c.instanceId);
+                }}
+                className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-amber-300"
+                title="Inspect Live Status & Modifiers"
+              >
+                <Info className="h-3.5 w-3.5" />
+              </button>
             </div>
 
             <LifeBar current={c.status.Current_Life} max={c.status.Maximum_Life} />
@@ -553,7 +570,7 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
                       : 'border-slate-700 bg-slate-950/80 text-slate-200'
                   }`}
                 >
-                  <img src={resolveAssetUrl(el.icon)} alt={el.name} className="h-4 w-4 rounded object-cover" />
+                  <AssetImg src={el.icon} alt={el.name} className="h-4 w-4 rounded object-cover" />
                   <span className={`font-bold ${isItem ? 'text-purple-300' : 'text-amber-300'}`}>
                     {el.charges}
                   </span>
@@ -594,24 +611,17 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
                       : c.heroKit!.rSkillId;
                   const sk = db.skills.find((s) => s.id === skId);
                   const slotMeta = SKILL_SLOT_META[actKey];
-                  const blockedRepeat = Boolean(
-                    sk?.forbidConsecutiveUse && c.lastSkillId && c.lastSkillId === sk.id
-                  );
-                  const selected = !blockedRepeat && (ord?.act ?? 'Q') === actKey;
+                  const selected = (ord?.act ?? 'Q') === actKey;
                   return (
                     <button
                       key={actKey}
                       type="button"
-                      disabled={blockedRepeat}
                       title={
-                        blockedRepeat
-                          ? `${sk?.name ?? slotMeta.label} cannot be used twice in a row.`
-                          : sk
+                        sk
                           ? `${slotMeta.label} — ${sk.name}: ${describeSkillOrTrait(sk, db)}`
                           : slotMeta.label
                       }
                       onClick={() => {
-                        if (blockedRepeat) return;
                         playSfx('minor');
                         const nextDec = sk
                           ? resolveRuntimeDecisionChoices(battleState, c, aimChar ?? c, sk, db)
@@ -632,21 +642,19 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
                         }));
                       }}
                       className={`relative flex flex-col items-center rounded-xl border p-1.5 transition ${
-                        blockedRepeat
-                          ? 'cursor-not-allowed border-rose-900/50 bg-slate-950/40 text-slate-600 opacity-50'
-                          : selected
+                        selected
                           ? 'border-amber-400 bg-amber-500/20 text-amber-200'
                           : 'border-slate-700 bg-slate-950/70 text-slate-400 hover:border-slate-500'
                       }`}
                     >
-                      <img
-                        src={resolveAssetUrl(sk?.icon)}
+                      <AssetImg
+                        src={sk?.icon}
                         alt={actKey}
                         className="h-7 w-7 rounded object-cover"
                       />
                       <span className="mt-0.5 text-[10px] font-black">{actKey}</span>
                       <span className="text-[8px] font-medium leading-tight opacity-75">
-                        {blockedRepeat ? 'No Repeat' : slotMeta.name}
+                        {slotMeta.name}
                       </span>
                     </button>
                   );
@@ -695,8 +703,8 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
                             }`}
                           >
                             {opt.icon && (
-                              <img
-                                src={resolveAssetUrl(opt.icon)}
+                              <AssetImg
+                                src={opt.icon}
                                 alt={opt.label}
                                 className="h-4 w-4 rounded object-cover"
                               />
@@ -802,8 +810,8 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
                               }`}
                             >
                               {opt.icon && (
-                                <img
-                                  src={resolveAssetUrl(opt.icon)}
+                                <AssetImg
+                                  src={opt.icon}
                                   alt={opt.label}
                                   className="h-4 w-4 rounded object-cover"
                                 />
@@ -1032,7 +1040,7 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
               onClick={() => setInspectRef({ ref: { collection: 'fields', id: fld.defId } })}
               className="flex items-center gap-1.5 rounded-lg border border-orange-500/40 bg-slate-900 px-2.5 py-1 text-xs text-orange-100 hover:border-orange-400"
             >
-              <img src={resolveAssetUrl(fld.icon)} alt={fld.name} className="h-4 w-4 rounded object-cover" />
+              <AssetImg src={fld.icon} alt={fld.name} className="h-4 w-4 rounded object-cover" />
               <span>{fld.name}</span>
               <span className="font-bold text-amber-300">×{fld.charges}</span>
               {!fld.permanent && <span className="text-slate-400">({fld.duration}t)</span>}
@@ -1050,8 +1058,8 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
               : 'border-amber-500/40 bg-slate-900/95'
           }`}
         >
-          <img
-            src={resolveAssetUrl(activeStep.icon || 'assets/images/Tittle.png')}
+          <AssetImg
+            src={activeStep.icon || 'assets/images/Tittle.png'}
             alt="Event"
             className="h-11 w-11 shrink-0 rounded-xl border border-slate-700 object-cover"
           />
@@ -1243,6 +1251,29 @@ export function BattleScreen({ config, onExit, onAdventureResult }: BattleScreen
           onClose={() => setShowStats(false)}
         />
       )}
+
+      {inspectCombatantId && displayedSnapshot.characters[inspectCombatantId] && (() => {
+        const liveChar = displayedSnapshot.characters[inspectCombatantId];
+        const liveHeroDef =
+          liveChar.kind === 'Hero' ? db.heroes.find((h) => h.id === liveChar.defId) : undefined;
+        return (
+          <CharacterBattleInfoModal
+            character={liveChar}
+            snapshot={displayedSnapshot}
+            db={db}
+            myTeam={myCanonicalTeam}
+            onOpenStaticKit={() => {
+              setInspectCombatantId(null);
+              if (liveHeroDef) {
+                setInspectRef({ hero: liveHeroDef });
+              } else {
+                setInspectRef({ ref: { collection: 'minions', id: liveChar.defId } });
+              }
+            }}
+            onClose={() => setInspectCombatantId(null)}
+          />
+        );
+      })()}
 
       {inspectRef && (
         <DetailsModal

@@ -1,7 +1,7 @@
 import { useId, useState } from 'react';
 import { BarChart3, ChevronDown, ChevronRight, Shield, Sparkles, Swords, X } from 'lucide-react';
-import type { CharacterBattleStats, TeamSide } from '../../types/game';
-import { resolveAssetUrl } from '../../utils/assets';
+import type { CharacterBattleStats, StatEffectInstance, TeamSide } from '../../types/game';
+import { AssetImg } from '../common/AssetImg';
 import { ModalDialog } from '../common/ModalDialog';
 
 interface BattleStatsModalProps {
@@ -44,6 +44,24 @@ function mergeBreakdowns(...maps: Array<Record<string, number> | undefined>): Re
   return out;
 }
 
+function mergeInstances(
+  ...maps: Array<Record<string, StatEffectInstance[]> | undefined>
+): Record<string, StatEffectInstance[]> {
+  const out: Record<string, StatEffectInstance[]> = {};
+  for (const m of maps) {
+    if (!m) continue;
+    for (const [k, arr] of Object.entries(m)) {
+      if (!arr || arr.length === 0) continue;
+      if (!out[k]) out[k] = [];
+      out[k].push(...arr);
+    }
+  }
+  for (const arr of Object.values(out)) {
+    arr.sort((a, b) => a.turn - b.turn);
+  }
+  return out;
+}
+
 function formatTopLine(map?: Record<string, number>): string | null {
   const items = getBreakdownItems(map);
   if (items.length === 0) return null;
@@ -51,28 +69,203 @@ function formatTopLine(map?: Record<string, number>): string | null {
   return `Top: ${top.label} (${top.pct}%)`;
 }
 
+function InstanceRow({
+  inst,
+  unit,
+  perspective = 'neutral',
+}: {
+  inst: StatEffectInstance;
+  unit: string;
+  perspective: 'outgoing' | 'incoming' | 'neutral';
+}) {
+  const m = inst.modifiers;
+  const counterparty =
+    perspective === 'outgoing'
+      ? `→ ${inst.targetName}`
+      : perspective === 'incoming'
+      ? `← ${inst.casterName}`
+      : inst.casterName === inst.targetName
+      ? inst.targetName
+      : `${inst.casterName} → ${inst.targetName}`;
+  const hasDelta = inst.projected !== undefined && inst.projected !== inst.effective;
+
+  const chips: Array<{ text: string; cls: string }> = [];
+  if (m?.critTier && m.critTier > 0) {
+    chips.push({
+      text:
+        m.critTier > 1
+          ? `OVER-CRIT ×${m.critTier}${m.critMult ? ` (×${m.critMult})` : ''}`
+          : `CRIT${m.critMult ? ` (×${m.critMult})` : '!'}`,
+      cls: 'bg-amber-500/20 text-amber-200 border-amber-500/40',
+    });
+  }
+  if (m?.power) {
+    chips.push({
+      text: `Pow ${m.power > 0 ? `+${m.power}` : m.power}`,
+      cls: 'bg-rose-500/15 text-rose-200 border-rose-500/30',
+    });
+  }
+  if (m?.potential) {
+    chips.push({
+      text: `Pot ${m.potential > 0 ? `+${m.potential}` : m.potential}`,
+      cls: 'bg-orange-500/15 text-orange-200 border-orange-500/30',
+    });
+  }
+  if (m?.resistance) {
+    chips.push({
+      text: `Res ${m.resistance > 0 ? `+${m.resistance}` : m.resistance}`,
+      cls: 'bg-sky-500/15 text-sky-200 border-sky-500/30',
+    });
+  }
+  if (m?.vulnerability) {
+    chips.push({
+      text: `Vuln ${m.vulnerability > 0 ? `+${m.vulnerability}` : m.vulnerability}`,
+      cls: 'bg-violet-500/15 text-violet-200 border-violet-500/30',
+    });
+  }
+  if (m?.netMult !== undefined && m.netMult !== 1) {
+    chips.push({
+      text: `×${m.netMult}`,
+      cls: 'bg-slate-800 text-slate-200 border-slate-700',
+    });
+  }
+  if (m?.defenseMitigated && m.defenseMitigated > 0) {
+    chips.push({
+      text: `Def -${m.defenseMitigated}`,
+      cls: 'bg-cyan-500/15 text-cyan-200 border-cyan-500/30',
+    });
+  }
+  if (m?.barrierAbsorbed && m.barrierAbsorbed > 0) {
+    chips.push({
+      text: `Barrier ${m.barrierAbsorbed}`,
+      cls: 'bg-amber-500/15 text-amber-200 border-amber-500/30',
+    });
+  }
+  if (m?.effectMitigated && m.effectMitigated > 0) {
+    chips.push({
+      text: `Eff -${m.effectMitigated}`,
+      cls: 'bg-teal-500/15 text-teal-200 border-teal-500/30',
+    });
+  }
+  if (m?.note) {
+    chips.push({
+      text: m.note,
+      cls: 'bg-slate-800/90 text-slate-300 border-slate-700',
+    });
+  }
+
+  return (
+    <div className="space-y-0.5 rounded border border-slate-800/80 bg-slate-900/80 px-2 py-1 text-[9.5px]">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="shrink-0 rounded bg-slate-800 px-1 py-0.2 font-mono text-[9px] font-bold text-slate-400">
+            T{inst.turn}
+          </span>
+          <span className="truncate text-slate-200">{counterparty}</span>
+          {inst.force && (
+            <span className="shrink-0 rounded border border-slate-700 bg-slate-950 px-1 text-[8.5px] font-semibold text-slate-300">
+              {inst.force}
+            </span>
+          )}
+        </div>
+        <div className="shrink-0 font-mono text-slate-100">
+          {hasDelta ? (
+            <>
+              <span className="text-slate-400">{inst.projected!.toLocaleString()}</span>
+              <span className="mx-1 text-slate-500">→</span>
+              <span className="font-bold">
+                {inst.effective.toLocaleString()}
+                {unit}
+              </span>
+            </>
+          ) : (
+            <span className="font-bold">
+              {inst.effective.toLocaleString()}
+              {unit}
+            </span>
+          )}
+        </div>
+      </div>
+      {chips.length > 0 && (
+        <div className="flex flex-wrap gap-1 pt-0.5">
+          {chips.map((c, idx) => (
+            <span key={idx} className={`rounded border px-1 text-[8.5px] font-semibold ${c.cls}`}>
+              {c.text}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function BreakdownList({
   items,
   unit = '',
+  instancesMap,
+  perspective = 'neutral',
 }: {
   items: BreakdownItem[];
   unit?: string;
+  instancesMap?: Record<string, StatEffectInstance[]>;
+  perspective?: 'outgoing' | 'incoming' | 'neutral';
 }) {
+  const [expandedLabels, setExpandedLabels] = useState<Record<string, boolean>>({});
   if (items.length === 0) return null;
+
+  const toggleLabel = (label: string) => {
+    setExpandedLabels((prev) => ({ ...prev, [label]: !prev[label] }));
+  };
+
   return (
     <div className="space-y-1">
-      {items.map((item) => (
-        <div
-          key={item.label}
-          className="flex items-center justify-between gap-2 text-[10px] text-slate-300"
-        >
-          <span className="truncate">{item.label}</span>
-          <span className="shrink-0 font-mono text-slate-200">
-            {item.value.toLocaleString()}
-            {unit} <span className="text-slate-400">({item.pct}%)</span>
-          </span>
-        </div>
-      ))}
+      {items.map((item) => {
+        const instList = instancesMap?.[item.label] ?? [];
+        const hasInstances = instList.length > 0;
+        const isExpanded = Boolean(expandedLabels[item.label]);
+        return (
+          <div key={item.label} className="space-y-1">
+            {hasInstances ? (
+              <button
+                type="button"
+                onClick={() => toggleLabel(item.label)}
+                className="flex w-full items-center justify-between gap-2 rounded px-1 py-0.5 text-left text-[10px] text-slate-300 transition hover:bg-slate-800/70 hover:text-amber-200"
+              >
+                <span className="flex min-w-0 items-center gap-1">
+                  {isExpanded ? (
+                    <ChevronDown className="h-3 w-3 shrink-0 text-amber-300" />
+                  ) : (
+                    <ChevronRight className="h-3 w-3 shrink-0 text-slate-500" />
+                  )}
+                  <span className="truncate">{item.label}</span>
+                  <span className="shrink-0 rounded bg-slate-800 px-1 text-[8.5px] font-semibold text-slate-400">
+                    {instList.length}×
+                  </span>
+                </span>
+                <span className="shrink-0 font-mono text-slate-200">
+                  {item.value.toLocaleString()}
+                  {unit} <span className="text-slate-400">({item.pct}%)</span>
+                </span>
+              </button>
+            ) : (
+              <div className="flex items-center justify-between gap-2 px-1 text-[10px] text-slate-300">
+                <span className="truncate">{item.label}</span>
+                <span className="shrink-0 font-mono text-slate-200">
+                  {item.value.toLocaleString()}
+                  {unit} <span className="text-slate-400">({item.pct}%)</span>
+                </span>
+              </div>
+            )}
+            {hasInstances && isExpanded && (
+              <div className="ml-3 space-y-1 border-l border-slate-700/80 pl-2">
+                {instList.map((inst, idx) => (
+                  <InstanceRow key={idx} inst={inst} unit={unit} perspective={perspective} />
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -84,6 +277,8 @@ function StatBar({
   color,
   sub,
   breakdown,
+  instances,
+  perspective = 'neutral',
   unit = '',
 }: {
   label: string;
@@ -92,6 +287,8 @@ function StatBar({
   color: string;
   sub?: string;
   breakdown?: Record<string, number>;
+  instances?: Record<string, StatEffectInstance[]>;
+  perspective?: 'outgoing' | 'incoming' | 'neutral';
   unit?: string;
 }) {
   const [open, setOpen] = useState(false);
@@ -127,7 +324,7 @@ function StatBar({
           </button>
           {open && (
             <div className="mt-1.5 rounded border border-slate-800 bg-slate-950/80 p-2">
-              <BreakdownList items={items} unit={unit} />
+              <BreakdownList items={items} unit={unit} instancesMap={instances} perspective={perspective} />
             </div>
           )}
         </div>
@@ -139,6 +336,8 @@ function StatBar({
 interface MetricBreakdownGroup {
   label: string;
   map?: Record<string, number>;
+  instances?: Record<string, StatEffectInstance[]>;
+  perspective?: 'outgoing' | 'incoming' | 'neutral';
   unit?: string;
 }
 
@@ -201,7 +400,12 @@ function ExpandableMetricCard({
                       {g.label}
                     </div>
                   )}
-                  <BreakdownList items={g.items} unit={g.unit} />
+                  <BreakdownList
+                    items={g.items}
+                    unit={g.unit}
+                    instancesMap={g.instances}
+                    perspective={g.perspective ?? 'neutral'}
+                  />
                 </div>
               ))}
             </div>
@@ -290,9 +494,14 @@ export function BattleStatsModal({ stats, myTeam, turn, onClose }: BattleStatsMo
               rows.map((r) => {
                 const isAlly = r.team === myTeam;
                 const bd = r.breakdowns ?? {};
+                const instMap = r.instances ?? {};
                 const lifePlusBarrierBd = mergeBreakdowns(
                   bd.damageDealt,
                   bd.lifeDamageDealt ? {} : bd.barrierDamageDealt
+                );
+                const lifePlusBarrierInst = mergeInstances(
+                  instMap.damageDealt,
+                  instMap.lifeDamageDealt ? {} : instMap.barrierDamageDealt
                 );
                 const failedByDen = r.actionsFailedByDenial ?? r.actionsDenied ?? 0;
                 const failedByProt = r.actionsFailedByProtection ?? 0;
@@ -310,8 +519,8 @@ export function BattleStatsModal({ stats, myTeam, turn, onClose }: BattleStatsMo
                   >
                     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2.5">
-                        <img
-                          src={resolveAssetUrl(r.icon)}
+                        <AssetImg
+                          src={r.icon}
                           alt={r.name}
                           className="h-9 w-9 rounded-lg border border-slate-700 object-cover"
                         />
@@ -356,6 +565,8 @@ export function BattleStatsModal({ stats, myTeam, turn, onClose }: BattleStatsMo
                           max={maxDmgDealt}
                           color="bg-rose-500"
                           breakdown={lifePlusBarrierBd}
+                          instances={lifePlusBarrierInst}
+                          perspective="outgoing"
                         />
                         <StatBar
                           label="Effective Healing"
@@ -364,6 +575,8 @@ export function BattleStatsModal({ stats, myTeam, turn, onClose }: BattleStatsMo
                           color="bg-emerald-500"
                           sub={r.overhealing > 0 ? `(+${r.overhealing} over)` : undefined}
                           breakdown={bd.healingEffective}
+                          instances={instMap.healingEffective}
+                          perspective="outgoing"
                         />
                         <StatBar
                           label="Damage Mitigated"
@@ -371,6 +584,8 @@ export function BattleStatsModal({ stats, myTeam, turn, onClose }: BattleStatsMo
                           max={maxMit}
                           color="bg-cyan-400"
                           breakdown={bd.damageMitigatedTotal}
+                          instances={instMap.damageMitigatedTotal}
+                          perspective="incoming"
                         />
                       </div>
                     )}
@@ -384,6 +599,8 @@ export function BattleStatsModal({ stats, myTeam, turn, onClose }: BattleStatsMo
                             max={maxDmgProj}
                             color="bg-orange-400"
                             breakdown={bd.damageProjected}
+                            instances={instMap.damageProjected}
+                            perspective="outgoing"
                           />
                           <StatBar
                             label="Effective Life Damage"
@@ -392,6 +609,8 @@ export function BattleStatsModal({ stats, myTeam, turn, onClose }: BattleStatsMo
                             color="bg-rose-500"
                             sub={r.overkillDamage > 0 ? `(${r.overkillDamage} overkill)` : undefined}
                             breakdown={bd.lifeDamageDealt ?? bd.damageDealt}
+                            instances={instMap.lifeDamageDealt ?? instMap.damageDealt}
+                            perspective="outgoing"
                           />
                           <StatBar
                             label="Barrier Damage Dealt"
@@ -399,6 +618,8 @@ export function BattleStatsModal({ stats, myTeam, turn, onClose }: BattleStatsMo
                             max={maxDmgDealt}
                             color="bg-amber-400"
                             breakdown={bd.barrierDamageDealt}
+                            instances={instMap.barrierDamageDealt}
+                            perspective="outgoing"
                           />
                           <StatBar
                             label="Life Drained"
@@ -406,6 +627,8 @@ export function BattleStatsModal({ stats, myTeam, turn, onClose }: BattleStatsMo
                             max={Math.max(1, r.lifeDrained)}
                             color="bg-fuchsia-500"
                             breakdown={bd.lifeDrained}
+                            instances={instMap.lifeDrained}
+                            perspective="outgoing"
                           />
                         </div>
                         <div className="grid gap-2 sm:grid-cols-3">
@@ -414,21 +637,21 @@ export function BattleStatsModal({ stats, myTeam, turn, onClose }: BattleStatsMo
                             valueText={String(r.critsLanded)}
                             valueClassName="text-amber-300"
                             primaryBreakdown={bd.critsLanded}
-                            groups={[{ label: 'Crits', map: bd.critsLanded }]}
+                            groups={[{ label: 'Crits', map: bd.critsLanded, instances: instMap.critsLanded, perspective: 'outgoing' }]}
                           />
                           <ExpandableMetricCard
                             title="Over-Crits Landed"
                             valueText={String(r.overCritsLanded)}
                             valueClassName="text-orange-300"
                             primaryBreakdown={bd.overCritsLanded}
-                            groups={[{ label: 'Over-Crits', map: bd.overCritsLanded }]}
+                            groups={[{ label: 'Over-Crits', map: bd.overCritsLanded, instances: instMap.overCritsLanded, perspective: 'outgoing' }]}
                           />
                           <ExpandableMetricCard
                             title="Overkill Damage"
                             valueText={String(r.overkillDamage)}
                             valueClassName="text-rose-300"
                             primaryBreakdown={bd.overkillDamage}
-                            groups={[{ label: 'Overkill', map: bd.overkillDamage }]}
+                            groups={[{ label: 'Overkill', map: bd.overkillDamage, instances: instMap.overkillDamage, perspective: 'outgoing' }]}
                           />
                         </div>
                       </div>
@@ -444,6 +667,8 @@ export function BattleStatsModal({ stats, myTeam, turn, onClose }: BattleStatsMo
                             color="bg-rose-500"
                             sub={r.timesCrit > 0 ? `(${r.timesCrit} crits taken)` : undefined}
                             breakdown={bd.damageTaken}
+                            instances={instMap.damageTaken}
+                            perspective="incoming"
                           />
                           <StatBar
                             label="Total Mitigated"
@@ -451,6 +676,8 @@ export function BattleStatsModal({ stats, myTeam, turn, onClose }: BattleStatsMo
                             max={maxMit}
                             color="bg-cyan-400"
                             breakdown={bd.damageMitigatedTotal}
+                            instances={instMap.damageMitigatedTotal}
+                            perspective="incoming"
                           />
                         </div>
                         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
@@ -459,7 +686,7 @@ export function BattleStatsModal({ stats, myTeam, turn, onClose }: BattleStatsMo
                             valueText={r.damageMitigatedByDefense.toLocaleString()}
                             valueClassName="text-sky-300"
                             primaryBreakdown={bd.damageMitigatedByDefense}
-                            groups={[{ label: 'Defense', map: bd.damageMitigatedByDefense }]}
+                            groups={[{ label: 'Defense', map: bd.damageMitigatedByDefense, instances: instMap.damageMitigatedByDefense, perspective: 'incoming' }]}
                           />
                           <ExpandableMetricCard
                             title="By Barrier"
@@ -467,7 +694,7 @@ export function BattleStatsModal({ stats, myTeam, turn, onClose }: BattleStatsMo
                             badge={r.barrierBroken > 0 ? `${r.barrierBroken} broken` : undefined}
                             valueClassName="text-amber-300"
                             primaryBreakdown={bd.damageMitigatedByBarrier}
-                            groups={[{ label: 'Barrier', map: bd.damageMitigatedByBarrier }]}
+                            groups={[{ label: 'Barrier', map: bd.damageMitigatedByBarrier, instances: instMap.damageMitigatedByBarrier, perspective: 'incoming' }]}
                           />
                           <ExpandableMetricCard
                             title="By Protection"
@@ -475,14 +702,14 @@ export function BattleStatsModal({ stats, myTeam, turn, onClose }: BattleStatsMo
                             badge={avoidedByProt > 0 ? `${avoidedByProt} avoided` : undefined}
                             valueClassName="text-indigo-300"
                             primaryBreakdown={bd.damageMitigatedByProtection}
-                            groups={[{ label: 'Protection', map: bd.damageMitigatedByProtection }]}
+                            groups={[{ label: 'Protection', map: bd.damageMitigatedByProtection, instances: instMap.damageMitigatedByProtection, perspective: 'incoming' }]}
                           />
                           <ExpandableMetricCard
                             title="By Effects"
                             valueText={r.damageMitigatedByEffects.toLocaleString()}
                             valueClassName="text-teal-300"
                             primaryBreakdown={bd.damageMitigatedByEffects}
-                            groups={[{ label: 'Effects', map: bd.damageMitigatedByEffects }]}
+                            groups={[{ label: 'Effects', map: bd.damageMitigatedByEffects, instances: instMap.damageMitigatedByEffects, perspective: 'incoming' }]}
                           />
                         </div>
                         <div className="grid gap-2 sm:grid-cols-3">
@@ -491,21 +718,21 @@ export function BattleStatsModal({ stats, myTeam, turn, onClose }: BattleStatsMo
                             valueText={r.healingReceived.toLocaleString()}
                             valueClassName="text-emerald-300"
                             primaryBreakdown={bd.healingReceived}
-                            groups={[{ label: 'Sources', map: bd.healingReceived }]}
+                            groups={[{ label: 'Sources', map: bd.healingReceived, instances: instMap.healingReceived, perspective: 'incoming' }]}
                           />
                           <ExpandableMetricCard
                             title="Barrier Built"
                             valueText={r.barrierBuilt.toLocaleString()}
                             valueClassName="text-amber-300"
                             primaryBreakdown={bd.barrierBuilt}
-                            groups={[{ label: 'Barriers', map: bd.barrierBuilt }]}
+                            groups={[{ label: 'Barriers', map: bd.barrierBuilt, instances: instMap.barrierBuilt, perspective: 'outgoing' }]}
                           />
                           <ExpandableMetricCard
                             title="Life Drained From"
                             valueText={r.lifeDrainedFrom.toLocaleString()}
                             valueClassName="text-fuchsia-300"
                             primaryBreakdown={bd.lifeDrainedFrom}
-                            groups={[{ label: 'Sources', map: bd.lifeDrainedFrom }]}
+                            groups={[{ label: 'Sources', map: bd.lifeDrainedFrom, instances: instMap.lifeDrainedFrom, perspective: 'incoming' }]}
                           />
                         </div>
                       </div>
@@ -520,8 +747,8 @@ export function BattleStatsModal({ stats, myTeam, turn, onClose }: BattleStatsMo
                           valueClassName="text-rose-300"
                           primaryBreakdown={bd.denialTurnsApplied ?? bd.denialsApplied}
                           groups={[
-                            { label: 'Applied', map: bd.denialsApplied },
-                            { label: 'Taken', map: bd.denialsTaken },
+                            { label: 'Applied', map: bd.denialsApplied, instances: instMap.denialsApplied, perspective: 'outgoing' },
+                            { label: 'Taken', map: bd.denialsTaken, instances: instMap.denialsTaken, perspective: 'incoming' },
                             { label: 'Turns Applied', map: bd.denialTurnsApplied, unit: 't' },
                             { label: 'Turns Taken', map: bd.denialTurnsTaken, unit: 't' },
                           ]}
@@ -533,9 +760,9 @@ export function BattleStatsModal({ stats, myTeam, turn, onClose }: BattleStatsMo
                           valueClassName="text-amber-300"
                           primaryBreakdown={bd.successfulDenials ?? bd.actionsFailedByDenial}
                           groups={[
-                            { label: 'Successful Denials', map: bd.successfulDenials },
-                            { label: 'Failed by Denial', map: bd.actionsFailedByDenial },
-                            { label: 'Failed by Protection', map: bd.actionsFailedByProtection },
+                            { label: 'Successful Denials', map: bd.successfulDenials, instances: instMap.successfulDenials, perspective: 'neutral' },
+                            { label: 'Failed by Denial', map: bd.actionsFailedByDenial, instances: instMap.actionsFailedByDenial, perspective: 'outgoing' },
+                            { label: 'Failed by Protection', map: bd.actionsFailedByProtection, instances: instMap.actionsFailedByProtection, perspective: 'outgoing' },
                           ]}
                         />
                         <ExpandableMetricCard
@@ -545,8 +772,8 @@ export function BattleStatsModal({ stats, myTeam, turn, onClose }: BattleStatsMo
                           valueClassName="text-sky-300"
                           primaryBreakdown={bd.protectionTurnsApplied ?? bd.protectionsGranted}
                           groups={[
-                            { label: 'Granted', map: bd.protectionsGranted },
-                            { label: 'Taken', map: bd.protectionsTaken },
+                            { label: 'Granted', map: bd.protectionsGranted, instances: instMap.protectionsGranted, perspective: 'outgoing' },
+                            { label: 'Taken', map: bd.protectionsTaken, instances: instMap.protectionsTaken, perspective: 'incoming' },
                             { label: 'Turns Granted', map: bd.protectionTurnsApplied, unit: 't' },
                             { label: 'Turns Taken', map: bd.protectionTurnsTaken, unit: 't' },
                           ]}
@@ -558,9 +785,9 @@ export function BattleStatsModal({ stats, myTeam, turn, onClose }: BattleStatsMo
                           valueClassName="text-indigo-300"
                           primaryBreakdown={bd.successfulProtections ?? bd.actionsAvoidedByProtection}
                           groups={[
-                            { label: 'Successful Protections', map: bd.successfulProtections },
-                            { label: 'Avoided by Protection', map: bd.actionsAvoidedByProtection },
-                            { label: 'Avoided by Denial', map: bd.actionsAvoidedByDenial },
+                            { label: 'Successful Protections', map: bd.successfulProtections, instances: instMap.successfulProtections, perspective: 'neutral' },
+                            { label: 'Avoided by Protection', map: bd.actionsAvoidedByProtection, instances: instMap.actionsAvoidedByProtection, perspective: 'incoming' },
+                            { label: 'Avoided by Denial', map: bd.actionsAvoidedByDenial, instances: instMap.actionsAvoidedByDenial, perspective: 'incoming' },
                           ]}
                         />
                         <ExpandableMetricCard
@@ -571,11 +798,11 @@ export function BattleStatsModal({ stats, myTeam, turn, onClose }: BattleStatsMo
                           valueClassName="text-emerald-300"
                           primaryBreakdown={bd.buffTurnsApplied ?? bd.buffsApplied}
                           groups={[
-                            { label: 'Applied', map: bd.buffsApplied },
-                            { label: 'Taken', map: bd.buffsTaken },
+                            { label: 'Applied', map: bd.buffsApplied, instances: instMap.buffsApplied, perspective: 'outgoing' },
+                            { label: 'Taken', map: bd.buffsTaken, instances: instMap.buffsTaken, perspective: 'incoming' },
                             { label: 'Turns Applied', map: bd.buffTurnsApplied, unit: 't' },
                             { label: 'Turns Taken', map: bd.buffTurnsTaken, unit: 't' },
-                            { label: 'Dispelled', map: bd.buffsDispelled },
+                            { label: 'Dispelled', map: bd.buffsDispelled, instances: instMap.buffsDispelled, perspective: 'outgoing' },
                           ]}
                         />
                         <ExpandableMetricCard
@@ -585,8 +812,8 @@ export function BattleStatsModal({ stats, myTeam, turn, onClose }: BattleStatsMo
                           valueClassName="text-orange-300"
                           primaryBreakdown={bd.fieldTurnsUp ?? bd.fieldsEstablished}
                           groups={[
-                            { label: 'Created', map: bd.fieldsEstablished },
-                            { label: 'Destroyed', map: bd.fieldsDestroyed },
+                            { label: 'Created', map: bd.fieldsEstablished, instances: instMap.fieldsEstablished, perspective: 'outgoing' },
+                            { label: 'Destroyed', map: bd.fieldsDestroyed, instances: instMap.fieldsDestroyed, perspective: 'outgoing' },
                             { label: 'Turns Up', map: bd.fieldTurnsUp, unit: 't' },
                           ]}
                         />
@@ -597,8 +824,8 @@ export function BattleStatsModal({ stats, myTeam, turn, onClose }: BattleStatsMo
                           valueClassName="text-teal-300"
                           primaryBreakdown={bd.minionTurnsUp ?? bd.minionsSpawned}
                           groups={[
-                            { label: 'Spawned', map: bd.minionsSpawned },
-                            { label: 'Destroyed', map: bd.minionsDestroyed },
+                            { label: 'Spawned', map: bd.minionsSpawned, instances: instMap.minionsSpawned, perspective: 'outgoing' },
+                            { label: 'Destroyed', map: bd.minionsDestroyed, instances: instMap.minionsDestroyed, perspective: 'outgoing' },
                             { label: 'Turns Up', map: bd.minionTurnsUp, unit: 't' },
                           ]}
                         />
@@ -609,8 +836,8 @@ export function BattleStatsModal({ stats, myTeam, turn, onClose }: BattleStatsMo
                           valueClassName="text-cyan-300"
                           primaryBreakdown={bd.statusModsPos ?? bd.statusModsNeg}
                           groups={[
-                            { label: 'Positive (+Total)', map: bd.statusModsPos },
-                            { label: 'Negative (-Total)', map: bd.statusModsNeg },
+                            { label: 'Positive (+Total)', map: bd.statusModsPos, instances: instMap.statusModsPos, perspective: 'outgoing' },
+                            { label: 'Negative (-Total)', map: bd.statusModsNeg, instances: instMap.statusModsNeg, perspective: 'outgoing' },
                           ]}
                         />
                         <ExpandableMetricCard
@@ -620,8 +847,8 @@ export function BattleStatsModal({ stats, myTeam, turn, onClose }: BattleStatsMo
                           valueClassName="text-violet-300"
                           primaryBreakdown={bd.forceModsPos ?? bd.forceModsNeg}
                           groups={[
-                            { label: 'Positive (+Total)', map: bd.forceModsPos },
-                            { label: 'Negative (-Total)', map: bd.forceModsNeg },
+                            { label: 'Positive (+Total)', map: bd.forceModsPos, instances: instMap.forceModsPos, perspective: 'outgoing' },
+                            { label: 'Negative (-Total)', map: bd.forceModsNeg, instances: instMap.forceModsNeg, perspective: 'outgoing' },
                           ]}
                         />
                       </div>

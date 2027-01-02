@@ -63,7 +63,7 @@ import type {
   GameDatabase,
   HeroDef,
 } from '../../types/game';
-import { resolveAssetUrl } from '../../utils/assets';
+import { AssetImg } from '../common/AssetImg';
 import { playSfx } from '../../utils/sound';
 import { DetailsModal } from '../common/DetailsModal';
 import { SearchableSelect } from '../common/SearchableSelect';
@@ -247,7 +247,7 @@ export function AdventureScreen({
             <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-[11px] leading-relaxed text-slate-400">
               <div className="font-bold text-slate-200">Run Loop:</div>
               <ul className="mt-1 list-disc space-y-1 pl-4">
-                <li>3-stage roll: Deck ({rollRules.deckWeights.talent}/{rollRules.deckWeights.item}/{rollRules.deckWeights.hero}) → Rarity (2:1 ladder + Luck) → Card.</li>
+                <li>Session roll: 1 Deck ({rollRules.deckWeights.talent}/{rollRules.deckWeights.item}/{rollRules.deckWeights.hero}) → 1 Rarity (2:1 ladder + Luck) → {rollRules.cardsPerDraft} matching cards.</li>
                 <li>Owned talents gain multi-rarity eligibility &amp; ×{rollRules.ownedTalentWeightMultiplier} weight (no guarantees).</li>
                 <li>Starts with 2 Reward Rerolls (+1 after every Boss wave).</li>
               </ul>
@@ -448,8 +448,8 @@ export function AdventureScreen({
                     className="flex flex-col gap-2.5 rounded-xl border border-emerald-500/35 bg-slate-950/80 p-3"
                   >
                     <div className="flex items-center gap-2.5">
-                      <img
-                        src={resolveAssetUrl(hero?.icon)}
+                      <AssetImg
+                        src={hero?.icon}
                         alt={hero?.name}
                         className="h-12 w-12 rounded-xl border border-slate-700 object-cover"
                       />
@@ -596,8 +596,29 @@ export function AdventureScreen({
                   </span>
                 )}
               </div>
-              <h2 className="mt-0.5 text-xl font-black text-white">
-                Choose 1 Expedition Reward
+              <h2 className="mt-0.5 flex flex-wrap items-center gap-2 text-xl font-black text-white">
+                <span>Choose 1 Expedition Reward</span>
+                {run.pendingRewards.length > 0 && (() => {
+                  const first = run.pendingRewards[0];
+                  const rarLabel = TALENT_RARITY_META[first.rarity]?.label ?? first.rarity;
+                  const sameKind = run.pendingRewards.every((r) => r.kind === first.kind);
+                  const sameRar = run.pendingRewards.every((r) => r.rarity === first.rarity);
+                  const kindLabel =
+                    first.kind === 'talent'
+                      ? 'Talent Draft'
+                      : first.kind === 'item'
+                      ? 'Gear Draft'
+                      : first.kind === 'recruit'
+                      ? 'Hero Recruit Draft'
+                      : 'Camp Blessing';
+                  if (!sameKind && !sameRar) return null;
+                  return (
+                    <span className="rounded-full border border-slate-700 bg-slate-950/90 px-2.5 py-0.5 text-[11px] font-bold text-slate-200">
+                      {sameRar ? `${rarLabel} · ` : ''}
+                      {sameKind ? kindLabel : 'Mixed Draft'}
+                    </span>
+                  );
+                })()}
               </h2>
             </div>
             <div className="flex items-center gap-2">
@@ -652,8 +673,8 @@ export function AdventureScreen({
                       </div>
 
                       <div className="flex items-center gap-3">
-                        <img
-                          src={resolveAssetUrl(tal?.icon)}
+                        <AssetImg
+                          src={tal?.icon}
                           alt={tal?.name}
                           className="h-12 w-12 shrink-0 rounded-xl border border-slate-700 object-cover"
                         />
@@ -717,8 +738,8 @@ export function AdventureScreen({
                       </div>
 
                       <div className="flex items-center gap-3">
-                        <img
-                          src={resolveAssetUrl(it?.icon)}
+                        <AssetImg
+                          src={it?.icon}
                           alt={it?.name}
                           className="h-12 w-12 shrink-0 rounded-xl border border-slate-700 object-cover"
                         />
@@ -822,8 +843,8 @@ export function AdventureScreen({
                         </div>
 
                         <div className="flex items-center gap-3">
-                          <img
-                            src={resolveAssetUrl(nextRes.icon)}
+                          <AssetImg
+                            src={nextRes.icon}
                             alt={nextRes.name}
                             className="h-12 w-12 shrink-0 rounded-xl border border-amber-500/50 object-cover"
                           />
@@ -916,8 +937,8 @@ export function AdventureScreen({
                       </div>
 
                       <div className="flex items-center gap-3">
-                        <img
-                          src={resolveAssetUrl(baseHero?.icon)}
+                        <AssetImg
+                          src={baseHero?.icon}
                           alt={baseHero?.name}
                           className="h-12 w-12 shrink-0 rounded-xl border border-slate-700 object-cover"
                         />
@@ -1056,8 +1077,8 @@ export function AdventureScreen({
                         key={`${eId}_${i}`}
                         className="flex items-center gap-2 rounded-xl border border-slate-700/80 bg-slate-950/75 px-2.5 py-1.5"
                       >
-                        <img
-                          src={resolveAssetUrl(eh?.icon)}
+                        <AssetImg
+                          src={eh?.icon}
                           alt={eh?.name}
                           className="h-8 w-8 rounded-lg object-cover"
                         />
@@ -1115,8 +1136,8 @@ export function AdventureScreen({
                   {/* Hero Header (reflects Evolutions & Bonus Stats!) */}
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-center gap-3">
-                      <img
-                        src={resolveAssetUrl(hero.icon)}
+                      <AssetImg
+                        src={hero.icon}
                         alt={hero.name}
                         className="h-14 w-14 rounded-xl border border-emerald-500/40 object-cover"
                       />
@@ -1252,8 +1273,8 @@ export function AdventureScreen({
                             >
                               <div className="flex items-center justify-between gap-2">
                                 <div className="flex min-w-0 items-center gap-2">
-                                  <img
-                                    src={resolveAssetUrl(it.icon)}
+                                  <AssetImg
+                                    src={it.icon}
                                     alt={it.name}
                                     className="h-7 w-7 rounded object-cover"
                                   />
@@ -1365,8 +1386,8 @@ export function AdventureScreen({
                     className="flex flex-col justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/80 p-3"
                   >
                     <div className="flex items-start gap-2.5">
-                      <img
-                        src={resolveAssetUrl(it.icon)}
+                      <AssetImg
+                        src={it.icon}
                         alt={it.name}
                         className="h-9 w-9 rounded-lg object-cover"
                       />

@@ -8,13 +8,23 @@ import type {
   FMThingBase,
   GameDatabase,
 } from '../types/game';
-import type { AssetGalleryGroups, GalleryAssetItem } from '../utils/assets';
+import {
+  SUPABASE_ASSETS_BUCKET,
+  extractSupabaseStoragePath,
+  isEmptyAssetPath,
+  isSupabaseStorageUrl,
+  stripAssetFragment,
+  type AssetGalleryGroups,
+  type GalleryAssetItem,
+} from '../utils/assets';
+import { createStoreZip, type ZipFileEntry } from '../utils/zip';
 import { ALL_COLLECTIONS, type DatabaseAdapter, type SupabaseConfig } from './types';
 
 const BALANCE_CONFIG_ROW_ID = '__balance_config__';
+const ASSET_FOLDERS_ROW_ID = '__asset_folders__';
 const SETTINGS_COLLECTION = 'settings';
 
-export const SUPABASE_ASSETS_BUCKET = 'fma-assets';
+export { SUPABASE_ASSETS_BUCKET, extractSupabaseStoragePath, isSupabaseStorageUrl };
 export type StorageAssetFolder = 'characters' | 'skills' | 'elements' | 'universes';
 export const STORAGE_ASSET_FOLDERS: StorageAssetFolder[] = [
   'characters',
@@ -50,10 +60,6 @@ export function sanitizeStorageFileName(raw: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
   return base || `asset-${Date.now()}`;
-}
-
-export function isSupabaseStorageUrl(url: string): boolean {
-  return url.trim().includes(`/storage/v1/object/public/${SUPABASE_ASSETS_BUCKET}/`);
 }
 
 function prettifyStorageLabel(fileName: string): string {
@@ -230,6 +236,10 @@ export function createSupabaseAdapter(config: SupabaseConfig): DatabaseAdapter {
           result.balanceConfig = normalizeBalanceConfig(row.payload as Partial<BalanceConfig>);
           continue;
         }
+        if (row.collection === SETTINGS_COLLECTION && row.id === ASSET_FOLDERS_ROW_ID && row.payload) {
+          result.assetFolders = { ...(row.payload as Record<string, string>) };
+          continue;
+        }
         const col = row.collection as EntityCollection;
         if (ALL_COLLECTIONS.includes(col) && row.payload) {
           (result[col] as FMThingBase[]).push(row.payload as FMThingBase);
@@ -254,7 +264,7 @@ export function createSupabaseAdapter(config: SupabaseConfig): DatabaseAdapter {
           id: string;
           collection: string;
           name: string;
-          payload: FMThingBase | BalanceConfig;
+          payload: FMThingBase | BalanceConfig | Record<string, string>;
           updated_at: string;
         }
       >();
@@ -281,6 +291,14 @@ export function createSupabaseAdapter(config: SupabaseConfig): DatabaseAdapter {
         collection: SETTINGS_COLLECTION,
         name: 'Balance Config',
         payload: getBalanceConfig(db),
+        updated_at: now,
+      });
+
+      rowMap.set(ASSET_FOLDERS_ROW_ID, {
+        id: ASSET_FOLDERS_ROW_ID,
+        collection: SETTINGS_COLLECTION,
+        name: 'Asset Folders',
+        payload: db.assetFolders ?? {},
         updated_at: now,
       });
 
@@ -330,6 +348,22 @@ export function createSupabaseAdapter(config: SupabaseConfig): DatabaseAdapter {
       );
       if (error) throw new Error(error.message);
     },
+
+    async saveAssetFolders(folders: Record<string, string>) {
+      const client = makeClient(config);
+      const now = new Date().toISOString();
+      const { error } = await client.from('fma_entities').upsert(
+        {
+          id: ASSET_FOLDERS_ROW_ID,
+          collection: SETTINGS_COLLECTION,
+          name: 'Asset Folders',
+          payload: folders,
+          updated_at: now,
+        },
+        { onConflict: 'id' }
+      );
+      if (error) throw new Error(error.message);
+    },
   };
 }
 
@@ -349,12 +383,13 @@ export async function uploadImageToSupabaseStorage(
   const { error } = await client.storage.from(SUPABASE_ASSETS_BUCKET).upload(storagePath, blob, {
     contentType,
     upsert: true,
-    cacheControl: '31536000',
+    cacheControl: '3600',
   });
   if (error) throw new Error(error.message);
 
   const { data } = client.storage.from(SUPABASE_ASSETS_BUCKET).getPublicUrl(storagePath);
-  return { publicUrl: data.publicUrl, storagePath };
+  const sep = data.publicUrl.includes('?') ? '&' : '?';
+  return { publicUrl: `${data.publicUrl}${sep}v=${Date.now()}`, storagePath };
 }
 
 export async function listSupabaseStorageAssets(
@@ -383,9 +418,20 @@ export async function listSupabaseStorageAssets(
         }
         const storagePath = `${folder}/${entry.name}`;
         const { data: urlData } = client.storage.from(SUPABASE_ASSETS_BUCKET).getPublicUrl(storagePath);
+        const rawSize = (entry.metadata as { size?: unknown } | null)?.size;
+        const sizeBytes = typeof rawSize === 'number' && Number.isFinite(rawSize) ? rawSize : undefined;
+        const updatedAt = entry.updated_at ?? entry.created_at ?? undefined;
+        const parsedTs = updatedAt ? Date.parse(updatedAt) : NaN;
+        const versionedUrl = Number.isFinite(parsedTs)
+          ? `${urlData.publicUrl}${urlData.publicUrl.includes('?') ? '&' : '?'}v=${parsedTs}`
+          : urlData.publicUrl;
         items.push({
           label: prettifyStorageLabel(entry.name),
-          path: urlData.publicUrl,
+          path: versionedUrl,
+          source: 'cloud',
+          storagePath,
+          sizeBytes,
+          updatedAt,
         });
       }
       groups[folder] = items;
@@ -393,6 +439,113 @@ export async function listSupabaseStorageAssets(
   );
 
   return groups;
+}
+
+export async function moveSupabaseStorageAsset(
+  config: SupabaseConfig,
+  fromStoragePath: string,
+  toFolder: StorageAssetFolder,
+  newFileNameBase?: string
+): Promise<{ publicUrl: string; storagePath: string }> {
+  const cleanFrom = fromStoragePath.trim().replace(/^\/+/, '');
+  const parts = cleanFrom.split('/');
+  const origFile = parts[parts.length - 1] ?? cleanFrom;
+  const dotIdx = origFile.lastIndexOf('.');
+  const origStem = dotIdx > 0 ? origFile.slice(0, dotIdx) : origFile;
+  const ext = dotIdx > 0 ? origFile.slice(dotIdx + 1).toLowerCase() : 'webp';
+  const targetStem = sanitizeStorageFileName((newFileNameBase ?? '').trim() || origStem);
+  const toStoragePath = `${toFolder}/${targetStem}.${ext}`;
+
+  const client = makeClient(config);
+  if (cleanFrom !== toStoragePath) {
+    const { error } = await client.storage
+      .from(SUPABASE_ASSETS_BUCKET)
+      .move(cleanFrom, toStoragePath);
+    if (error) throw new Error(error.message);
+  }
+
+  const { data } = client.storage.from(SUPABASE_ASSETS_BUCKET).getPublicUrl(toStoragePath);
+  const sep = data.publicUrl.includes('?') ? '&' : '?';
+  return { publicUrl: `${data.publicUrl}${sep}v=${Date.now()}`, storagePath: toStoragePath };
+}
+
+export async function deleteSupabaseStorageAssets(
+  config: SupabaseConfig,
+  storagePaths: string[]
+): Promise<{ deleted: string[] }> {
+  const uniquePaths = Array.from(
+    new Set(storagePaths.map((p) => p.trim().replace(/^\/+/, '')).filter(Boolean))
+  );
+  if (uniquePaths.length === 0) return { deleted: [] };
+
+  const client = makeClient(config);
+  const CHUNK_SIZE = 100;
+  for (let i = 0; i < uniquePaths.length; i += CHUNK_SIZE) {
+    const chunk = uniquePaths.slice(i, i + CHUNK_SIZE);
+    const { error } = await client.storage.from(SUPABASE_ASSETS_BUCKET).remove(chunk);
+    if (error) throw new Error(error.message);
+  }
+  return { deleted: uniquePaths };
+}
+
+function ensureUniqueArchivePath(desired: string, used: Set<string>): string {
+  const clean = desired.replace(/\\/g, '/').replace(/^\/+/, '');
+  if (!used.has(clean)) {
+    used.add(clean);
+    return clean;
+  }
+  const dotIdx = clean.lastIndexOf('.');
+  const slashIdx = clean.lastIndexOf('/');
+  const hasExt = dotIdx > slashIdx;
+  const stem = hasExt ? clean.slice(0, dotIdx) : clean;
+  const ext = hasExt ? clean.slice(dotIdx) : '';
+  let n = 2;
+  while (used.has(`${stem}-${n}${ext}`)) n += 1;
+  const unique = `${stem}-${n}${ext}`;
+  used.add(unique);
+  return unique;
+}
+
+export async function downloadSupabaseStorageAssetsZip(
+  items: Array<{ path: string; storagePath?: string; label: string }>,
+  onProgress?: (info: { done: number; total: number; label: string }) => void
+): Promise<{ blob: Blob; downloadedCount: number; failed: string[] }> {
+  const deduped = new Map<string, { path: string; storagePath?: string; label: string }>();
+  for (const item of items) {
+    const cleanUrl = stripAssetFragment(item.path);
+    if (!cleanUrl || deduped.has(cleanUrl)) continue;
+    deduped.set(cleanUrl, { ...item, path: cleanUrl });
+  }
+
+  const queue = Array.from(deduped.values());
+  const usedArchivePaths = new Set<string>();
+  const entries: ZipFileEntry[] = [];
+  const failed: string[] = [];
+
+  for (let i = 0; i < queue.length; i++) {
+    const item = queue[i];
+    onProgress?.({ done: i, total: queue.length, label: item.label });
+    try {
+      const res = await fetch(item.path);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const buffer = await res.arrayBuffer();
+      const rawArchivePath =
+        item.storagePath ??
+        extractSupabaseStoragePath(item.path) ??
+        `misc/${sanitizeStorageFileName(item.label)}.webp`;
+      const archivePath = ensureUniqueArchivePath(rawArchivePath, usedArchivePaths);
+      entries.push({ path: archivePath, data: new Uint8Array(buffer) });
+    } catch (err) {
+      failed.push(`${item.label}: ${err instanceof Error ? err.message : 'Download failed'}`);
+    }
+  }
+  onProgress?.({ done: queue.length, total: queue.length, label: 'Done' });
+
+  return {
+    blob: createStoreZip(entries),
+    downloadedCount: entries.length,
+    failed,
+  };
 }
 
 export async function migrateDatabaseImagesToSupabase(
@@ -409,8 +562,8 @@ export async function migrateDatabaseImagesToSupabase(
   const candidates = new Map<string, { folder: StorageAssetFolder; nameHint: string }>();
 
   const registerIcon = (raw: string | undefined, fallbackFolder: StorageAssetFolder, label: string) => {
-    const trimmed = (raw ?? '').trim();
-    if (!trimmed) return;
+    const trimmed = stripAssetFragment(raw ?? '');
+    if (!trimmed || isEmptyAssetPath(trimmed)) return;
     if (isSupabaseStorageUrl(trimmed)) return;
     if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('blob:')) {
       return;
@@ -423,7 +576,12 @@ export async function migrateDatabaseImagesToSupabase(
     }
   };
 
-  for (const h of db.heroes ?? []) registerIcon(h.icon, 'characters', h.name);
+  for (const h of db.heroes ?? []) {
+    registerIcon(h.icon, 'characters', h.name);
+    for (const node of h.progression ?? []) {
+      if (node.icon) registerIcon(node.icon, 'characters', node.name || h.name);
+    }
+  }
   for (const u of db.universes ?? []) registerIcon(u.icon, 'universes', u.name);
   for (const s of db.skills ?? []) {
     registerIcon(s.icon, 'skills', s.name);
@@ -443,7 +601,14 @@ export async function migrateDatabaseImagesToSupabase(
     registerIcon(m.icon, 'elements', m.name);
     if (m.action?.icon) registerIcon(m.action.icon, 'skills', m.action.name || m.name);
   }
-  for (const tal of db.talents ?? []) registerIcon(tal.icon, 'skills', tal.name);
+  for (const tal of db.talents ?? []) {
+    registerIcon(tal.icon, 'skills', tal.name);
+    for (const p of tal.patches ?? []) {
+      if (p.kind === 'addAction' && p.action?.icon) {
+        registerIcon(p.action.icon, 'skills', p.action.name || tal.name);
+      }
+    }
+  }
 
   const entries = Array.from(candidates.entries());
   const urlMap = new Map<string, string>();
@@ -476,11 +641,21 @@ export async function migrateDatabaseImagesToSupabase(
 
   const remap = (raw?: string): string => {
     if (!raw) return raw ?? '';
-    return urlMap.get(raw.trim()) ?? raw;
+    const trimmed = raw.trim();
+    const hashIdx = trimmed.indexOf('#');
+    const base = hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed;
+    const suffix = hashIdx >= 0 ? trimmed.slice(hashIdx) : '';
+    const mapped = urlMap.get(base);
+    return mapped ? `${mapped}${suffix}` : raw;
   };
 
   const nextDb = structuredClone(db);
-  for (const h of nextDb.heroes ?? []) h.icon = remap(h.icon);
+  for (const h of nextDb.heroes ?? []) {
+    h.icon = remap(h.icon);
+    for (const node of h.progression ?? []) {
+      if (node.icon) node.icon = remap(node.icon);
+    }
+  }
   for (const u of nextDb.universes ?? []) u.icon = remap(u.icon);
   for (const s of nextDb.skills ?? []) {
     s.icon = remap(s.icon);
@@ -505,7 +680,14 @@ export async function migrateDatabaseImagesToSupabase(
     m.icon = remap(m.icon);
     if (m.action?.icon) m.action.icon = remap(m.action.icon);
   }
-  for (const tal of nextDb.talents ?? []) tal.icon = remap(tal.icon);
+  for (const tal of nextDb.talents ?? []) {
+    tal.icon = remap(tal.icon);
+    for (const p of tal.patches ?? []) {
+      if (p.kind === 'addAction' && p.action?.icon) {
+        p.action.icon = remap(p.action.icon);
+      }
+    }
+  }
 
   return {
     nextDb,

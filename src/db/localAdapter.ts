@@ -653,6 +653,11 @@ export function createLocalAdapter(): DatabaseAdapter {
       db.balanceConfig = normalizeBalanceConfig(cfg);
       writeLocalDatabase(db);
     },
+    async saveAssetFolders(folders: Record<string, string>) {
+      const db = readLocalDatabase();
+      db.assetFolders = { ...folders };
+      writeLocalDatabase(db);
+    },
     async testConnection() {
       return { ok: true, message: 'Browser LocalStorage is ready.' };
     },

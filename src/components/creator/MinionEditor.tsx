@@ -3,7 +3,7 @@ import { evaluateMinionBalance } from '../../engine/balance';
 import { getMinionInnateBuffIds } from '../../engine/entityLinks';
 import { buildStartingLifePresetsForMaxHp, getPresetsFromDb } from '../../engine/presets';
 import type { EntityCollection, GameDatabase, MinionDef } from '../../types/game';
-import { resolveAssetUrl } from '../../utils/assets';
+import { AssetImg } from '../common/AssetImg';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { ActionCardEditor } from './ActionCardEditor';
 import { BalanceMeter } from './BalanceMeter';
@@ -39,7 +39,7 @@ export function MinionEditor({
             onClick={() => onPickIcon(minion.icon, (icon) => onChange({ ...minion, icon }))}
             className="group relative h-20 w-20 shrink-0 overflow-hidden rounded-2xl border-2 border-slate-600 hover:border-amber-400"
           >
-            <img src={resolveAssetUrl(minion.icon)} alt={minion.name} className="h-full w-full object-cover" />
+            <AssetImg src={minion.icon} alt={minion.name} className="h-full w-full object-cover" />
           </button>
 
           <div className="grid flex-1 gap-3 sm:grid-cols-2">

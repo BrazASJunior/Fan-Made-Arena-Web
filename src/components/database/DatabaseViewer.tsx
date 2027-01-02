@@ -83,7 +83,7 @@ import type {
   TraitDef,
   TriggerRule,
 } from '../../types/game';
-import { resolveAssetUrl } from '../../utils/assets';
+import { AssetImg } from '../common/AssetImg';
 import { EntityLink } from '../common/EntityLink';
 import { RichEntityText } from '../common/RichEntityText';
 import { SkillMechanicsView } from '../common/SkillMechanicsView';
@@ -232,12 +232,10 @@ export function DatabaseViewer({
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <img
-              src={resolveAssetUrl(
-                ownerRef.collection === 'skills' || ownerRef.collection === 'traits'
+            <AssetImg
+              src={ownerRef.collection === 'skills' || ownerRef.collection === 'traits'
                   ? resolveActionIcon(action, resolveEntity(db, ownerRef) as SkillDef | TraitDef | undefined)
-                  : action.icon
-              )}
+                  : action.icon}
               alt=""
               loading="lazy"
               decoding="async"
@@ -448,8 +446,8 @@ export function DatabaseViewer({
                           : 'border-slate-800/80 bg-slate-950/60 hover:border-slate-700 hover:bg-slate-900'
                       }`}
                     >
-                      <img
-                        src={resolveAssetUrl(entity.icon)}
+                      <AssetImg
+                        src={entity.icon}
                         alt={entity.name}
                         loading="lazy"
                         decoding="async"
@@ -535,8 +533,8 @@ export function DatabaseViewer({
 
               {/* Hero / Entity Identity */}
               <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
-                <img
-                  src={resolveAssetUrl(selectedEntity.icon)}
+                <AssetImg
+                  src={selectedEntity.icon}
                   alt={selectedEntity.name}
                   className="h-24 w-24 shrink-0 rounded-2xl border border-slate-700 object-cover shadow-lg"
                 />
@@ -700,8 +698,8 @@ export function DatabaseViewer({
                               title={opt.description || opt.label}
                               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-slate-300"
                             >
-                              <img
-                                src={resolveAssetUrl(resolveDecisionOptionIcon(opt, selectedEntity as SkillDef))}
+                              <AssetImg
+                                src={resolveDecisionOptionIcon(opt, selectedEntity as SkillDef)}
                                 alt={opt.label}
                                 className="h-4 w-4 rounded object-cover"
                               />
@@ -931,8 +929,8 @@ export function DatabaseViewer({
 
                     {previewRes && compiledPreview && previewNode && (
                       <div className="flex flex-col gap-3 rounded-xl border border-amber-500/30 bg-slate-950/80 p-3 sm:flex-row sm:items-center">
-                        <img
-                          src={resolveAssetUrl(compiledPreview.icon)}
+                        <AssetImg
+                          src={compiledPreview.icon}
                           alt={compiledPreview.name}
                           className="h-16 w-16 shrink-0 rounded-xl border border-amber-500/50 object-cover"
                         />
@@ -1098,8 +1096,8 @@ export function DatabaseViewer({
                                   : ''
                               }`}
                             >
-                              <img
-                                src={resolveAssetUrl(ability?.icon)}
+                              <AssetImg
+                                src={ability?.icon}
                                 alt={ability?.name ?? slot.slotName}
                                 className="h-full w-full object-cover"
                               />
@@ -1142,8 +1140,8 @@ export function DatabaseViewer({
                           >
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="flex items-center gap-3">
-                                <img
-                                  src={resolveAssetUrl(ability.icon)}
+                                <AssetImg
+                                  src={ability.icon}
                                   alt={ability.name}
                                   className="h-11 w-11 rounded-lg border border-slate-700 object-cover"
                                 />

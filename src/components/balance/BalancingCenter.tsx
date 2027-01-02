@@ -44,7 +44,7 @@ import type {
   SkillDef,
   TraitDef,
 } from '../../types/game';
-import { resolveAssetUrl } from '../../utils/assets';
+import { AssetImg } from '../common/AssetImg';
 
 interface BalancingCenterProps {
   onOpenInDatabase?: (ref: EntityRef) => void;
@@ -102,6 +102,7 @@ const NESTED_FIELDS: Array<{ key: keyof NestedBalanceWeights; label: string; ste
   { key: 'skillBaseline', label: 'Skill Turn-Cast Baseline', step: 5, hint: 'Opportunity cost of spending a turn casting a skill (default -60)' },
   { key: 'traitBaseline', label: 'Trait Passive Baseline', step: 5, hint: 'Opportunity cost of a Hero Trait slot (default -40)' },
   { key: 'verdictThreshold', label: 'Balanced Threshold (±)', step: 1, hint: 'Within [-threshold, +threshold] is considered Balanced' },
+  { key: 'talentCommonBudget', label: 'Common Talent Budget (1×)', step: 5, hint: 'Target power points for a Common (1×) talent. Uncommon=2×, Rare=3×, Epic=4×, Legendary=5×.' },
   { key: 'decisionVersatilityBonus', label: 'Decision Choice Bonus', step: 1, hint: 'Extra points per additional player choice on multi-mode skills' },
   { key: 'periodicPerTurnFactor', label: 'Periodic Weight / Turn', step: 0.05, hint: 'Multiplier per turn for Periodic effects on temporary elements' },
   { key: 'permanentPeriodicTurns', label: 'Periodic Permanent Equiv. Turns', step: 0.5, hint: 'Effective turn multiplier for permanent Periodic effects (e.g. 6.5)' },
@@ -797,8 +798,8 @@ export function BalancingCenter({ onOpenInDatabase, onEditInForge }: BalancingCe
                   className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5"
                 >
                   <div className="flex min-w-0 items-center gap-3">
-                    <img
-                      src={resolveAssetUrl(entity.icon)}
+                    <AssetImg
+                      src={entity.icon}
                       alt={entity.name}
                       className="h-9 w-9 shrink-0 rounded-lg border border-slate-700 object-cover"
                     />

@@ -11,7 +11,7 @@ import type {
   SkillDef,
   TraitDef,
 } from '../../types/game';
-import { resolveAssetUrl } from '../../utils/assets';
+import { AssetImg } from '../common/AssetImg';
 import { SkillMechanicsView } from '../common/SkillMechanicsView';
 import { ActionCardEditor, createBlankEffect } from './ActionCardEditor';
 import { BalanceMeter } from './BalanceMeter';
@@ -80,7 +80,7 @@ export function SkillTraitEditor({
             onClick={() => onPickIcon(entity.icon, (icon) => onChange({ ...entity, icon }))}
             className="group relative h-20 w-20 shrink-0 overflow-hidden rounded-2xl border-2 border-slate-600 hover:border-amber-400"
           >
-            <img src={resolveAssetUrl(entity.icon)} alt={entity.name} className="h-full w-full object-cover" />
+            <AssetImg src={entity.icon} alt={entity.name} className="h-full w-full object-cover" />
             <span className="absolute inset-x-0 bottom-0 bg-black/70 py-0.5 text-[10px] font-semibold text-amber-300 opacity-0 transition group-hover:opacity-100">
               Change
             </span>
@@ -288,8 +288,8 @@ export function SkillTraitEditor({
                               }
                               className="relative h-10 w-10 overflow-hidden rounded-lg border border-slate-700 hover:border-amber-400"
                             >
-                              <img
-                                src={resolveAssetUrl(resolveDecisionOptionIcon(opt, skill))}
+                              <AssetImg
+                                src={resolveDecisionOptionIcon(opt, skill)}
                                 alt={opt.label}
                                 className="h-full w-full object-cover"
                               />

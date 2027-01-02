@@ -18,7 +18,7 @@ import {
   type ItemSlotType,
   type TalentTier,
 } from '../../types/game';
-import { resolveAssetUrl } from '../../utils/assets';
+import { AssetImg } from '../common/AssetImg';
 import { BalanceMeter } from './BalanceMeter';
 import { EffectBlockEditor } from './EffectBlockEditor';
 import { QuickNumberInput } from './QuickNumberInput';
@@ -57,7 +57,7 @@ export function ElementEditor({
             onClick={() => onPickIcon(element.icon, (icon) => onChange({ ...element, icon }))}
             className="group relative h-20 w-20 shrink-0 overflow-hidden rounded-2xl border-2 border-slate-600 hover:border-amber-400"
           >
-            <img src={resolveAssetUrl(element.icon)} alt={element.name} className="h-full w-full object-cover" />
+            <AssetImg src={element.icon} alt={element.name} className="h-full w-full object-cover" />
             <span className="absolute inset-x-0 bottom-0 bg-black/70 py-0.5 text-[10px] font-semibold text-amber-300 opacity-0 transition group-hover:opacity-100">
               Change
             </span>
@@ -639,6 +639,7 @@ export function ElementEditor({
                 total={element.effects.length}
                 db={db}
                 contextMode="element"
+                elementCategory={element.category}
                 onChange={(nextFx) => {
                   const copy = [...element.effects];
                   copy[idx] = nextFx;

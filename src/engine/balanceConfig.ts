@@ -96,6 +96,7 @@ export interface NestedBalanceWeights {
   skillBaseline: number;
   traitBaseline: number;
   verdictThreshold: number;
+  talentCommonBudget: number;
   decisionVersatilityBonus: number;
   periodicPerTurnFactor: number;
   permanentPeriodicTurns: number;
@@ -387,6 +388,7 @@ export const DEFAULT_BALANCE_CONFIG: BalanceConfig = {
     skillBaseline: -60,
     traitBaseline: -40,
     verdictThreshold: 15,
+    talentCommonBudget: 25,
     decisionVersatilityBonus: 8,
     periodicPerTurnFactor: 0.85,
     permanentPeriodicTurns: 6.5,

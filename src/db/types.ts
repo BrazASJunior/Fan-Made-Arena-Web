@@ -32,6 +32,7 @@ export interface DatabaseAdapter {
   upsertEntity: (collection: EntityCollection, entity: FMThingBase) => Promise<void>;
   deleteEntity: (collection: EntityCollection, id: string) => Promise<void>;
   saveBalanceConfig?: (cfg: BalanceConfig) => Promise<void>;
+  saveAssetFolders?: (folders: Record<string, string>) => Promise<void>;
   testConnection: () => Promise<{ ok: boolean; message: string }>;
 }
 

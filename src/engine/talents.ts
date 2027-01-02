@@ -142,10 +142,6 @@ export function bakeRankIntoEffect(fx: EffectDefinition, rank: number): EffectDe
       next.priorityFormula = baked;
     }
   }
-  if (next.repeatFormula) {
-    const baked = bakeRankIntoFormula(next.repeatFormula, rank);
-    if (baked) next.repeatFormula = baked;
-  }
   if (next.persistentCapFormula) {
     const baked = bakeRankIntoFormula(next.persistentCapFormula, rank);
     if (baked?.mode === 'flat') {
@@ -754,12 +750,12 @@ function rewriteElementIdsInEffect(fx: EffectDefinition, idMap: Map<string, stri
   rewriteElementIdsInFormula(fx.intensityFormula, idMap);
   rewriteElementIdsInFormula(fx.durationFormula, idMap);
   rewriteElementIdsInFormula(fx.priorityFormula, idMap);
-  rewriteElementIdsInFormula(fx.repeatFormula, idMap);
 }
 
 function rewriteElementIdsInAction(act: ActionDefinition, idMap: Map<string, string>): void {
   rewriteElementIdsInFormula(act.castTimeFormula, idMap);
   rewriteElementIdsInFormula(act.priorityFormula, idMap);
+  rewriteElementIdsInFormula(act.sequenceCountFormula, idMap);
   for (const fx of act.effects) rewriteElementIdsInEffect(fx, idMap);
 }
 
@@ -1012,18 +1008,30 @@ export function applyTalentPatchesToKit(
   }
 
   const resolveActionsList = (
-    targetType: 'skill' | 'trait' | 'element',
+    targetType: 'skill' | 'trait' | 'element' | 'slot',
     targetSkillId?: string
   ): ActionDefinition[] | undefined => {
-    if (targetType === 'element') return undefined;
+    if (targetType === 'element' || targetType === 'slot') return undefined;
     if (targetType === 'trait') return compiledTrait?.actions;
     if (!targetSkillId) return undefined;
     const mappedId = skillIdMap.get(targetSkillId) ?? targetSkillId;
     return compiledDb.skills.find((s) => s.id === mappedId)?.actions;
   };
 
+  const resolveActionsLists = (
+    targetType: 'skill' | 'trait' | 'element' | 'slot',
+    targetSlot?: TalentSkillSlot,
+    targetSkillId?: string
+  ): ActionDefinition[][] => {
+    if (targetType === 'slot' && targetSlot) {
+      return resolveCompiledSlotActions(targetSlot);
+    }
+    const single = resolveActionsList(targetType, targetSkillId);
+    return single ? [single] : [];
+  };
+
   const resolveTargetEffectsList = (
-    targetType: 'skill' | 'trait' | 'element',
+    targetType: 'skill' | 'trait' | 'element' | 'slot',
     targetSkillId?: string,
     targetElementId?: string,
     targetActionId?: string
@@ -1071,19 +1079,6 @@ export function applyTalentPatchesToKit(
       if (patch.minRank && rank < patch.minRank) continue;
       if (patch.maxRank && rank > patch.maxRank) continue;
       switch (patch.kind) {
-        case 'modifyHeroIdentity': {
-          if (patch.name?.trim()) compiledHero.name = patch.name.trim();
-          if (patch.title?.trim()) compiledHero.title = patch.title.trim();
-          if (patch.icon?.trim()) compiledHero.icon = patch.icon.trim();
-          if (patch.addTags && patch.addTags.length > 0) {
-            const tagSet = new Set(compiledHero.tags ?? []);
-            for (const tg of patch.addTags) {
-              if (tg.trim()) tagSet.add(tg.trim());
-            }
-            compiledHero.tags = Array.from(tagSet);
-          }
-          break;
-        }
         case 'modifyHeroStat': {
           const delta = evaluateRankExpr(patch.amountExpr, rank);
           if (patch.stat === 'Maximum_Life') {
@@ -1127,56 +1122,58 @@ export function applyTalentPatchesToKit(
         }
 
         case 'modifyAction': {
-          const actions = resolveActionsList(patch.targetType, patch.targetSkillId);
-          const act = actions?.find((a) => a.id === patch.targetActionId) ?? actions?.[0];
-          if (!act) break;
-          if (patch.castTimeFormula) {
-            const baked = bakeRankIntoFormula(patch.castTimeFormula, rank);
-            if (baked?.mode === 'flat') {
-              act.castTime = Math.max(0, baked.value);
-              delete act.castTimeFormula;
-            } else if (baked) {
-              act.castTimeFormula = baked;
+          const actionLists = resolveActionsLists(patch.targetType, patch.targetSlot, patch.targetSkillId);
+          for (const actions of actionLists) {
+            const act = actions.find((a) => a.id === patch.targetActionId) ?? actions[0];
+            if (!act) continue;
+            if (patch.castTimeFormula) {
+              const baked = bakeRankIntoFormula(patch.castTimeFormula, rank);
+              if (baked?.mode === 'flat') {
+                act.castTime = Math.max(0, baked.value);
+                delete act.castTimeFormula;
+              } else if (baked) {
+                act.castTimeFormula = baked;
+              }
+            } else if (patch.castTimeDeltaExpr) {
+              const baseCt = typeof act.castTime === 'number' ? act.castTime : 500;
+              const res = addDeltaToFormulaOrNumber(
+                baseCt,
+                act.castTimeFormula,
+                patch.castTimeDeltaExpr,
+                rank
+              );
+              act.castTime = Math.max(0, res.num);
+              act.castTimeFormula = res.formula;
             }
-          } else if (patch.castTimeDeltaExpr) {
-            const baseCt = typeof act.castTime === 'number' ? act.castTime : 500;
-            const res = addDeltaToFormulaOrNumber(
-              baseCt,
-              act.castTimeFormula,
-              patch.castTimeDeltaExpr,
-              rank
-            );
-            act.castTime = Math.max(0, res.num);
-            act.castTimeFormula = res.formula;
-          }
-          if (patch.priorityFormula) {
-            const baked = bakeRankIntoFormula(patch.priorityFormula, rank);
-            if (baked?.mode === 'flat') {
-              act.priority = baked.value;
-              delete act.priorityFormula;
-            } else if (baked) {
-              act.priorityFormula = baked;
+            if (patch.priorityFormula) {
+              const baked = bakeRankIntoFormula(patch.priorityFormula, rank);
+              if (baked?.mode === 'flat') {
+                act.priority = baked.value;
+                delete act.priorityFormula;
+              } else if (baked) {
+                act.priorityFormula = baked;
+              }
+            } else if (patch.priorityDeltaExpr) {
+              const res = addDeltaToFormulaOrNumber(
+                act.priority,
+                act.priorityFormula,
+                patch.priorityDeltaExpr,
+                rank
+              );
+              act.priority = res.num;
+              act.priorityFormula = res.formula;
             }
-          } else if (patch.priorityDeltaExpr) {
-            const res = addDeltaToFormulaOrNumber(
-              act.priority,
-              act.priorityFormula,
-              patch.priorityDeltaExpr,
-              rank
-            );
-            act.priority = res.num;
-            act.priorityFormula = res.formula;
+            if (patch.actionClass) act.actionClass = patch.actionClass;
+            if (patch.actionType) act.actionType = patch.actionType;
+            if (patch.actionStyle) act.actionStyle = patch.actionStyle;
+            if (patch.targetOverride) act.target = patch.targetOverride;
           }
-          if (patch.actionClass) act.actionClass = patch.actionClass;
-          if (patch.actionType) act.actionType = patch.actionType;
-          if (patch.actionStyle) act.actionStyle = patch.actionStyle;
-          if (patch.targetOverride) act.target = patch.targetOverride;
           break;
         }
 
         case 'addAction': {
-          const actions = resolveActionsList(patch.targetType, patch.targetSkillId);
-          if (actions) {
+          const actionLists = resolveActionsLists(patch.targetType, patch.targetSlot, patch.targetSkillId);
+          for (const actions of actionLists) {
             const baked = bakeRankIntoAction(patch.action, rank);
             if (elementIdMap.size > 0) rewriteElementIdsInAction(baked, elementIdMap);
             actions.push(baked);
@@ -1185,7 +1182,12 @@ export function applyTalentPatchesToKit(
         }
 
         case 'removeAction': {
-          if (patch.targetType === 'trait' && compiledTrait) {
+          if (patch.targetType === 'slot' && patch.targetSlot) {
+            for (const actions of resolveCompiledSlotActions(patch.targetSlot)) {
+              const next = actions.filter((a) => a.id !== patch.targetActionId);
+              actions.splice(0, actions.length, ...next);
+            }
+          } else if (patch.targetType === 'trait' && compiledTrait) {
             compiledTrait.actions = compiledTrait.actions.filter((a) => a.id !== patch.targetActionId);
           } else if (patch.targetType === 'skill' && patch.targetSkillId) {
             const mappedId = skillIdMap.get(patch.targetSkillId) ?? patch.targetSkillId;
@@ -1196,71 +1198,118 @@ export function applyTalentPatchesToKit(
         }
 
         case 'modifyEffect': {
-          const list = resolveTargetEffectsList(
-            patch.targetType,
-            patch.targetSkillId,
-            patch.targetElementId,
-            patch.targetActionId
-          );
-          const fx = list?.find((e) => e.id === patch.targetEffectId) ?? list?.[0];
-          if (!fx) break;
-          if (patch.intensityFormula) {
-            const baked = bakeRankIntoFormula(patch.intensityFormula, rank);
-            if (baked?.mode === 'flat') {
-              fx.intensity = baked.value;
-              delete fx.intensityFormula;
-            } else if (baked) {
-              fx.intensityFormula = baked;
+          const effectLists: EffectDefinition[][] = [];
+          if (patch.targetType === 'slot' && patch.targetSlot) {
+            for (const actions of resolveCompiledSlotActions(patch.targetSlot)) {
+              const act = (patch.targetActionId ? actions.find((a) => a.id === patch.targetActionId) : undefined) ?? actions[0];
+              if (act) effectLists.push(act.effects);
             }
-          } else if (patch.intensityDeltaExpr) {
-            const res = addDeltaToFormulaOrNumber(
-              fx.intensity,
-              fx.intensityFormula,
-              patch.intensityDeltaExpr,
-              rank
+          } else {
+            const single = resolveTargetEffectsList(
+              patch.targetType,
+              patch.targetSkillId,
+              patch.targetElementId,
+              patch.targetActionId
             );
-            fx.intensity = res.num;
-            fx.intensityFormula = res.formula;
+            if (single) effectLists.push(single);
           }
-          if (patch.durationDeltaExpr) {
-            const res = addDeltaToFormulaOrNumber(
-              fx.durationInTurns ?? 0,
-              fx.durationFormula,
-              patch.durationDeltaExpr,
-              rank
-            );
-            fx.durationInTurns = Math.max(0, res.num);
-            fx.durationFormula = res.formula;
+          for (const list of effectLists) {
+            const fx = list.find((e) => e.id === patch.targetEffectId) ?? list[0];
+            if (!fx) continue;
+            if (patch.intensityFormula) {
+              const baked = bakeRankIntoFormula(patch.intensityFormula, rank);
+              if (baked?.mode === 'flat') {
+                fx.intensity = baked.value;
+                delete fx.intensityFormula;
+              } else if (baked) {
+                fx.intensityFormula = baked;
+              }
+            } else if (patch.intensityDeltaExpr) {
+              const res = addDeltaToFormulaOrNumber(
+                fx.intensity,
+                fx.intensityFormula,
+                patch.intensityDeltaExpr,
+                rank
+              );
+              fx.intensity = res.num;
+              fx.intensityFormula = res.formula;
+            }
+            if (patch.durationDeltaExpr) {
+              const res = addDeltaToFormulaOrNumber(
+                fx.durationInTurns ?? 0,
+                fx.durationFormula,
+                patch.durationDeltaExpr,
+                rank
+              );
+              fx.durationInTurns = Math.max(0, res.num);
+              fx.durationFormula = res.formula;
+            }
+            if (patch.accuracyDeltaExpr) {
+              fx.accuracy = Math.max(0, Math.min(100, fx.accuracy + evaluateRankExpr(patch.accuracyDeltaExpr, rank)));
+            }
+            if (patch.chanceDeltaExpr) {
+              fx.chance = Math.max(0, fx.chance + evaluateRankExpr(patch.chanceDeltaExpr, rank));
+            }
+            if (patch.force) fx.force = patch.force;
+            if (patch.secondaryForce !== undefined) fx.secondaryForce = patch.secondaryForce;
+            if (patch.targetOverride) fx.target = patch.targetOverride;
+            if (patch.elementSelector) fx.elementSelector = patch.elementSelector;
+            if (patch.entityId !== undefined) {
+              fx.entityId = elementIdMap.get(patch.entityId) ?? patch.entityId;
+            }
+            if (patch.decisionBound !== undefined) fx.decisionBound = patch.decisionBound;
           }
-          if (patch.accuracyDeltaExpr) {
-            fx.accuracy = Math.max(0, Math.min(100, fx.accuracy + evaluateRankExpr(patch.accuracyDeltaExpr, rank)));
-          }
-          if (patch.chanceDeltaExpr) {
-            fx.chance = Math.max(0, fx.chance + evaluateRankExpr(patch.chanceDeltaExpr, rank));
-          }
-          if (patch.force) fx.force = patch.force;
-          if (patch.secondaryForce !== undefined) fx.secondaryForce = patch.secondaryForce;
-          if (patch.targetOverride) fx.target = patch.targetOverride;
-          if (patch.elementSelector) fx.elementSelector = patch.elementSelector;
-          if (patch.entityId !== undefined) {
-            fx.entityId = elementIdMap.get(patch.entityId) ?? patch.entityId;
-          }
-          if (patch.decisionBound !== undefined) fx.decisionBound = patch.decisionBound;
           break;
         }
 
         case 'addEffect': {
-          const list = resolveTargetEffectsList(
-            patch.targetType,
-            patch.targetSkillId,
-            patch.targetElementId,
-            patch.targetActionId
-          );
-          if (list) {
-            const baked = bakeRankIntoEffect(patch.effect, rank);
-            if (elementIdMap.size > 0) rewriteElementIdsInEffect(baked, elementIdMap);
-            baked.order = list.length;
-            list.push(baked);
+          if (patch.targetType === 'slot' && patch.targetSlot) {
+            const actionLists = resolveCompiledSlotActions(patch.targetSlot);
+            const targetActions: ActionDefinition[] = [];
+            for (const acts of actionLists) {
+              // If targeting TRAIT and it has no actions yet (e.g. passive trigger-only trait), synthesize a host action
+              if (patch.targetSlot === 'TRAIT' && compiledTrait && acts.length === 0) {
+                acts.push({
+                  id: `act_trait_periodic_host_${compiledTrait.id}`,
+                  name: compiledTrait.name,
+                  icon: compiledTrait.icon,
+                  priority: 100,
+                  castTime: 0,
+                  actionClass: 'Ability',
+                  actionType: 'Harmless',
+                  actionStyle: 'Morphing',
+                  caster: 'Self',
+                  target: 'Self',
+                  decisionBound: 0,
+                  effects: [],
+                });
+              }
+              if (acts.length === 0) continue;
+              const pos = patch.actionPosition ?? 'last';
+              if (pos === 'first') targetActions.push(acts[0]);
+              else if (pos === 'all') targetActions.push(...acts);
+              else targetActions.push(acts[acts.length - 1]);
+            }
+            for (const act of targetActions) {
+              const baked = bakeRankIntoEffect(patch.effect, rank);
+              if (elementIdMap.size > 0) rewriteElementIdsInEffect(baked, elementIdMap);
+              baked.id = `${baked.id}_${act.id}`;
+              baked.order = act.effects.length;
+              act.effects.push(baked);
+            }
+          } else {
+            const list = resolveTargetEffectsList(
+              patch.targetType,
+              patch.targetSkillId,
+              patch.targetElementId,
+              patch.targetActionId
+            );
+            if (list) {
+              const baked = bakeRankIntoEffect(patch.effect, rank);
+              if (elementIdMap.size > 0) rewriteElementIdsInEffect(baked, elementIdMap);
+              baked.order = list.length;
+              list.push(baked);
+            }
           }
           break;
         }
@@ -1270,6 +1319,11 @@ export function applyTalentPatchesToKit(
             const mappedId = elementIdMap.get(patch.targetElementId) ?? patch.targetElementId;
             const el = clonedElementsByNewId.get(mappedId);
             if (el) el.effects = el.effects.filter((e) => e.id !== patch.targetEffectId);
+          } else if (patch.targetType === 'slot' && patch.targetSlot) {
+            for (const actions of resolveCompiledSlotActions(patch.targetSlot)) {
+              const act = (patch.targetActionId ? actions.find((a) => a.id === patch.targetActionId) : undefined) ?? actions[0];
+              if (act) act.effects = act.effects.filter((e) => e.id !== patch.targetEffectId);
+            }
           } else {
             const actions = resolveActionsList(patch.targetType, patch.targetSkillId);
             const act = (patch.targetActionId ? actions?.find((a) => a.id === patch.targetActionId) : undefined) ?? actions?.[0];
@@ -1469,99 +1523,6 @@ export function applyTalentPatchesToKit(
           }
           break;
         }
-
-        case 'echoSlotActions': {
-          const extraCasts = Math.max(
-            0,
-            Math.min(5, Math.floor(evaluateRankExpr(patch.extraCastsExpr || '1', rank)))
-          );
-          if (extraCasts <= 0) break;
-          const slotActionLists = resolveCompiledSlotActions(patch.targetSlot);
-          const prioStep = patch.priorityOffset ?? -1;
-          const ctStep = patch.castTimeOffset ?? 0;
-          for (const actions of slotActionLists) {
-            const originals = actions.filter(
-              (a) => !patch.actionClassFilter || a.actionClass === patch.actionClassFilter
-            );
-            for (let c = 1; c <= extraCasts; c++) {
-              for (const orig of originals) {
-                const echoed = structuredClone(orig);
-                echoed.id = `${orig.id}__echo_${patch.id}_${c}`;
-                if (ctStep !== 0 && typeof orig.castTime === 'number') {
-                  const ctRes = addDeltaToFormulaOrNumber(
-                    orig.castTime,
-                    echoed.castTimeFormula,
-                    String(ctStep * c),
-                    rank
-                  );
-                  echoed.castTime = Math.max(0, ctRes.num);
-                  echoed.castTimeFormula = ctRes.formula;
-                }
-                const pr = addDeltaToFormulaOrNumber(
-                  echoed.priority,
-                  echoed.priorityFormula,
-                  String(prioStep * c),
-                  rank
-                );
-                echoed.priority = pr.num;
-                echoed.priorityFormula = pr.formula;
-                if (
-                  patch.intensityMultiplierExpr?.trim() &&
-                  patch.intensityMultiplierExpr.trim() !== '1'
-                ) {
-                  for (const fx of echoed.effects) {
-                    const res = multiplyFormulaOrNumber(
-                      fx.intensity,
-                      fx.intensityFormula,
-                      patch.intensityMultiplierExpr,
-                      rank
-                    );
-                    fx.intensity = res.num;
-                    fx.intensityFormula = res.formula;
-                  }
-                }
-                actions.push(echoed);
-              }
-            }
-          }
-          break;
-        }
-        case 'periodicTraitRetrigger': {
-          if (compiledTrait) {
-            const n = Math.max(1, Math.floor(patch.everyNTurns || 3));
-            compiledTrait.retriggerEveryNTurns = compiledTrait.retriggerEveryNTurns
-              ? Math.min(compiledTrait.retriggerEveryNTurns, n)
-              : n;
-          }
-          break;
-        }
-        case 'modifySlotFlags': {
-          const targetSkillIds: string[] = [];
-          if (patch.targetSlot === 'Q') targetSkillIds.push(compiledHero.qSkillId);
-          else if (patch.targetSlot === 'W') targetSkillIds.push(compiledHero.wSkillId);
-          else if (patch.targetSlot === 'E') targetSkillIds.push(compiledHero.eSkillId);
-          else if (patch.targetSlot === 'R') targetSkillIds.push(compiledHero.rSkillId);
-          else if (patch.targetSlot === 'ALL_SKILLS') {
-            targetSkillIds.push(
-              compiledHero.qSkillId,
-              compiledHero.wSkillId,
-              compiledHero.eSkillId,
-              compiledHero.rSkillId
-            );
-          }
-          const seen = new Set<string>();
-          for (const sid of targetSkillIds) {
-            if (!sid || seen.has(sid)) continue;
-            seen.add(sid);
-            const sk = compiledDb.skills.find((s) => s.id === sid);
-            if (!sk) continue;
-            if (patch.grantExtraAction !== undefined) sk.grantExtraAction = patch.grantExtraAction;
-            if (patch.forbidConsecutiveUse !== undefined) {
-              sk.forbidConsecutiveUse = patch.forbidConsecutiveUse;
-            }
-          }
-          break;
-        }
       }
     }
   }
@@ -1664,16 +1625,6 @@ function lookupTargetElementName(db: GameDatabase, id?: string): { name: string;
 
 export function describeTalentPatch(patch: TalentPatch, db: GameDatabase, rank = 1): string {
   switch (patch.kind) {
-    case 'modifyHeroIdentity': {
-      const bits: string[] = [];
-      if (patch.name?.trim()) bits.push(`evolve into ${patch.name.trim()}`);
-      if (patch.title?.trim()) bits.push(`title "${patch.title.trim()}"`);
-      if (patch.icon?.trim()) bits.push('new portrait');
-      if (patch.addTags && patch.addTags.length > 0) {
-        bits.push(`add tag${patch.addTags.length > 1 ? 's' : ''} [${patch.addTags.join(', ')}]`);
-      }
-      return `Hero identity: ${bits.join(', ') || 'unchanged'}`;
-    }
     case 'modifyHeroStat': {
       const val = evaluateRankExpr(patch.amountExpr, rank);
       const sign = val >= 0 ? '+' : '';
@@ -1692,7 +1643,11 @@ export function describeTalentPatch(patch: TalentPatch, db: GameDatabase, rank =
     }
     case 'modifyAction': {
       const targetName =
-        patch.targetType === 'trait' ? 'Trait' : `[${lookupTargetSkillName(db, patch.targetSkillId)}]`;
+        patch.targetType === 'slot' && patch.targetSlot
+          ? (TALENT_SLOT_LABELS[patch.targetSlot] ?? patch.targetSlot)
+          : patch.targetType === 'trait'
+          ? 'Trait'
+          : `[${lookupTargetSkillName(db, patch.targetSkillId)}]`;
       const parts: string[] = [];
       if (patch.castTimeFormula) {
         parts.push('set custom cast time');
@@ -1716,18 +1671,28 @@ export function describeTalentPatch(patch: TalentPatch, db: GameDatabase, rank =
     }
     case 'addAction': {
       const targetName =
-        patch.targetType === 'trait' ? 'Trait' : `[${lookupTargetSkillName(db, patch.targetSkillId)}]`;
+        patch.targetType === 'slot' && patch.targetSlot
+          ? (TALENT_SLOT_LABELS[patch.targetSlot] ?? patch.targetSlot)
+          : patch.targetType === 'trait'
+          ? 'Trait'
+          : `[${lookupTargetSkillName(db, patch.targetSkillId)}]`;
       const baked = bakeRankIntoAction(patch.action, rank);
       return `${targetName}: add action (${describeActionFluid(baked, db)})`;
     }
     case 'removeAction': {
       const targetName =
-        patch.targetType === 'trait' ? 'Trait' : `[${lookupTargetSkillName(db, patch.targetSkillId)}]`;
+        patch.targetType === 'slot' && patch.targetSlot
+          ? (TALENT_SLOT_LABELS[patch.targetSlot] ?? patch.targetSlot)
+          : patch.targetType === 'trait'
+          ? 'Trait'
+          : `[${lookupTargetSkillName(db, patch.targetSkillId)}]`;
       return `${targetName}: remove action`;
     }
     case 'modifyEffect': {
       const targetLabel =
-        patch.targetType === 'element'
+        patch.targetType === 'slot' && patch.targetSlot
+          ? (TALENT_SLOT_LABELS[patch.targetSlot] ?? patch.targetSlot)
+          : patch.targetType === 'element'
           ? `[${lookupTargetElementName(db, patch.targetElementId).name}]`
           : patch.targetType === 'trait'
           ? 'Trait'
@@ -1758,17 +1723,27 @@ export function describeTalentPatch(patch: TalentPatch, db: GameDatabase, rank =
     }
     case 'addEffect': {
       const targetLabel =
-        patch.targetType === 'element'
+        patch.targetType === 'slot' && patch.targetSlot
+          ? (TALENT_SLOT_LABELS[patch.targetSlot] ?? patch.targetSlot)
+          : patch.targetType === 'element'
           ? `[${lookupTargetElementName(db, patch.targetElementId).name}]`
           : patch.targetType === 'trait'
           ? 'Trait'
           : `[${lookupTargetSkillName(db, patch.targetSkillId)}]`;
+      const posLabel =
+        patch.targetType === 'slot' && patch.actionPosition === 'first'
+          ? ' (first action)'
+          : patch.targetType === 'slot' && patch.actionPosition === 'all'
+          ? ' (each action)'
+          : '';
       const baked = bakeRankIntoEffect(patch.effect, rank);
-      return `${targetLabel}: ${describeEffect(baked, db, undefined, { lowercase: true })}`;
+      return `${targetLabel}${posLabel}: ${describeEffect(baked, db, undefined, { lowercase: true })}`;
     }
     case 'removeEffect': {
       const targetLabel =
-        patch.targetType === 'element'
+        patch.targetType === 'slot' && patch.targetSlot
+          ? (TALENT_SLOT_LABELS[patch.targetSlot] ?? patch.targetSlot)
+          : patch.targetType === 'element'
           ? `[${lookupTargetElementName(db, patch.targetElementId).name}]`
           : patch.targetType === 'trait'
           ? 'Trait'
@@ -1846,37 +1821,6 @@ export function describeTalentPatch(patch: TalentPatch, db: GameDatabase, rank =
           : '';
       return `${slotLabel}${filterSuffix}: ${parts.join(', ') || 'scale effects'}`;
     }
-    case 'echoSlotActions': {
-      const slotLabel = TALENT_SLOT_LABELS[patch.targetSlot] ?? patch.targetSlot;
-      const casts = Math.max(
-        0,
-        Math.floor(evaluateRankExpr(patch.extraCastsExpr || '1', rank))
-      );
-      const classText = patch.actionClassFilter ? ` ${patch.actionClassFilter}` : '';
-      let powerText = '';
-      if (patch.intensityMultiplierExpr?.trim()) {
-        const mult = isPureRankExpression(patch.intensityMultiplierExpr)
-          ? evaluateRankFloatExpr(patch.intensityMultiplierExpr, rank)
-          : undefined;
-        if (mult !== undefined && mult !== 1) {
-          powerText = ` at ${Math.round(mult * 100)}% intensity`;
-        } else if (mult === undefined) {
-          powerText = ` (×${patch.intensityMultiplierExpr})`;
-        }
-      }
-      return `${slotLabel}: cast${classText} action ${casts} extra time${casts === 1 ? '' : 's'}${powerText}`;
-    }
-    case 'periodicTraitRetrigger': {
-      const n = Math.max(1, Math.floor(patch.everyNTurns || 3));
-      return `Trait re-triggers every ${n} turn${n === 1 ? '' : 's'}`;
-    }
-    case 'modifySlotFlags': {
-      const slotLabel = TALENT_SLOT_LABELS[patch.targetSlot] ?? patch.targetSlot;
-      const parts: string[] = [];
-      if (patch.grantExtraAction) parts.push('grants an extra action (regenerates Momentum)');
-      if (patch.forbidConsecutiveUse) parts.push('cannot be used twice in a row');
-      return `${slotLabel}: ${parts.join(', ') || 'modify slot flags'}`;
-    }
   }
 }
 
@@ -1920,16 +1864,23 @@ export function evaluateTalentBalanceDelta(
   const { compiledHero, compiledDb } = compileHeroPreview(baseHero, [{ talentId: talent.id, rank }], db);
   const compiledScore = evaluateHeroBalance(compiledHero, compiledDb).score;
   const delta = Math.round((compiledScore - baseScore) * 10) / 10;
+  const effRarity = getEffectiveRarityAtRank(talent.tier ?? 'common', rank);
+  const rarityMult = getTalentInitialCost(effRarity);
+  const commonBudget = cfg.nested.talentCommonBudget ?? 25;
+  const expectedBudget = Math.round(commonBudget * rarityMult * 10) / 10;
+  const adjustedScore = Math.round((delta - expectedBudget) * 10) / 10;
   const threshold = cfg.nested.verdictThreshold;
 
   return {
-    score: delta,
-    verdict: delta > threshold ? 'overpowered' : delta < -threshold ? 'underpowered' : 'balanced',
+    score: adjustedScore,
+    verdict: adjustedScore > threshold ? 'overpowered' : adjustedScore < -threshold ? 'underpowered' : 'balanced',
     layer: 'nested',
     breakdown: [
       { label: `${baseHero.name} Base`, points: baseScore },
       { label: `With ${talent.name} (Rank ${rank})`, points: compiledScore },
-      { label: `Net Talent Value (Rank ${rank})`, points: delta },
+      { label: `Raw Talent Delta (Rank ${rank})`, points: delta },
+      { label: `Expected Budget (${TALENT_RARITY_META[effRarity].label} ${rarityMult}×)`, points: -expectedBudget },
+      { label: 'Rarity-Adjusted Balance', points: adjustedScore },
     ],
   };
 }

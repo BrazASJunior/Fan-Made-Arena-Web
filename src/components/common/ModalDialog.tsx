@@ -117,6 +117,10 @@ export function ModalDialog({
     }
 
     const handleCancel = (event: Event) => {
+      if (event.target !== el) {
+        event.stopPropagation();
+        return;
+      }
       if (!el.open) return;
       event.preventDefault();
       if (dismissibleRef.current) {
@@ -134,9 +138,9 @@ export function ModalDialog({
     el.addEventListener('cancel', handleCancel);
     el.addEventListener('close', handleClose);
 
-    // Safari light-dismiss fallback when closedBy is not supported
+    // Explicit matched pointerdown+pointerup backdrop light-dismiss so stray pointerups
+    // from native OS file pickers or slider drags outside the dialog never dismiss it.
     let pointerDownOutside = false;
-    const supportsClosedBy = 'closedBy' in HTMLDialogElement.prototype;
 
     const handlePointerDown = (event: PointerEvent) => {
       pointerDownOutside =
@@ -155,19 +159,15 @@ export function ModalDialog({
       pointerDownOutside = false;
     };
 
-    if (!supportsClosedBy) {
-      el.addEventListener('pointerdown', handlePointerDown);
-      el.addEventListener('pointerup', handlePointerUp);
-    }
+    el.addEventListener('pointerdown', handlePointerDown);
+    el.addEventListener('pointerup', handlePointerUp);
 
     return () => {
       clearPendingClose();
       el.removeEventListener('cancel', handleCancel);
       el.removeEventListener('close', handleClose);
-      if (!supportsClosedBy) {
-        el.removeEventListener('pointerdown', handlePointerDown);
-        el.removeEventListener('pointerup', handlePointerUp);
-      }
+      el.removeEventListener('pointerdown', handlePointerDown);
+      el.removeEventListener('pointerup', handlePointerUp);
       if (el.open) {
         el.close();
       }
@@ -175,7 +175,7 @@ export function ModalDialog({
   }, [clearPendingClose, notifyCloseOnce, requestClose]);
 
   const closedByProp = {
-    closedby: dismissible ? 'any' : 'none',
+    closedby: dismissible ? 'closerequest' : 'none',
   } as Record<string, string>;
 
   return (
